@@ -38,6 +38,7 @@ from .bilibili_auth import (
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
 from .models import AdminCredential, HistoryItem, QueueItem, Secret
+from .queue_order import QueueOrderRequest, item_rank, persist_queue_order, queue_rank
 from .auth import (
     clear_session_cookie,
     create_session,
@@ -482,14 +483,14 @@ async def _build_ts_description(*, queue_preview: int = 5) -> str:
 
             q = (
                 select(QueueItem)
-                .where(QueueItem.id >= int(cur_id))
-                .order_by(QueueItem.id.asc())
+                .where(queue_rank >= (cur.sort_rank if cur and cur.sort_rank is not None else int(cur_id)))
+                .order_by(queue_rank)
                 .limit(int(queue_preview))
             )
             rows = session.execute(q).scalars().all()
         else:
             lines.append("状态: 空闲")
-            q = select(QueueItem).order_by(QueueItem.id.asc()).limit(int(queue_preview))
+            q = select(QueueItem).order_by(queue_rank).limit(int(queue_preview))
             rows = session.execute(q).scalars().all()
 
         if rows:
@@ -883,13 +884,14 @@ async def _start_resolved_queue_item(
     session.commit()
 
 
-async def _delete_queue_item(item_id: int) -> None:
+async def _delete_queue_item(item_id: int) -> int | None:
     global _shuffle_queue, _current_shuffle_index
     _deferred_queue_item_ids.discard(item_id)
     
     session = new_session()
     try:
         row = session.get(QueueItem, item_id)
+        removed_rank = None if row is None else (row.id if row.sort_rank is None else row.sort_rank)
         if row is not None:
             session.delete(row)
             session.commit()
@@ -908,6 +910,7 @@ async def _delete_queue_item(item_id: int) -> None:
         session.close()
 
     _schedule_ts_description_update()
+    return removed_rank
 
 
 
@@ -943,7 +946,7 @@ _remove_queue_item_internal = _delete_queue_item
 def _sync_shuffle_queue(session: Session, *, cursor_id: int | None = None) -> None:
     global _current_shuffle_index, _shuffle_queue
 
-    queued_ids = list(session.execute(select(QueueItem.id).order_by(QueueItem.id.asc())).scalars())
+    queued_ids = list(session.execute(select(QueueItem.id).order_by(queue_rank)).scalars())
     queued_id_set = set(queued_ids)
     old_index = _shuffle_queue.index(cursor_id) if cursor_id in _shuffle_queue else _current_shuffle_index
     surviving_prefix = [item_id for item_id in _shuffle_queue[:old_index + 1] if item_id in queued_id_set]
@@ -956,7 +959,7 @@ def _sync_shuffle_queue(session: Session, *, cursor_id: int | None = None) -> No
         _current_shuffle_index = _shuffle_queue.index(cursor_id)
 
 
-def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int | None:
+def _select_next_queue_item(session: Session, *, cursor_id: int | None, removed_rank: int | None = None) -> int | None:
     if _shuffle_enabled:
         _sync_shuffle_queue(session, cursor_id=cursor_id)
         if not _shuffle_queue:
@@ -971,8 +974,11 @@ def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int |
                 return None
         return _shuffle_queue[next_index]
 
-    query = select(QueueItem.id).order_by(QueueItem.id.asc()).limit(1)
-    item_id = session.execute(query.where(QueueItem.id > cursor_id) if cursor_id is not None else query).scalar()
+    query = select(QueueItem.id).order_by(queue_rank).limit(1)
+    rank = removed_rank
+    if cursor_id is not None and rank is None:
+        rank = item_rank(session, cursor_id)
+    item_id = session.scalar(query.where(queue_rank > rank) if rank is not None else query)
     if item_id is None and _repeat_mode == "all":
         item_id = session.execute(query).scalar()
     return item_id
@@ -980,6 +986,7 @@ def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int |
 
 @dataclass
 class _QueueRecovery:
+    removed_cursor: tuple[int, int] | None = None
     preferred_item_id: int | None = None
     failed_item_id: int | None = None
     excluded_ids: set[int] = field(default_factory=set)
@@ -992,8 +999,9 @@ async def _auto_play_next_from_queue(
     *, start_after_id: int | None = None, requested_by: str = "auto",
     recovery: _QueueRecovery | None = None,
 ) -> bool:
-    if recovery is not None:
-        requested_by = recovery.requested_by
+    if recovery is None:
+        recovery = _QueueRecovery(requested_by=requested_by)
+    requested_by = recovery.requested_by
     cursor_id = start_after_id if start_after_id is not None else _current_queue_item_id
     attempted_ids: set[int] = set()
     wrapped = False
@@ -1002,7 +1010,9 @@ async def _auto_play_next_from_queue(
             item_id = recovery.preferred_item_id
         else:
             with new_session() as session:
-                item_id = _select_next_queue_item(session, cursor_id=cursor_id)
+                removed = recovery.removed_cursor
+                rank = removed[1] if removed and removed[0] == cursor_id else None
+                item_id = _select_next_queue_item(session, cursor_id=cursor_id, removed_rank=rank)
         if item_id is None:
             # A retained failed entry may be before the normal consuming cursor.
             if _deferred_queue_item_ids and not wrapped:
@@ -1030,7 +1040,9 @@ async def _auto_play_next_from_queue(
                     recovery.failed_item_id = item_id
                     recovery.preferred_item_id = item_id
                 raise
-            await _delete_queue_item(item_id)
+            removed_rank = await _delete_queue_item(item_id)
+            if removed_rank is not None:
+                recovery.removed_cursor = (item_id, removed_rank)
             try:
                 await voice.send_notice(f"歌曲不可播放，已跳过并删除: #{item_id}", target_mode=2)
             except Exception:
@@ -2640,13 +2652,14 @@ async def voice_next() -> dict:
     async with _playback_lock:
         active_item_id = _pending_queue_item_id or _current_queue_item_id or _recovery_target_item_id()
     request_generation = await _invalidate_play_requests()
+    removed_rank = None
     if active_item_id and _repeat_mode == "none":
-        await _remove_queue_item_internal(active_item_id)
+        removed_rank = await _remove_queue_item_internal(active_item_id)
     await _set_now_playing_queue_item(None)
     await voice.skip()
     if not await _is_play_request_current(request_generation):
         return {"ok": True, "action": "superseded"}
-    await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, requested_by="next")
+    await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, requested_by="next", removed_rank=removed_rank)
     return {"ok": True, "action": "next"}
 
 
@@ -2666,7 +2679,7 @@ async def voice_skip() -> dict:
     
     if active_item_id:
         # Remove current song from queue
-        await _remove_queue_item_internal(active_item_id)
+        removed_rank = await _remove_queue_item_internal(active_item_id)
         
         # Stop current playback
         await _set_now_playing_queue_item(None)
@@ -2675,7 +2688,7 @@ async def voice_skip() -> dict:
             return {"ok": True, "action": "superseded"}
         
         # Auto play next song
-        await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True)
+        await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, removed_rank=removed_rank)
         return {"ok": True, "action": "skipped_and_next", "removed_track_id": active_item_id}
     else:
         return {"ok": True, "action": "no_current_track", "message": "当前没有正在播放的歌曲"}
@@ -2716,8 +2729,8 @@ async def voice_previous() -> dict:
             if cursor_item_id:
                 prev = session.execute(
                     select(QueueItem)
-                    .where(QueueItem.id < cursor_item_id)
-                    .order_by(QueueItem.id.desc())
+                    .where(queue_rank < (item_rank(session, cursor_item_id) or cursor_item_id))
+                    .order_by(queue_rank.desc())
                     .limit(1)
                 ).scalars().first()
                 
@@ -2728,7 +2741,7 @@ async def voice_previous() -> dict:
                     # Go to last track
                     last = session.execute(
                         select(QueueItem)
-                        .order_by(QueueItem.id.desc())
+                        .order_by(queue_rank.desc())
                         .limit(1)
                     ).scalars().first()
                     
@@ -2794,7 +2807,7 @@ async def _set_shuffle_enabled(enabled: bool) -> dict:
     if _shuffle_enabled:
         session = new_session()
         try:
-            queue_items = session.execute(select(QueueItem).order_by(QueueItem.id.asc())).scalars().all()
+            queue_items = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
             _shuffle_queue = [int(item.id) for item in queue_items]
             random.shuffle(_shuffle_queue)
 
@@ -3985,7 +3998,7 @@ async def _handle_chat_command(
             session = new_session()
             try:
                 total = int(session.execute(select(func.count(QueueItem.id))).scalar() or 0)
-                rows = session.execute(select(QueueItem).order_by(QueueItem.id.asc()).limit(5)).scalars().all()
+                rows = session.execute(select(QueueItem).order_by(queue_rank).limit(5)).scalars().all()
                 if not rows:
                     await reply("队列为空")
                     return
@@ -4280,7 +4293,7 @@ async def _handle_chat_command(
             first_artist = ""
             try:
                 first_item = session.execute(
-                    select(QueueItem).order_by(QueueItem.id.asc()).limit(1)
+                    select(QueueItem).order_by(queue_rank).limit(1)
                 ).scalars().first()
                 if first_item is not None:
                     first_item_id = int(first_item.id)
@@ -4412,9 +4425,10 @@ async def _auto_play_continuation_attempt(
                 recovery.failed_item_id = item_id
                 recovery.preferred_item_id = item_id
                 raise
-            await _delete_queue_item(item_id)
-    elif repeat_finished and _repeat_mode == "none":
-        await _delete_queue_item(item_id)
+    if repeat_finished and (_repeat_mode == "none" or (_repeat_mode == "one" and item_id not in recovery.excluded_ids)):
+        rank = await _delete_queue_item(item_id)
+        if rank is not None:
+            recovery.removed_cursor = (item_id, rank)
     return await _auto_play_next_from_queue(start_after_id=item_id, recovery=recovery)
 
 
@@ -4452,11 +4466,13 @@ def _is_transient_playback_error(exc: Exception) -> bool:
 async def _continue_auto_play(
     item_id: int | None, *, repeat_finished: bool, preferred_item_id: int | None = None,
     report_initial_error: bool = False, initial_failure: Exception | None = None,
-    requested_by: str = "auto",
+    requested_by: str = "auto", removed_rank: int | None = None,
 ) -> None:
     global _auto_play_retry_task, _recovery_state
     policy = RecoveryPolicy.snapshot(settings)
     recovery = _QueueRecovery(preferred_item_id=preferred_item_id, requested_by=requested_by)
+    if item_id is not None and removed_rank is not None:
+        recovery.removed_cursor = (item_id, removed_rank)
     initial_error: Exception | None = initial_failure
     if initial_failure is not None:
         recovery.failed_item_id = preferred_item_id
@@ -4597,7 +4613,7 @@ async def _handle_playback_error(source_url: str) -> None:
     if item_id is None:
         return
     request_generation = _play_request_generation
-    await _delete_queue_item(item_id)
+    removed_rank = await _delete_queue_item(item_id)
     try:
         await voice.send_notice(f"播放失败，已跳过并删除: #{item_id}\n将播放下一首", target_mode=2)
     except Exception:
@@ -4607,7 +4623,7 @@ async def _handle_playback_error(source_url: str) -> None:
         has_current_track = _current_queue_item_id is not None
         has_recovery = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
     if not has_pending_request and not has_current_track and not has_recovery and await _is_play_request_current(request_generation):
-        await _continue_auto_play(item_id, repeat_finished=False)
+        await _continue_auto_play(item_id, repeat_finished=False, removed_rank=removed_rank)
 
 
 
@@ -5205,8 +5221,15 @@ async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
 
 @app.get("/queue")
 def get_queue(session: Session = Depends(get_session)) -> list[dict]:
-    rows = session.execute(select(QueueItem).order_by(QueueItem.id.asc())).scalars().all()
+    rows = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
     return [_serialize_queue_item(row) for row in rows]
+
+
+@app.post("/queue/reorder")
+def reorder_queue(req: QueueOrderRequest, session: Session = Depends(get_session)) -> dict:
+    persist_queue_order(session, req.track_ids)
+    _schedule_ts_description_update()
+    return {"ok": True}
 
 
 @app.delete("/queue")

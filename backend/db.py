@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator
 import os
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -31,6 +31,10 @@ def create_db_and_tables() -> None:
     from . import models  # noqa: F401
 
     Base.metadata.create_all(_engine)
+    with _engine.begin() as connection:
+        columns = inspect(connection).get_columns("queue_items")
+        if not any(column["name"] == "sort_rank" for column in columns):
+            connection.exec_driver_sql("ALTER TABLE queue_items ADD COLUMN sort_rank INTEGER")
 
 
 def new_session() -> Session:

@@ -18,6 +18,7 @@ from yt_dlp.networking.exceptions import HTTPError as YTDLPHTTPError
 from backend import main
 from backend.db import Base
 from backend.models import QueueItem
+from backend.queue_order import persist_queue_order
 from backend.runtime_config import initialize_runtime_settings
 
 
@@ -106,6 +107,23 @@ class AutoPlayRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(20, main._current_queue_item_id)
         self.assertEqual([20, 30], self.queued())
         self.assertEqual(2, self.calls['20'])
+
+    async def test_reordered_current_track_completes_into_its_new_lower_id_neighbor(self):
+        await main._play_queue_item_internal(30, requested_by='test')
+        with self.sessions() as session:
+            persist_queue_order(session, [20, 30, 10])
+        self.assertEqual(30, main._current_queue_item_id)
+        await main._handle_playback_finished('stream:30')
+        self.assertEqual(10, main._current_queue_item_id)
+        self.assertEqual([10, 20], self.queued())
+
+    async def test_manually_removed_playing_entry_continues_from_queue_head(self):
+        await main._play_queue_item_internal(30, requested_by='test')
+        with self.sessions() as session:
+            persist_queue_order(session, [30, 20, 10])
+            main.delete_queue_item(30, session)
+        await main._handle_playback_finished('stream:30')
+        self.assertEqual(20, main._current_queue_item_id)
 
     async def test_manual_selection_reports_permanent_error_without_replacing_playing_track(self):
         original = self.resolver.side_effect
