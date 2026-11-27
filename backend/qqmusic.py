@@ -24,6 +24,9 @@ class QQMusicClient:
         }
         self._cookie = ""
         self._uin = ""
+        # 会员票据：qqmusic_key（QQ 登录）/ qm_keyst（微信登录），仅用于请求体鉴权，不落日志。
+        self._authst = ""
+        self._tme_login_type = 0
 
     def set_cookie(self, cookie: str | dict[str, str]) -> None:
         """设置 QQ 音乐 Cookie"""
@@ -52,7 +55,23 @@ class QQMusicClient:
 
         if uin_val.isdigit():
             self._uin = uin_val
-        logger.debug("QQ Music cookie updated; numeric_uin=%s", bool(self._uin))
+
+        # u.y.qq.com/cgi-bin/musicu.fcg 的会员鉴权走请求体 comm.authst，
+        # 只放 Cookie 头会被当作未登录，返回 result=104003。
+        self._authst = ""
+        self._tme_login_type = 0
+        for name, login_type in (("qqmusic_key", 2), ("qm_keyst", 1)):
+            if name in jar and jar[name].value:
+                self._authst = jar[name].value.strip()
+                self._tme_login_type = login_type
+                break
+
+        logger.debug(
+            "QQ Music cookie updated; numeric_uin=%s membership_auth=%s login_type=%s",
+            bool(self._uin),
+            bool(self._authst),
+            self._tme_login_type or "none",
+        )
 
     def get_cookie(self) -> str:
         """获取当前 Cookie"""
@@ -61,6 +80,12 @@ class QQMusicClient:
     def get_uin(self) -> str:
         """获取当前用户 UIN"""
         return self._uin
+
+    def _membership_comm_fields(self) -> dict[str, Any]:
+        """musicu.fcg 请求体 comm 中的会员鉴权字段；未登录时返回空。"""
+        if not self._authst or not self._uin:
+            return {}
+        return {"authst": self._authst, "tmeLoginType": self._tme_login_type}
 
     async def _post(self, url: str, body: str, headers: dict[str, str] | None = None, use_cookie: bool = True) -> dict[str, Any]:
         """通用 POST 请求方法"""
@@ -127,7 +152,8 @@ class QQMusicClient:
                 "format": "json",
                 "ct": 24,
                 "cv": 0,
-                "g_tk": g_tk
+                "g_tk": g_tk,
+                **self._membership_comm_fields(),
             }
         }
         
@@ -430,6 +456,10 @@ class QQMusicClient:
                 
                 # 根据错误码提供更具体的错误信息
                 if result_code == 104003:
+                    if not self._authst:
+                        logger.warning(
+                            "QQ Music cookie has no qqmusic_key/qm_keyst; VIP tracks cannot be authorised"
+                        )
                     raise Exception("该歌曲需要 VIP 会员或付费购买才能播放")
                 elif result_code:
                     raise Exception(f"无法获取播放链接，错误码: {result_code}")
@@ -762,11 +792,15 @@ class QQMusicClient:
             raise Exception("未设置 Cookie，请先登录")
         
         url = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        comm: dict[str, Any] = {
+            "ct": 24,
+            "cv": 0,
+        }
+        if self._uin:
+            comm["uin"] = self._uin
+        comm.update(self._membership_comm_fields())
         body = {
-            "comm": {
-                "ct": 24,
-                "cv": 0
-            },
+            "comm": comm,
             "req_0": {
                 "module": "music.user.UserInfoServer",
                 "method": "get_user_detail_info",
