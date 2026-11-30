@@ -6,6 +6,7 @@ import {
   Search, 
   Play, 
   Plus, 
+  ListPlus,
   Heart, 
   Clock,
   Music,
@@ -238,7 +239,7 @@ function selectHotSearch(hotItem: any) {
   search()
 }
 
-async function enqueue(song: any, playNow: boolean) {
+async function enqueue(song: any, playNow: boolean, allPages = false) {
   error.value = ''
   status.value = ''
   try {
@@ -248,8 +249,9 @@ async function enqueue(song: any, playNow: boolean) {
         throw new Error('未找到 B 站视频 ID')
       }
 
-      const res = await apiPost<{ ok: boolean; id: number; trial?: boolean }>('/queue/bilibili', {
+      const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
         video_id: videoId,
+        include_all_pages: allPages,
         title: getSongTitle(song) || videoId,
         artist: getSongArtist(song),
         album: getSongAlbum(song),
@@ -257,7 +259,7 @@ async function enqueue(song: any, playNow: boolean) {
         cover_url: getSongArtwork(song),
         duration_ms: getSongDurationMs(song),
       })
-      status.value = `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
+      status.value = allPages ? `已加入 ${res.count} 个分集` : `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
     } else if (selectedPlatform.value === 'qqmusic') {
       const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/qqmusic', {
         song_mid: String(song.mid || song.songmid),
