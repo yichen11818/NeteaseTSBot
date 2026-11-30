@@ -1920,11 +1920,22 @@ def _normalize_bilibili_view_summary(view_data: dict, *, fallback_video_id: str 
     pages = view_data.get("pages") if isinstance(view_data.get("pages"), list) else []
     first_page = pages[0] if pages and isinstance(pages[0], dict) else {}
     page_duration_s = _coerce_positive_int(first_page.get("duration"))
+
+    ugc = view_data.get("ugc_season") if isinstance(view_data.get("ugc_season"), dict) else {}
+    season_id = _coerce_positive_int(ugc.get("id"))
+    season_episodes = 0
+    for section in ugc.get("sections") or []:
+        if isinstance(section, dict):
+            season_episodes += len(section.get("episodes") or [])
+
     return {
         "video_id": video_id,
         "description": _clean_bilibili_text(view_data.get("desc") or ""),
         "page_count": len(pages) if isinstance(view_data.get("pages"), list) else None,
         "page_duration_ms": page_duration_s * 1000 if page_duration_s else None,
+        "season_id": season_id,
+        "season_title": _clean_bilibili_text(ugc.get("title") or "") if season_id else "",
+        "season_ep_count": season_episodes if season_id else None,
         "likes": _coerce_non_negative_int(stat.get("like")),
         "favorites": _coerce_non_negative_int(stat.get("favorite")),
         "coins": _coerce_non_negative_int(stat.get("coin")),
@@ -1978,7 +1989,15 @@ async def _enrich_bilibili_search_item(item: dict) -> dict:
     enriched = dict(item)
     if summary.get("description"):
         enriched["description"] = summary["description"]
-    for key in ("likes", "favorites", "coins", "page_count"):
+    for key in (
+        "likes",
+        "favorites",
+        "coins",
+        "page_count",
+        "season_id",
+        "season_title",
+        "season_ep_count",
+    ):
         value = summary.get(key)
         if value is not None:
             enriched[key] = value

@@ -293,10 +293,30 @@ async function enqueue(song: any, playNow: boolean, allPages = false) {
   }
 }
 
+const showImportPanel = ref(false)
 const collectionUrl = ref('')
 const collectionPreview = ref<any>(null)
 const collectionBusy = ref(false)
 const collectionStatus = ref('')
+
+function seasonOf(song: any) {
+  const id = Number(song?.season_id || 0)
+  if (!id) return null
+  return { id, title: String(song?.season_title || ''), count: Number(song?.season_ep_count || 0) }
+}
+
+function collectionBadgeLabel(song: any): string {
+  const season = seasonOf(song)
+  if (season) return season.count > 0 ? `合集 ${season.count} 集` : '合集'
+  const pages = Number(song?.page_count || 0)
+  return pages > 1 ? `${pages}P` : ''
+}
+
+function collectionBadgeTitle(song: any): string {
+  const season = seasonOf(song)
+  if (season) return season.title ? `加入合集「${season.title}」` : '加入该视频所在合集'
+  return '加入全部分P'
+}
 
 async function resolveBilibiliCollection() {
   collectionStatus.value = ''
@@ -635,6 +655,22 @@ onMounted(() => {
           </div>
         </div>
         
+        <!-- Bilibili collection import entry -->
+        <div v-if="selectedPlatform === 'bilibili'" class="flex items-center gap-2">
+          <button
+            @click="showImportPanel = !showImportPanel"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors',
+              showImportPanel
+                ? 'bg-pink-50 text-[#fb7299]'
+                : 'text-gray-600 hover:text-[#fb7299] hover:bg-pink-50'
+            ]"
+          >
+            <Library :size="16" />
+            导入收藏夹/合集
+          </button>
+        </div>
+
         <!-- QQ Music Config Status -->
         <div v-if="selectedPlatform === 'qqmusic'" class="flex items-center gap-2">
           <div v-if="qqMusicConfigured" class="flex items-center gap-2 text-sm text-green-600">
@@ -726,15 +762,20 @@ onMounted(() => {
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
-      <!-- Bilibili favourite folder / UGC season import -->
+      <!-- Bilibili favourite folder / UGC season import (collapsed by default) -->
       <div
-        v-if="selectedPlatform === 'bilibili'"
-        class="mb-5 rounded-2xl border border-pink-100 bg-pink-50/40 p-4 md:p-5"
+        v-if="showImportPanel && selectedPlatform === 'bilibili'"
+        class="mb-4 rounded-xl border border-gray-200 bg-white p-4"
       >
-        <div class="flex items-center gap-2 mb-3">
-          <Library :size="16" class="text-[#fb7299]" />
-          <h3 class="text-sm font-bold text-gray-900">收藏夹 / 合集批量导入</h3>
-          <span class="text-[11px] text-gray-500">支持 list/ml 链接、favlist、collectiondetail</span>
+        <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-bold text-gray-900">导入收藏夹 / 合集</h3>
+          <span class="text-[11px] text-gray-400">list/ml · favlist · collectiondetail · 合集内任意视频</span>
+          <button
+            @click="showImportPanel = false"
+            class="ml-auto text-xs text-gray-400 hover:text-gray-600"
+          >
+            收起
+          </button>
         </div>
 
         <div class="flex flex-col md:flex-row gap-2">
@@ -742,50 +783,46 @@ onMounted(() => {
             v-model="collectionUrl"
             type="text"
             aria-label="B站收藏夹或合集链接"
-            placeholder="粘贴 https://www.bilibili.com/list/ml... 或 space.bilibili.com/.../favlist?fid=..."
-            class="flex-1 px-3 py-2.5 bg-white border border-pink-100 rounded-xl text-sm text-gray-900 outline-none focus:ring-2 focus:ring-pink-100 focus:border-[#fb7299] transition-all"
+            placeholder="粘贴收藏夹 / 合集 / 合集内视频链接"
+            class="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:bg-white focus:border-[#fb7299] transition-all"
             @keypress.enter="resolveBilibiliCollection"
           />
           <div class="flex gap-2">
             <button
               @click="resolveBilibiliCollection"
               :disabled="collectionBusy || !collectionUrl.trim()"
-              class="px-4 py-2.5 bg-white border border-pink-200 text-[#fb7299] rounded-xl text-sm font-medium hover:bg-pink-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
+              class="px-3 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
             >
-              <Loader2 v-if="collectionBusy" :size="16" class="animate-spin" />
+              <Loader2 v-if="collectionBusy" :size="14" class="animate-spin" />
               <span v-else>识别</span>
             </button>
             <button
               @click="enqueueBilibiliCollection"
               :disabled="collectionBusy || !collectionUrl.trim()"
-              class="px-4 py-2.5 bg-[#fb7299] hover:bg-[#e45f87] text-white rounded-xl text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
+              class="px-3 py-2 bg-[#fb7299] hover:bg-[#e45f87] text-white rounded-lg text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
             >
-              <ListPlus :size="16" />
-              全部加入队列
+              <ListPlus :size="14" />
+              全部加入
             </button>
           </div>
         </div>
 
-        <p v-if="collectionStatus" class="mt-3 text-xs text-gray-600">{{ collectionStatus }}</p>
+        <p v-if="collectionStatus" class="mt-2 text-xs text-gray-600">{{ collectionStatus }}</p>
 
-        <div v-if="collectionPreview?.items?.length" class="mt-3 grid gap-1.5">
+        <div
+          v-if="collectionPreview?.items?.length"
+          class="mt-2 max-h-44 overflow-y-auto divide-y divide-gray-50 rounded-lg border border-gray-100"
+        >
           <div
             v-for="item in collectionPreview.items"
             :key="item.video_id"
-            class="flex items-center gap-2 text-xs text-gray-600 bg-white/70 rounded-lg px-3 py-1.5"
+            class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-600"
           >
-            <span class="font-mono text-[10px] text-gray-400 shrink-0">{{ item.video_id }}</span>
-            <span class="truncate">{{ item.title }}</span>
-            <span v-if="item.duration_ms" class="ml-auto shrink-0 text-gray-400">
+            <span class="truncate flex-1">{{ item.title }}</span>
+            <span v-if="item.duration_ms" class="shrink-0 text-gray-400 tabular-nums">
               {{ formatDuration(item.duration_ms) }}
             </span>
           </div>
-          <p
-            v-if="collectionPreview.total > collectionPreview.items.length"
-            class="text-[11px] text-gray-400"
-          >
-            仅预览前 {{ collectionPreview.items.length }} 条，共 {{ collectionPreview.total }} 条
-          </p>
         </div>
       </div>
 
@@ -880,6 +917,17 @@ onMounted(() => {
                 {{ formatSongDuration(song) }}
               </div>
 
+              <!-- Collection / multi-page badge -->
+              <button
+                v-if="selectedPlatform === 'bilibili' && collectionBadgeLabel(song)"
+                @click.stop="enqueueWholeBilibiliVideo(song)"
+                class="absolute top-2 right-2 z-10 flex items-center gap-1 px-2 py-1 rounded-md bg-black/65 backdrop-blur-md text-white text-[10px] font-medium hover:bg-[#fb7299] transition-colors"
+                :title="collectionBadgeTitle(song)"
+              >
+                <Library :size="11" />
+                {{ collectionBadgeLabel(song) }}
+              </button>
+
               <!-- Play Overlay -->
               <div 
                 class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-all duration-300 flex items-center justify-center cursor-pointer backdrop-blur-[2px]"
@@ -941,15 +989,6 @@ onMounted(() => {
                 </button>
                 
                 <div class="flex gap-2">
-                  <button
-                    v-if="selectedPlatform === 'bilibili'"
-                    @click.stop="enqueueWholeBilibiliVideo(song)"
-                    class="p-2.5 text-gray-500 hover:text-[#fb7299] hover:bg-pink-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
-                    :title="Number(song?.page_count || 0) > 1 ? '加入全部分P' : '加入该视频所在合集'"
-                  >
-                    <Library :size="18" />
-                  </button>
-
                   <button
                     @click="enqueue(song, false)"
                     class="p-2.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
