@@ -242,6 +242,23 @@ function selectHotSearch(hotItem: any) {
 }
 
 async function enqueue(song: any, playNow: boolean, allPages = false) {
+  if (selectedPlatform.value === 'bilibili' && !allPages) {
+    const pages = Number(song?.page_count || 0)
+    if (pages > 1) {
+      pageChoice.value = {
+        song,
+        playNow,
+        pages,
+        title: getSongTitle(song),
+        durationMs: getSongDurationMs(song),
+      }
+      return
+    }
+  }
+  await runEnqueue(song, playNow, allPages)
+}
+
+async function runEnqueue(song: any, playNow: boolean, allPages = false) {
   error.value = ''
   status.value = ''
   try {
@@ -251,9 +268,10 @@ async function enqueue(song: any, playNow: boolean, allPages = false) {
         throw new Error('未找到 B 站视频 ID')
       }
       // Multi-page search hits report the summed duration; queue page 1 so the
-      // backend resolves the per-page duration instead.
+      // backend resolves the per-page duration instead. "All pages" must use
+      // the bare id, otherwise the batch endpoint rejects the ?p= suffix.
       const pageCount = Number(song?.page_count || 0)
-      const queueVideoId = pageCount > 1 ? `${videoId}?p=1` : videoId
+      const queueVideoId = pageCount > 1 && !allPages ? `${videoId}?p=1` : videoId
 
       const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
         video_id: queueVideoId,
@@ -357,14 +375,37 @@ async function enqueueBilibiliCollection() {
   }
 }
 
+const pageChoice = ref<any>(null)
 const pagePicker = ref<any>(null)
 const pagePickerLoading = ref(false)
 
-async function openPagePicker(song: any) {
+async function chooseCurrentPage() {
+  const choice = pageChoice.value
+  pageChoice.value = null
+  if (!choice) return
+  await runEnqueue(choice.song, choice.playNow, false)
+}
+
+async function chooseAllPages() {
+  const choice = pageChoice.value
+  pageChoice.value = null
+  if (!choice) return
+  await runEnqueue(choice.song, choice.playNow, true)
+}
+
+function chooseSpecificPage() {
+  const choice = pageChoice.value
+  pageChoice.value = null
+  if (!choice) return
+  openPagePicker(choice.song, choice.playNow)
+}
+
+async function openPagePicker(song: any, playNow = false) {
   const videoId = getBilibiliVideoId(song)
   if (!videoId) return
   pagePicker.value = {
     videoId,
+    playNow,
     title: getSongTitle(song),
     artist: getSongArtist(song),
     album: getSongAlbum(song),
@@ -395,11 +436,11 @@ async function queuePickedPage(page: any) {
       title: page.part_name || page.title || picker.title,
       artist: picker.artist,
       album: picker.album,
-      play_now: false,
+      play_now: !!picker.playNow,
       cover_url: picker.cover,
       duration_ms: page.duration_ms,
     })
-    status.value = `已加入 P${page.page}`
+    status.value = picker.playNow ? `正在播放 P${page.page}` : `已加入 P${page.page}`
     setTimeout(() => {
       status.value = ''
     }, 3000)
@@ -1217,6 +1258,54 @@ onMounted(() => {
 
   </div>
   <FloatingErrorToast :message="actionError" />
+
+  <!-- Multi-page choice -->
+  <div v-if="pageChoice" class="fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-black/40" @click="pageChoice = null"></div>
+    <div class="relative w-full max-w-sm bg-white rounded-2xl shadow-2xl p-5">
+      <p class="text-sm font-bold text-gray-900">
+        这个视频有 {{ pageChoice.pages }} 个分P
+      </p>
+      <p class="mt-1 text-xs text-gray-500 line-clamp-2">{{ pageChoice.title }}</p>
+
+      <div class="mt-4 space-y-2">
+        <button
+          @click="chooseCurrentPage"
+          class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
+        >
+          <span class="text-sm font-medium text-gray-800">
+            只{{ pageChoice.playNow ? '播放' : '加入' }}当前 P1
+          </span>
+          <span class="text-[11px] text-gray-400">仅这一集</span>
+        </button>
+        <button
+          @click="chooseAllPages"
+          class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
+        >
+          <span class="text-sm font-medium text-gray-800">
+            全部 {{ pageChoice.pages }} 个分P
+          </span>
+          <span class="text-[11px] text-gray-400">
+            从第一P{{ pageChoice.playNow ? '开始播放' : '排队' }}
+          </span>
+        </button>
+        <button
+          @click="chooseSpecificPage"
+          class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
+        >
+          <span class="text-sm font-medium text-gray-800">选择其他分P…</span>
+          <span class="text-[11px] text-gray-400">打开分P列表</span>
+        </button>
+      </div>
+
+      <button
+        @click="pageChoice = null"
+        class="mt-3 w-full py-2 text-xs text-gray-400 hover:text-gray-600 transition-colors"
+      >
+        取消
+      </button>
+    </div>
+  </div>
 
   <!-- Multi-page picker -->
   <div

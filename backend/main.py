@@ -5487,8 +5487,8 @@ async def add_queue_qqmusic(req: AddQQMusicQueueRequest) -> dict:
 
 async def _enqueue_bilibili_pages(req: AddBilibiliQueueRequest) -> dict:
     video = _extract_bilibili_video_id(req.video_id)
-    if not video or req.play_now or requested_page(req.video_id) is not None or part_ref(req.video_id):
-        raise HTTPException(400, '批量入队需要完整视频标识，不支持指定分集或立即播放')
+    if not video or requested_page(req.video_id) is not None or part_ref(req.video_id):
+        raise HTTPException(400, '批量入队需要完整视频标识，不支持指定分集')
     entries = await asyncio.to_thread(_bilibili_page_entries, video)
     items = []
     for entry in entries:
@@ -5632,7 +5632,16 @@ async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> di
 async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
     try:
         if req.include_all_pages:
-            return await _enqueue_bilibili_pages(req)
+            result = await _enqueue_bilibili_pages(req)
+            if req.play_now and result.get("id"):
+                await _continue_auto_play(
+                    None,
+                    repeat_finished=False,
+                    preferred_item_id=int(result["id"]),
+                    report_initial_error=True,
+                    requested_by="web",
+                )
+            return result
         item_id, trial = await _enqueue_bilibili_song(
             video_id=req.video_id,
             title=req.title,
