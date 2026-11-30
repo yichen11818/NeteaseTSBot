@@ -20,6 +20,9 @@ import httpx
 
 _NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
 _WBI_KEY_CACHE_TTL_S = 30.0
+# After a failed nav call stop retrying for a while; playback should not hammer
+# Bilibili once the exit IP is rate limited (403) or the response is not JSON.
+_WBI_FAILURE_TTL_S = 60.0
 _REQUEST_TIMEOUT_S = 10.0
 
 # Position table used to shuffle img_key + sub_key into the 32 char mixin key.
@@ -42,6 +45,8 @@ class WbiKeys:
 
 _cache_lock = threading.Lock()
 _cache: tuple[float, WbiKeys] | None = None
+_failure_lock = threading.Lock()
+_failure: tuple[float, Exception] | None = None
 
 
 def _key_from_url(value: object) -> str:
@@ -94,9 +99,27 @@ def remember_wbi_keys(img_url: object, sub_url: object) -> WbiKeys | None:
 
 
 def clear_wbi_key_cache() -> None:
+    global _cache, _failure
     with _cache_lock:
-        global _cache
         _cache = None
+    with _failure_lock:
+        _failure = None
+
+
+def _recent_failure() -> Exception | None:
+    with _failure_lock:
+        if _failure is None:
+            return None
+        until, exc = _failure
+        if until > time.time():
+            return exc
+    return None
+
+
+def _record_failure(exc: Exception) -> None:
+    global _failure
+    with _failure_lock:
+        _failure = (time.time() + _WBI_FAILURE_TTL_S, exc)
 
 
 def get_wbi_keys(
@@ -112,26 +135,50 @@ def get_wbi_keys(
     if cached is not None and not force and cached[0] + _WBI_KEY_CACHE_TTL_S > now:
         return cached[1]
 
-    with httpx.Client(
-        timeout=_REQUEST_TIMEOUT_S,
-        follow_redirects=True,
-        headers=dict(headers or {}),
-        cookies=dict(cookies or {}),
-    ) as client:
-        response = client.get(_NAV_URL)
-        response.raise_for_status()
-        payload = response.json()
+    if not force:
+        recent = _recent_failure()
+        if recent is not None:
+            raise recent
+
+    try:
+        with httpx.Client(
+            timeout=_REQUEST_TIMEOUT_S,
+            follow_redirects=True,
+            headers=dict(headers or {}),
+            cookies=dict(cookies or {}),
+        ) as client:
+            response = client.get(_NAV_URL)
+            response.raise_for_status()
+            content_type = (response.headers.get("content-type") or "").lower()
+            if "json" not in content_type:
+                # A 403 risk-control page lands here; raise a readable error
+                # instead of a JSON decode failure.
+                raise ValueError(
+                    f"bilibili nav returned non-json response (HTTP {response.status_code})"
+                )
+            payload = response.json()
+    except Exception as exc:
+        _record_failure(exc)
+        raise
 
     if not isinstance(payload, dict):
-        raise ValueError("bilibili nav returned invalid payload")
+        error = ValueError("bilibili nav returned invalid payload")
+        _record_failure(error)
+        raise error
     data = payload.get("data")
     if not isinstance(data, dict):
-        raise ValueError("bilibili nav returned invalid data")
+        error = ValueError("bilibili nav returned invalid data")
+        _record_failure(error)
+        raise error
     wbi_img = data.get("wbi_img")
     if not isinstance(wbi_img, dict):
-        raise ValueError("bilibili nav returned no wbi_img")
+        error = ValueError("bilibili nav returned no wbi_img")
+        _record_failure(error)
+        raise error
 
     keys = remember_wbi_keys(wbi_img.get("img_url"), wbi_img.get("sub_url"))
     if keys is None:
-        raise ValueError("bilibili nav returned incomplete wbi_img")
+        error = ValueError("bilibili nav returned incomplete wbi_img")
+        _record_failure(error)
+        raise error
     return keys

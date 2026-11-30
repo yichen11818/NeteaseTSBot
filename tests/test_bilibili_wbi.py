@@ -66,6 +66,8 @@ class WbiSignTests(unittest.TestCase):
         calls = []
 
         class FakeResponse:
+            headers = {"content-type": "application/json; charset=utf-8"}
+
             def raise_for_status(self):
                 pass
 
@@ -105,6 +107,8 @@ class WbiSignTests(unittest.TestCase):
 
     def test_get_wbi_keys_rejects_payload_without_wbi_img(self):
         class FakeResponse:
+            headers = {"content-type": "application/json; charset=utf-8"}
+
             def raise_for_status(self):
                 pass
 
@@ -126,6 +130,61 @@ class WbiSignTests(unittest.TestCase):
 
         with patch.object(wbi.httpx, "Client", FakeClient), self.assertRaises(ValueError):
             wbi.get_wbi_keys()
+
+    def test_non_json_response_reports_readable_error(self):
+        class FakeResponse:
+            status_code = 403
+            headers = {"content-type": "text/html; charset=utf-8"}
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+            def get(self, url):
+                return FakeResponse()
+
+        with patch.object(wbi.httpx, "Client", FakeClient), self.assertRaises(ValueError) as raised:
+            wbi.get_wbi_keys()
+        self.assertIn("non-json", str(raised.exception))
+        self.assertIn("403", str(raised.exception))
+
+    def test_failed_key_fetch_is_cached_for_a_minute(self):
+        calls = []
+
+        class FailingClient:
+            def __init__(self, **kwargs):
+                calls.append(kwargs)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+            def get(self, url):
+                raise wbi.httpx.ConnectError("blocked")
+
+        with patch.object(wbi.httpx, "Client", FailingClient):
+            with self.assertRaises(Exception):
+                wbi.get_wbi_keys()
+            with self.assertRaises(Exception):
+                wbi.get_wbi_keys()
+            self.assertEqual(1, len(calls), "second call must reuse the cached failure")
+            with self.assertRaises(Exception):
+                wbi.get_wbi_keys(force=True)
+            self.assertEqual(2, len(calls), "force bypasses the failure cache")
 
 
 if __name__ == "__main__":

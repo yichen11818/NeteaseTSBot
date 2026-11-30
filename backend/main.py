@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -1677,6 +1678,24 @@ def _build_bilibili_request_cookies(cookie: str | None = None) -> dict[str, str]
     return cookies
 
 
+_bilibili_wbi_warning_lock = threading.Lock()
+_bilibili_wbi_warning_at = 0.0
+
+
+def _log_bilibili_wbi_failure(path: str, exc: Exception) -> None:
+    """Rate-limit the warning: one per minute, debug for the rest."""
+    global _bilibili_wbi_warning_at
+    now = time.time()
+    with _bilibili_wbi_warning_lock:
+        should_warn = now - _bilibili_wbi_warning_at > 60.0
+        if should_warn:
+            _bilibili_wbi_warning_at = now
+    if should_warn:
+        logger.warning("bilibili wbi key fetch failed for %s: %s", path, exc)
+    else:
+        logger.debug("bilibili wbi key fetch failed for %s: %s", path, exc)
+
+
 def _request_bilibili_api_sync(
     path: str,
     params: dict[str, object],
@@ -1697,7 +1716,7 @@ def _request_bilibili_api_sync(
         except Exception as exc:
             # Signing is best effort: unsigned requests still work for some
             # endpoints and are better than failing the whole playback.
-            logger.warning("bilibili wbi key fetch failed for %s: %s", path, exc)
+            _log_bilibili_wbi_failure(path, exc)
         else:
             params = sign_params(params, keys)
 

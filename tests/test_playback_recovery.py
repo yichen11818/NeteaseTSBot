@@ -12,6 +12,7 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from yt_dlp.utils import DownloadError, ExtractorError
 from yt_dlp.networking.exceptions import HTTPError as YTDLPHTTPError
 
@@ -24,7 +25,13 @@ from backend.runtime_config import initialize_runtime_settings
 
 class AutoPlayRetryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        engine = create_engine('sqlite:///:memory:')
+        # worker threads (asyncio.to_thread) also read this in-memory database,
+        # so the single connection must be shareable across threads.
+        engine = create_engine(
+            'sqlite:///:memory:',
+            connect_args={'check_same_thread': False},
+            poolclass=StaticPool,
+        )
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
         self.sessions = sessionmaker(bind=engine)

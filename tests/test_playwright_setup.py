@@ -67,10 +67,15 @@ class PlaywrightStatusTests(unittest.TestCase):
             def __exit__(self, *exc_info):
                 return False
 
-        with patch.object(playwright_setup, "dependency_installed", return_value=True), patch(
-            "playwright.sync_api.sync_playwright", return_value=FakePlaywright()
+        # playwright is an optional dependency; the probe must work without it.
+        with patch.object(playwright_setup, "dependency_installed", return_value=True), patch.object(
+            playwright_setup, "_load_sync_playwright", return_value=lambda: FakePlaywright()
         ):
             self.assertTrue(playwright_setup.browser_installed())
+
+    def test_browser_installed_is_false_without_optional_package(self):
+        with patch.object(playwright_setup, "dependency_installed", return_value=False):
+            self.assertFalse(playwright_setup.browser_installed())
 
 
 class _FakeSession:

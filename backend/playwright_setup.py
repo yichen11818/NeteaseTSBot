@@ -46,6 +46,13 @@ def reset_browser_cache() -> None:
         _browser_cache = None
 
 
+def _load_sync_playwright():
+    """Late import so the module works when the optional package is absent."""
+    from playwright.sync_api import sync_playwright
+
+    return sync_playwright
+
+
 def browser_installed() -> bool:
     """Whether the Chromium binary exists, without launching a browser."""
     global _browser_cache
@@ -59,9 +66,7 @@ def browser_installed() -> bool:
 
     installed = False
     try:
-        from playwright.sync_api import sync_playwright
-
-        with sync_playwright() as playwright:
+        with _load_sync_playwright()() as playwright:
             executable = playwright.chromium.executable_path
         installed = bool(executable) and Path(executable).is_file()
     except Exception as exc:
