@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from .bilibili_cache import prune_audio_cache
 from .bilibili_errors import BilibiliPlaybackError, bilibili_fallback_error, bilibili_playback_error
+from .bilibili_proto import parse_web_subtitle_response
 from .diagnostics import run_diagnostics
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
@@ -2031,6 +2032,67 @@ def _fetch_bilibili_player_subtitle_catalog_sync(
     return []
 
 
+def _fetch_bilibili_protobuf_subtitle_catalog_sync(
+    video_id: str,
+    *,
+    aid: int,
+    cid: int,
+    cookie: str | None = None,
+) -> list[dict]:
+    """Read AI subtitle tracks from the newer protobuf subtitle endpoint.
+
+    The endpoint answers with protobuf and only lists AI tracks for a
+    logged-in account, so it is skipped entirely without an admin cookie.
+    """
+    if not cookie:
+        return []
+
+    headers = dict(_BILIBILI_DEFAULT_HEADERS)
+    headers["referer"] = _build_bilibili_video_url(video_id)
+    headers["accept"] = "*/*"
+    cookies = _build_bilibili_request_cookies(cookie)
+    params = {
+        "oid": int(aid),
+        "pid": int(cid),
+        "context_ext": '{"video_type":1}',
+        "type": 1,
+        "cur_production_type": 0,
+        "preferred_language": "ai-zh",
+        "playlist_switch": 0,
+    }
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
+            resp = client.get("https://api.bilibili.com/x/v2/subtitle/web/view", params=params)
+            resp.raise_for_status()
+            raw = resp.content
+    except httpx.HTTPError as exc:
+        logger.info("bilibili protobuf subtitle request failed for %s: %s", video_id, exc)
+        return []
+
+    if not raw or raw[:1] == b"{":
+        # Logged-out or rejected requests answer with a JSON error body.
+        return []
+
+    subtitles: list[dict] = []
+    for index, track in enumerate(parse_web_subtitle_response(raw)):
+        url = _normalize_bilibili_subtitle_url(track.get("subtitle_url"))
+        if not url:
+            continue
+        lan = str(track.get("lan") or "").strip()
+        lan_doc = str(track.get("lan_doc") or "").strip()
+        lowered = f"{lan} {lan_doc}".lower()
+        subtitles.append(
+            {
+                "subtitle_url": url,
+                "lan": lan,
+                "lan_doc": lan_doc,
+                "order_index": index,
+                "is_auto": lan.lower().startswith("ai-") or "自动" in lan_doc or "ai" in lowered,
+            }
+        )
+    return subtitles
+
+
 def _fetch_bilibili_subtitle_catalog_sync(video_id: str, *, cookie: str | None = None) -> list[dict]:
     normalized_video_id = _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
@@ -2048,7 +2110,14 @@ def _fetch_bilibili_subtitle_catalog_sync(video_id: str, *, cookie: str | None =
     if aid is None or cid is None:
         return []
 
-    return _fetch_bilibili_player_subtitle_catalog_sync(normalized_video_id, aid=aid, cid=cid, cookie=cookie)
+    subtitles = _fetch_bilibili_player_subtitle_catalog_sync(
+        normalized_video_id, aid=aid, cid=cid, cookie=cookie
+    )
+    if subtitles:
+        return subtitles
+    return _fetch_bilibili_protobuf_subtitle_catalog_sync(
+        normalized_video_id, aid=aid, cid=cid, cookie=cookie
+    )
 
 
 def _fetch_bilibili_subtitle_body_sync(subtitle_url: str, *, video_id: str, cookie: str | None = None) -> list[dict]:
@@ -2486,7 +2555,13 @@ def _download_bilibili_audio_sync(video_id: str) -> tuple[str, dict | None]:
         # fall back to the anonymous request when the cookie is absent or
         # rejected before giving up on the direct download.
         playurl_cookies: list[str | None] = [None]
-        admin_cookie = _get_admin_bilibili_cookie_or_none()
+        try:
+            admin_cookie = _get_admin_bilibili_cookie_or_none()
+        except Exception as exc:
+            # The download runs in a worker thread; a session backend that is
+            # bound to another thread must not break anonymous playback.
+            logger.debug("failed to read admin bilibili cookie: %s", exc)
+            admin_cookie = None
         if admin_cookie:
             playurl_cookies.insert(0, admin_cookie)
 
