@@ -186,7 +186,7 @@ x-netease-cookie: <cookie字符串>
 说明：
 
 - 这里的 `track_id` 实际上是“当前播放的队列项 ID”，不是媒体字符串 `track_id`
-- `repeat_mode` 取值：`none`、`all`、`one`
+- `repeat_mode` 取值：`none`（顺序播放，播完删除）、`once`（循环一次，播完保留且列表走完后停止）、`all`（列表循环，走完回到第一首）、`one`（单曲循环）
 
 ### 4.3 `GET /external/search`
 
@@ -528,7 +528,7 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | `duration` | number | 总时长，秒 |
 | `volume_percent` | integer | 音量百分比 |
 | `is_shuffled` | boolean | 是否启用随机 |
-| `repeat_mode` | string | `none`、`all`、`one` |
+| `repeat_mode` | string | `none`、`once`、`all`、`one` |
 
 ### 5.2 `PUT /voice/fx`
 
