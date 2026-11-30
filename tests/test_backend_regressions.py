@@ -517,9 +517,34 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
                 await main.voice_previous()
                 self.assertEqual(10 if mode == "one" else 20, main._current_queue_item_id)
 
+    async def test_next_preserves_item_when_keep_after_play_is_enabled(self) -> None:
+        main._repeat_mode = "none"
+        main._keep_after_play = True
+        await main._play_queue_item_internal(20, requested_by="test")
+        await main.voice_next()
+        self.assertEqual(30, main._current_queue_item_id)
+        self.assertEqual([10, 20, 30], self._queue_ids())
+
+    async def test_next_deletes_item_when_keep_after_play_is_disabled(self) -> None:
+        main._repeat_mode = "none"
+        main._keep_after_play = False
+        await main._play_queue_item_internal(20, requested_by="test")
+        await main.voice_next()
+        self.assertEqual(30, main._current_queue_item_id)
+        self.assertEqual([10, 30], self._queue_ids())
+
+    async def test_next_preserves_item_in_single_loop(self) -> None:
+        main._repeat_mode = "one"
+        main._keep_after_play = False
+        await main._play_queue_item_internal(20, requested_by="test")
+        await main.voice_next()
+        self.assertEqual(30, main._current_queue_item_id)
+        self.assertEqual([10, 20, 30], self._queue_ids())
+
     async def test_shuffled_next_wraps_and_preserves_repeat_all_queue(self) -> None:
         self._shuffle([30, 10, 20])
         main._repeat_mode = "all"
+        main._keep_after_play = True
         await main._play_queue_item_internal(20, requested_by="test")
         await main.voice_next()
         self.assertEqual(30, main._current_queue_item_id)

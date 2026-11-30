@@ -2975,7 +2975,7 @@ async def voice_next() -> dict:
         active_item_id = _pending_queue_item_id or _current_queue_item_id or _recovery_target_item_id()
     request_generation = await _invalidate_play_requests()
     removed_rank = None
-    if active_item_id and _repeat_mode == "none":
+    if active_item_id and _repeat_mode != "one" and not _keep_after_play:
         removed_rank = await _remove_queue_item_internal(active_item_id)
     await _set_now_playing_queue_item(None)
     await voice.skip()
