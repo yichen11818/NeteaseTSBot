@@ -6,6 +6,7 @@ import {
   Search, 
   Play, 
   Plus, 
+  ListPlus,
   Heart, 
   Clock,
   Music,
@@ -16,7 +17,9 @@ import {
   Star,
   Tv,
   ThumbsUp,
-  Coins
+  Coins,
+  Library,
+  X
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
@@ -238,7 +241,7 @@ function selectHotSearch(hotItem: any) {
   search()
 }
 
-async function enqueue(song: any, playNow: boolean) {
+async function enqueue(song: any, playNow: boolean, allPages = false) {
   error.value = ''
   status.value = ''
   try {
@@ -247,9 +250,14 @@ async function enqueue(song: any, playNow: boolean) {
       if (!videoId) {
         throw new Error('未找到 B 站视频 ID')
       }
+      // Multi-page search hits report the summed duration; queue page 1 so the
+      // backend resolves the per-page duration instead.
+      const pageCount = Number(song?.page_count || 0)
+      const queueVideoId = pageCount > 1 ? `${videoId}?p=1` : videoId
 
-      const res = await apiPost<{ ok: boolean; id: number; trial?: boolean }>('/queue/bilibili', {
-        video_id: videoId,
+      const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
+        video_id: queueVideoId,
+        include_all_pages: allPages,
         title: getSongTitle(song) || videoId,
         artist: getSongArtist(song),
         album: getSongAlbum(song),
@@ -257,7 +265,7 @@ async function enqueue(song: any, playNow: boolean) {
         cover_url: getSongArtwork(song),
         duration_ms: getSongDurationMs(song),
       })
-      status.value = `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
+      status.value = allPages ? `已加入 ${res.count} 个分集` : `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
     } else if (selectedPlatform.value === 'qqmusic') {
       const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/qqmusic', {
         song_mid: String(song.mid || song.songmid),
@@ -283,6 +291,165 @@ async function enqueue(song: any, playNow: boolean) {
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(playNow ? `点歌失败: ${msg}` : `添加到队列失败: ${msg}`)
+  }
+}
+
+const showImportPanel = ref(false)
+const collectionUrl = ref('')
+const collectionPreview = ref<any>(null)
+const collectionBusy = ref(false)
+const collectionStatus = ref('')
+
+function seasonOf(song: any) {
+  const id = Number(song?.season_id || 0)
+  if (!id) return null
+  return { id, title: String(song?.season_title || ''), count: Number(song?.season_ep_count || 0) }
+}
+
+function collectionBadgeLabel(song: any): string {
+  const season = seasonOf(song)
+  if (season) return season.count > 0 ? `合集 ${season.count} 集` : '合集'
+  const pages = Number(song?.page_count || 0)
+  return pages > 1 ? `${pages}P` : ''
+}
+
+function collectionBadgeTitle(song: any): string {
+  const season = seasonOf(song)
+  if (season) return season.title ? `加入合集「${season.title}」` : '加入该视频所在合集'
+  return '加入全部分P'
+}
+
+async function resolveBilibiliCollection() {
+  collectionStatus.value = ''
+  collectionPreview.value = null
+  const url = collectionUrl.value.trim()
+  if (!url) return
+  collectionBusy.value = true
+  try {
+    const res = await apiGet<any>(
+      `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`
+    )
+    collectionPreview.value = res
+    collectionStatus.value = `已识别${res.kind === 'fav' ? '收藏夹' : '合集'}「${res.title}」，共 ${res.total} 个视频`
+  } catch (e: any) {
+    collectionStatus.value = String(e?.message ?? e)
+  } finally {
+    collectionBusy.value = false
+  }
+}
+
+async function enqueueBilibiliCollection() {
+  const url = collectionUrl.value.trim()
+  if (!url) return
+  collectionBusy.value = true
+  try {
+    const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
+    const suffix = res.truncated ? '，已按上限截断' : ''
+    status.value = `已加入 ${res.count} 个视频（${res.title}${suffix}）`
+    collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+    setTimeout(() => {
+      status.value = ''
+    }, 4000)
+  } catch (e: any) {
+    collectionStatus.value = String(e?.message ?? e)
+  } finally {
+    collectionBusy.value = false
+  }
+}
+
+const pagePicker = ref<any>(null)
+const pagePickerLoading = ref(false)
+
+async function openPagePicker(song: any) {
+  const videoId = getBilibiliVideoId(song)
+  if (!videoId) return
+  pagePicker.value = {
+    videoId,
+    title: getSongTitle(song),
+    artist: getSongArtist(song),
+    album: getSongAlbum(song),
+    cover: getSongArtwork(song),
+    pages: [],
+  }
+  pagePickerLoading.value = true
+  try {
+    const res = await apiGet<any>(
+      `/bilibili/video/pages?video_id=${encodeURIComponent(videoId)}`
+    )
+    if (pagePicker.value) pagePicker.value.pages = res?.pages || []
+  } catch (e: any) {
+    pagePicker.value = null
+    showActionError(`读取分P失败: ${String(e?.message ?? e)}`)
+  } finally {
+    pagePickerLoading.value = false
+  }
+}
+
+async function queuePickedPage(page: any) {
+  if (!pagePicker.value) return
+  const picker = pagePicker.value
+  try {
+    await apiPost<any>('/queue/bilibili', {
+      video_id: `${picker.videoId}?p=${page.page}`,
+      include_all_pages: false,
+      title: page.part_name || page.title || picker.title,
+      artist: picker.artist,
+      album: picker.album,
+      play_now: false,
+      cover_url: picker.cover,
+      duration_ms: page.duration_ms,
+    })
+    status.value = `已加入 P${page.page}`
+    setTimeout(() => {
+      status.value = ''
+    }, 3000)
+  } catch (e: any) {
+    showActionError(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`)
+  }
+}
+
+async function queueAllPickedPages() {
+  if (!pagePicker.value) return
+  const picker = pagePicker.value
+  try {
+    const res = await apiPost<any>('/queue/bilibili', {
+      video_id: picker.videoId,
+      include_all_pages: true,
+      title: picker.title,
+      artist: picker.artist,
+      album: picker.album,
+      play_now: false,
+      cover_url: picker.cover,
+    })
+    status.value = `已加入 ${res.count} 个分P`
+    pagePicker.value = null
+    setTimeout(() => {
+      status.value = ''
+    }, 3000)
+  } catch (e: any) {
+    showActionError(`批量加入失败: ${String(e?.message ?? e)}`)
+  }
+}
+
+async function enqueueWholeBilibiliVideo(song: any) {
+  const videoId = getBilibiliVideoId(song)
+  if (!videoId) return
+  const pageCount = Number(song?.page_count || 0)
+  if (pageCount > 1) {
+    await openPagePicker(song)
+    return
+  }
+  try {
+    const res = await apiPost<any>('/queue/bilibili/collection', {
+      url: `https://www.bilibili.com/video/${videoId}`,
+      limit: 100,
+    })
+    status.value = `已加入合集「${res.title}」共 ${res.count} 个视频`
+    setTimeout(() => {
+      status.value = ''
+    }, 4000)
+  } catch (e: any) {
+    showActionError(`加入整部失败: ${String(e?.message ?? e)}`)
   }
 }
 
@@ -553,6 +720,22 @@ onMounted(() => {
           </div>
         </div>
         
+        <!-- Bilibili collection import entry -->
+        <div v-if="selectedPlatform === 'bilibili'" class="flex items-center gap-2">
+          <button
+            @click="showImportPanel = !showImportPanel"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors',
+              showImportPanel
+                ? 'bg-pink-50 text-[#fb7299]'
+                : 'text-gray-600 hover:text-[#fb7299] hover:bg-pink-50'
+            ]"
+          >
+            <Library :size="16" />
+            导入收藏夹/合集
+          </button>
+        </div>
+
         <!-- QQ Music Config Status -->
         <div v-if="selectedPlatform === 'qqmusic'" class="flex items-center gap-2">
           <div v-if="qqMusicConfigured" class="flex items-center gap-2 text-sm text-green-600">
@@ -644,6 +827,70 @@ onMounted(() => {
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
+      <!-- Bilibili favourite folder / UGC season import (collapsed by default) -->
+      <div
+        v-if="showImportPanel && selectedPlatform === 'bilibili'"
+        class="mb-4 rounded-xl border border-gray-200 bg-white p-4"
+      >
+        <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-bold text-gray-900">导入收藏夹 / 合集</h3>
+          <span class="text-[11px] text-gray-400">list/ml · favlist · collectiondetail · 合集内任意视频</span>
+          <button
+            @click="showImportPanel = false"
+            class="ml-auto text-xs text-gray-400 hover:text-gray-600"
+          >
+            收起
+          </button>
+        </div>
+
+        <div class="flex flex-col md:flex-row gap-2">
+          <input
+            v-model="collectionUrl"
+            type="text"
+            aria-label="B站收藏夹或合集链接"
+            placeholder="粘贴收藏夹 / 合集 / 合集内视频链接"
+            class="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:bg-white focus:border-[#fb7299] transition-all"
+            @keypress.enter="resolveBilibiliCollection"
+          />
+          <div class="flex gap-2">
+            <button
+              @click="resolveBilibiliCollection"
+              :disabled="collectionBusy || !collectionUrl.trim()"
+              class="px-3 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
+            >
+              <Loader2 v-if="collectionBusy" :size="14" class="animate-spin" />
+              <span v-else>识别</span>
+            </button>
+            <button
+              @click="enqueueBilibiliCollection"
+              :disabled="collectionBusy || !collectionUrl.trim()"
+              class="px-3 py-2 bg-[#fb7299] hover:bg-[#e45f87] text-white rounded-lg text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
+            >
+              <ListPlus :size="14" />
+              全部加入
+            </button>
+          </div>
+        </div>
+
+        <p v-if="collectionStatus" class="mt-2 text-xs text-gray-600">{{ collectionStatus }}</p>
+
+        <div
+          v-if="collectionPreview?.items?.length"
+          class="mt-2 max-h-44 overflow-y-auto divide-y divide-gray-50 rounded-lg border border-gray-100"
+        >
+          <div
+            v-for="item in collectionPreview.items"
+            :key="item.video_id"
+            class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-600"
+          >
+            <span class="truncate flex-1">{{ item.title }}</span>
+            <span v-if="item.duration_ms" class="shrink-0 text-gray-400 tabular-nums">
+              {{ formatDuration(item.duration_ms) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <!-- Status messages -->
       <div v-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
         <div class="font-medium">搜索失败</div>
@@ -734,6 +981,17 @@ onMounted(() => {
               <div class="absolute bottom-2 right-2 px-2 py-1 bg-black/60 backdrop-blur-md text-white text-[10px] font-mono rounded-md z-10">
                 {{ formatSongDuration(song) }}
               </div>
+
+              <!-- Collection / multi-page badge -->
+              <button
+                v-if="selectedPlatform === 'bilibili' && collectionBadgeLabel(song)"
+                @click.stop="enqueueWholeBilibiliVideo(song)"
+                class="absolute top-2 right-2 z-10 flex items-center gap-1 px-2 py-1 rounded-md bg-black/65 backdrop-blur-md text-white text-[10px] font-medium hover:bg-[#fb7299] transition-colors"
+                :title="collectionBadgeTitle(song)"
+              >
+                <Library :size="11" />
+                {{ collectionBadgeLabel(song) }}
+              </button>
 
               <!-- Play Overlay -->
               <div 
@@ -959,4 +1217,55 @@ onMounted(() => {
 
   </div>
   <FloatingErrorToast :message="actionError" />
+
+  <!-- Multi-page picker -->
+  <div
+    v-if="pagePicker"
+    class="fixed inset-0 z-[60] flex items-end md:items-center justify-center"
+  >
+    <div class="absolute inset-0 bg-black/40" @click="pagePicker = null"></div>
+    <div
+      class="relative w-full md:max-w-lg max-h-[70vh] bg-white rounded-t-2xl md:rounded-2xl shadow-2xl flex flex-col"
+    >
+      <div class="flex items-center gap-3 px-4 py-3 border-b border-gray-100">
+        <div class="min-w-0">
+          <p class="text-sm font-bold text-gray-900 truncate">{{ pagePicker.title }}</p>
+          <p class="text-xs text-gray-500">{{ pagePicker.pages.length }} 个分P</p>
+        </div>
+        <button
+          @click="queueAllPickedPages"
+          class="ml-auto px-3 py-1.5 bg-[#fb7299] text-white text-xs font-bold rounded-lg hover:bg-[#e45f87] transition-colors"
+        >
+          全部加入
+        </button>
+        <button
+          @click="pagePicker = null"
+          class="p-1.5 text-gray-400 hover:text-gray-600 transition-colors"
+          aria-label="关闭"
+        >
+          <X :size="18" />
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto divide-y divide-gray-50">
+        <div v-if="pagePickerLoading" class="p-8 flex justify-center">
+          <Loader2 :size="20" class="animate-spin text-gray-400" />
+        </div>
+        <button
+          v-for="page in pagePicker.pages"
+          :key="page.track_id"
+          @click="queuePickedPage(page)"
+          class="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-pink-50/60 transition-colors"
+        >
+          <span class="w-8 shrink-0 text-[11px] font-mono text-gray-400">P{{ page.page }}</span>
+          <span class="flex-1 text-xs text-gray-700 truncate">
+            {{ page.part_name || page.title }}
+          </span>
+          <span class="text-[11px] text-gray-400 tabular-nums">
+            {{ formatDuration(page.duration_ms || 0) }}
+          </span>
+          <Plus :size="14" class="text-gray-300" />
+        </button>
+      </div>
+    </div>
+  </div>
 </template>

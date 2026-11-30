@@ -100,7 +100,8 @@
         <!-- Track list -->
         <div class="flex-1 overflow-y-auto scrollbar-thin px-2 md:px-6 pb-24 pt-2">
           <VueDraggable
-            v-model="tracks"
+            v-model="displayOrder"
+            :disabled="savingOrder"
             @start="onDragStart"
             @end="onDragEnd"
             class="space-y-1"
@@ -215,8 +216,9 @@
 
 <script setup lang="ts">
 import { artworkUrl } from '../utils/artwork'
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { VueDraggable } from 'vue-draggable-plus'
+import { replaceVisibleOrder } from '../utils/queueOrder'
 import { 
   Play, 
   Pause, 
@@ -255,6 +257,8 @@ const searchQuery = ref('')
 const selectedTracks = ref<Set<number>>(new Set())
 const currentPlayingId = ref<number | null>(null)
 const isDragging = ref(false)
+const savingOrder = ref(false)
+let orderRevision = 0
 let refreshTimer: number | null = null
 
 // Filter tracks based on search
@@ -269,14 +273,21 @@ const filteredTracks = computed(() => {
   )
 })
 
-// Load playlist tracks
+const displayOrder = computed({
+  get: () => filteredTracks.value,
+  set: (ordered: Track[]) => {
+    tracks.value = replaceVisibleOrder(tracks.value, ordered)
+  },
+})
+
 async function loadTracks() {
+  const revision = orderRevision
   loading.value = true
   error.value = ''
   
   try {
     const next = await apiGet<Track[]>('/queue')
-    applyQueueUpdate(markQueueFavorites(next))
+    if (revision === orderRevision) applyQueueUpdate(markQueueFavorites(next))
   } catch (e: any) {
     error.value = String(e?.message ?? e)
   } finally {
@@ -312,9 +323,10 @@ function applyQueueUpdate(next: Track[]) {
 }
 
 async function refreshTracksSilently() {
+  const revision = orderRevision
   try {
     const next = await apiGet<Track[]>('/queue')
-    applyQueueUpdate(markQueueFavorites(next))
+    if (revision === orderRevision) applyQueueUpdate(markQueueFavorites(next))
   } catch {
     // ignore
   }
@@ -402,21 +414,22 @@ async function toggleLike(track: Track) {
 
 // Handle drag end - reorder tracks
 function onDragStart() {
+  orderRevision++
   isDragging.value = true
 }
 
-function onDragEnd() {
+async function onDragEnd() {
   isDragging.value = false
-  // Update track order on server
-  updateTrackOrder()
-}
-
-async function updateTrackOrder() {
+  savingOrder.value = true
   try {
+    await nextTick()
     const trackIds = tracks.value.map(t => t.id)
     await apiPost('/queue/reorder', { track_ids: trackIds })
   } catch (e: any) {
     showActionError(`保存顺序失败: ${String(e?.message ?? e)}`)
+    await loadTracks()
+  } finally {
+    savingOrder.value = false
   }
 }
 
@@ -449,7 +462,7 @@ function formatDuration(seconds?: number): string {
 onMounted(() => {
     void loadTracks()
     refreshTimer = window.setInterval(() => {
-        if (isDragging.value) return
+        if (isDragging.value || savingOrder.value) return
         void refreshTracksSilently()
     }, 5000)
 })

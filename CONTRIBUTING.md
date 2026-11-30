@@ -50,10 +50,11 @@ backend/.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 
 回归测试使用临时数据库和 mock；不需要真实 TeamSpeak 服务器或平台账号。测试通过不等于已验证真实音频播放。 / The regression tests use temporary databases and mocks; no real TeamSpeak server or platform account is needed. Passing them does not verify real audio playback.
 
-只在验证 B 站扫码或浏览器字幕链路时额外安装 Chromium： / Install Chromium when testing Bilibili QR login or browser-based subtitle retrieval:
+Chromium 只用于可选的字幕兜底（默认关闭），回归测试不需要它；需要手工验证该链路时再装： / Chromium is only used by the optional subtitle fallback (disabled by default) and is not needed for the regression tests:
 
 ```bash
-backend/.venv/bin/python -m playwright install chromium
+pip install -r backend/requirements-optional.txt
+python -m playwright install chromium
 ```
 
 完整服务运行方式见 [中文 README](README.md) 或 [English README](README.en.md)。 / See either README for running the full stack.

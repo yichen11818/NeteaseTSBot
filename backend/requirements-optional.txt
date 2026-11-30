@@ -1,0 +1,9 @@
+# Optional dependencies — not required for normal playback.
+#
+# playwright enables the Bilibili AI-subtitle fallback that renders the video
+# page in Chromium when the player API returns no subtitle tracks. The web
+# console can also install it on demand from the Bilibili authorization card.
+#
+#   pip install -r backend/requirements-optional.txt
+#   python -m playwright install chromium
+playwright>=1.52,<2

@@ -73,6 +73,11 @@ def is_playwright_available() -> bool:
     return async_playwright is not None
 
 
+def reset_playwright_runtime_cache() -> None:
+    global _playwright_runtime_cache
+    _playwright_runtime_cache = None
+
+
 def is_qrcode_available() -> bool:
     return qrcode is not None
 

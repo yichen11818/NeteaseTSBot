@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -24,20 +25,34 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .bilibili_cache import prune_audio_cache
+from .bilibili_parts import part_metadata, part_ref, read_parts, requested_page
 from .bilibili_errors import BilibiliPlaybackError, bilibili_fallback_error, bilibili_playback_error
+from .bilibili_collections import (
+    CollectionRef,
+    fetch_collection,
+    parse_collection_url,
+    season_ref_from_view,
+)
 from .diagnostics import run_diagnostics
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
     cookie_string_to_dict,
     fetch_bilibili_subtitle_candidates_via_playwright,
-    is_playwright_available,
     is_playwright_runtime_available,
     poll_bilibili_qr_login_session,
+    reset_playwright_runtime_cache,
     start_bilibili_qr_login_session,
 )
+from .playwright_setup import (
+    install_state as playwright_install_state,
+    start_install as start_playwright_install,
+    status_payload as playwright_status_payload,
+)
+from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
-from .models import AdminCredential, HistoryItem, QueueItem, Secret
+from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, Secret
+from .queue_order import QueueOrderRequest, item_rank, persist_queue_order, queue_rank
 from .auth import (
     clear_session_cookie,
     create_session,
@@ -114,6 +129,10 @@ _bilibili_view_summary_cache: dict[str, tuple[float, dict[str, object]]] = {}
 _bilibili_view_summary_semaphore = asyncio.Semaphore(_BILIBILI_VIEW_SUMMARY_CONCURRENCY)
 _BILIBILI_SUBTITLE_CACHE_TTL_S = 1800.0
 _bilibili_subtitle_cache: dict[str, tuple[float, list[LyricLine]]] = {}
+# The Chromium subtitle fallback is opt-in: with an admin cookie the player
+# API already returns AI tracks, so the browser path stays disabled by default.
+_BILIBILI_PLAYWRIGHT_FALLBACK_KEY = "bilibili.playwright_fallback_enabled"
+_bilibili_playwright_fallback_enabled = False
 _NETEASE_QUALITY_LEVELS = (
     "standard",
     "higher",
@@ -262,12 +281,25 @@ class AddQQMusicQueueRequest(BaseModel):
 
 class AddBilibiliQueueRequest(BaseModel):
     video_id: str
+    include_all_pages: bool = False
     title: str
     artist: str = ""
     album: str = ""
     duration_ms: int | None = None
     cover_url: str = ""
     play_now: bool = False
+
+
+class BilibiliPlaywrightToggleRequest(BaseModel):
+    enabled: bool
+
+
+class AddBilibiliCollectionRequest(BaseModel):
+    url: str = ""
+    kind: str = ""  # "fav" | "season", optional when `url` is recognisable
+    collection_id: int | None = None
+    mid: int | None = None
+    limit: int = 100
 
 
 class VolumeUpdateRequest(BaseModel):
@@ -357,6 +389,7 @@ async def _startup() -> None:
     global _chat_task
     global _main_loop
     create_db_and_tables()
+    _load_bilibili_playwright_fallback_flag()
     if settings.levels_enabled and (_levels_task is None or _levels_task.done()):
         from .levels import LevelService
         try:
@@ -485,14 +518,14 @@ async def _build_ts_description(*, queue_preview: int = 5) -> str:
 
             q = (
                 select(QueueItem)
-                .where(QueueItem.id >= int(cur_id))
-                .order_by(QueueItem.id.asc())
+                .where(queue_rank >= (cur.sort_rank if cur and cur.sort_rank is not None else int(cur_id)))
+                .order_by(queue_rank)
                 .limit(int(queue_preview))
             )
             rows = session.execute(q).scalars().all()
         else:
             lines.append("状态: 空闲")
-            q = select(QueueItem).order_by(QueueItem.id.asc()).limit(int(queue_preview))
+            q = select(QueueItem).order_by(queue_rank).limit(int(queue_preview))
             rows = session.execute(q).scalars().all()
 
         if rows:
@@ -886,13 +919,14 @@ async def _start_resolved_queue_item(
     session.commit()
 
 
-async def _delete_queue_item(item_id: int) -> None:
+async def _delete_queue_item(item_id: int) -> int | None:
     global _shuffle_queue, _current_shuffle_index
     _deferred_queue_item_ids.discard(item_id)
     
     session = new_session()
     try:
         row = session.get(QueueItem, item_id)
+        removed_rank = None if row is None else (row.id if row.sort_rank is None else row.sort_rank)
         if row is not None:
             session.delete(row)
             session.commit()
@@ -911,6 +945,7 @@ async def _delete_queue_item(item_id: int) -> None:
         session.close()
 
     _schedule_ts_description_update()
+    return removed_rank
 
 
 
@@ -946,7 +981,7 @@ _remove_queue_item_internal = _delete_queue_item
 def _sync_shuffle_queue(session: Session, *, cursor_id: int | None = None) -> None:
     global _current_shuffle_index, _shuffle_queue
 
-    queued_ids = list(session.execute(select(QueueItem.id).order_by(QueueItem.id.asc())).scalars())
+    queued_ids = list(session.execute(select(QueueItem.id).order_by(queue_rank)).scalars())
     queued_id_set = set(queued_ids)
     old_index = _shuffle_queue.index(cursor_id) if cursor_id in _shuffle_queue else _current_shuffle_index
     surviving_prefix = [item_id for item_id in _shuffle_queue[:old_index + 1] if item_id in queued_id_set]
@@ -959,7 +994,7 @@ def _sync_shuffle_queue(session: Session, *, cursor_id: int | None = None) -> No
         _current_shuffle_index = _shuffle_queue.index(cursor_id)
 
 
-def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int | None:
+def _select_next_queue_item(session: Session, *, cursor_id: int | None, removed_rank: int | None = None) -> int | None:
     if _shuffle_enabled:
         _sync_shuffle_queue(session, cursor_id=cursor_id)
         if not _shuffle_queue:
@@ -974,8 +1009,11 @@ def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int |
                 return None
         return _shuffle_queue[next_index]
 
-    query = select(QueueItem.id).order_by(QueueItem.id.asc()).limit(1)
-    item_id = session.execute(query.where(QueueItem.id > cursor_id) if cursor_id is not None else query).scalar()
+    query = select(QueueItem.id).order_by(queue_rank).limit(1)
+    rank = removed_rank
+    if cursor_id is not None and rank is None:
+        rank = item_rank(session, cursor_id)
+    item_id = session.scalar(query.where(queue_rank > rank) if rank is not None else query)
     if item_id is None and _repeat_mode == "all":
         item_id = session.execute(query).scalar()
     return item_id
@@ -983,6 +1021,7 @@ def _select_next_queue_item(session: Session, *, cursor_id: int | None) -> int |
 
 @dataclass
 class _QueueRecovery:
+    removed_cursor: tuple[int, int] | None = None
     preferred_item_id: int | None = None
     failed_item_id: int | None = None
     excluded_ids: set[int] = field(default_factory=set)
@@ -995,8 +1034,9 @@ async def _auto_play_next_from_queue(
     *, start_after_id: int | None = None, requested_by: str = "auto",
     recovery: _QueueRecovery | None = None,
 ) -> bool:
-    if recovery is not None:
-        requested_by = recovery.requested_by
+    if recovery is None:
+        recovery = _QueueRecovery(requested_by=requested_by)
+    requested_by = recovery.requested_by
     cursor_id = start_after_id if start_after_id is not None else _current_queue_item_id
     attempted_ids: set[int] = set()
     wrapped = False
@@ -1005,7 +1045,9 @@ async def _auto_play_next_from_queue(
             item_id = recovery.preferred_item_id
         else:
             with new_session() as session:
-                item_id = _select_next_queue_item(session, cursor_id=cursor_id)
+                removed = recovery.removed_cursor
+                rank = removed[1] if removed and removed[0] == cursor_id else None
+                item_id = _select_next_queue_item(session, cursor_id=cursor_id, removed_rank=rank)
         if item_id is None:
             # A retained failed entry may be before the normal consuming cursor.
             if _deferred_queue_item_ids and not wrapped:
@@ -1033,7 +1075,9 @@ async def _auto_play_next_from_queue(
                     recovery.failed_item_id = item_id
                     recovery.preferred_item_id = item_id
                 raise
-            await _delete_queue_item(item_id)
+            removed_rank = await _delete_queue_item(item_id)
+            if removed_rank is not None:
+                recovery.removed_cursor = (item_id, removed_rank)
             try:
                 await voice.send_notice(f"歌曲不可播放，已跳过并删除: #{item_id}", target_mode=2)
             except Exception:
@@ -1081,6 +1125,9 @@ def _build_track_reference(track_id: str) -> dict[str, object]:
     elif source == "qqmusic" and suffix:
         payload["song_mid"] = suffix
     elif source == "bilibili":
+        part = part_ref(suffix)
+        if part:
+            return {**payload, "video_id": part.video, "page": part.page, "cid": part.cid, "webpage_url": part.url}
         video_id = _extract_bilibili_video_id(suffix or raw)
         if video_id:
             payload["video_id"] = video_id
@@ -1541,6 +1588,9 @@ def _extract_bilibili_video_id(value: object) -> str:
 
 def _build_bilibili_video_url(video_id: str) -> str:
     raw = (video_id or "").strip()
+    part = part_ref(raw)
+    if part:
+        return part.url
     if raw.startswith("http://") or raw.startswith("https://"):
         return raw
     if raw.isdigit():
@@ -1643,16 +1693,47 @@ def _build_bilibili_request_cookies(cookie: str | None = None) -> dict[str, str]
     return cookies
 
 
+_bilibili_wbi_warning_lock = threading.Lock()
+_bilibili_wbi_warning_at = 0.0
+
+
+def _log_bilibili_wbi_failure(path: str, exc: Exception) -> None:
+    """Rate-limit the warning: one per minute, debug for the rest."""
+    global _bilibili_wbi_warning_at
+    now = time.time()
+    with _bilibili_wbi_warning_lock:
+        should_warn = now - _bilibili_wbi_warning_at > 60.0
+        if should_warn:
+            _bilibili_wbi_warning_at = now
+    if should_warn:
+        logger.warning("bilibili wbi key fetch failed for %s: %s", path, exc)
+    else:
+        logger.debug("bilibili wbi key fetch failed for %s: %s", path, exc)
+
+
 def _request_bilibili_api_sync(
     path: str,
     params: dict[str, object],
     *,
     referer: str = "https://www.bilibili.com/",
     cookie: str | None = None,
+    sign: bool | None = None,
 ) -> dict:
     headers = dict(_BILIBILI_DEFAULT_HEADERS)
     headers["referer"] = referer
     cookies = _build_bilibili_request_cookies(cookie)
+
+    if sign is None:
+        sign = "/wbi/" in path
+    if sign:
+        try:
+            keys = get_wbi_keys(headers=headers, cookies=cookies)
+        except Exception as exc:
+            # Signing is best effort: unsigned requests still work for some
+            # endpoints and are better than failing the whole playback.
+            _log_bilibili_wbi_failure(path, exc)
+        else:
+            params = sign_params(params, keys)
 
     try:
         with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
@@ -1704,7 +1785,67 @@ def _fetch_bilibili_nav_sync(cookie: str | None = None) -> dict:
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict):
         raise HTTPException(status_code=502, detail="bilibili nav returned invalid data")
+    wbi_img = data.get("wbi_img")
+    if isinstance(wbi_img, dict):
+        remember_wbi_keys(wbi_img.get("img_url"), wbi_img.get("sub_url"))
     return data
+
+
+_BILIBILI_COOKIE_PROBE_TTL_S = 120.0
+_bilibili_cookie_probe_cache: dict[str, tuple[float, dict[str, object]]] = {}
+
+
+def _bilibili_cookie_cache_key(cookie: str) -> str:
+    return hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:16]
+
+
+def _request_bilibili_cookie_probe(cookie: str) -> dict[str, object]:
+    """Ask nav whether the cookie still belongs to a logged-in account."""
+    headers = dict(_BILIBILI_DEFAULT_HEADERS)
+    headers["referer"] = "https://www.bilibili.com/"
+    cookies = _build_bilibili_request_cookies(cookie)
+    checked_at = int(time.time())
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
+            resp = client.get("https://api.bilibili.com/x/web-interface/nav")
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:
+        logger.warning("bilibili cookie probe failed: %s", exc)
+        return {"valid": False, "reason": "network_error", "checked_at": checked_at}
+
+    if not isinstance(payload, dict):
+        return {"valid": False, "reason": "invalid_response", "checked_at": checked_at}
+
+    code = int(payload.get("code") or 0)
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    valid = code == 0 and bool(data.get("isLogin"))
+    level_info = data.get("level_info") if isinstance(data.get("level_info"), dict) else {}
+    return {
+        "valid": valid,
+        "reason": "" if valid else ("not_logged_in" if code in (0, -101) else f"code={code}"),
+        "mid": data.get("mid"),
+        "uname": data.get("uname") or "",
+        "level": level_info.get("current_level"),
+        "vip_status": int(data.get("vipStatus") or 0),
+        "vip_due_date": int(data.get("vipDueDate") or 0),
+        "checked_at": checked_at,
+    }
+
+
+def _probe_bilibili_cookie_status(cookie: str, *, force: bool = False) -> dict[str, object]:
+    normalized = str(cookie or "").strip()
+    if not normalized:
+        return {"valid": False, "reason": "cookie_empty", "checked_at": int(time.time())}
+    key = _bilibili_cookie_cache_key(normalized)
+    now = time.time()
+    if not force:
+        cached = _bilibili_cookie_probe_cache.get(key)
+        if cached is not None and cached[0] > now:
+            return dict(cached[1])
+    result = _request_bilibili_cookie_probe(normalized)
+    _bilibili_cookie_probe_cache[key] = (now + _BILIBILI_COOKIE_PROBE_TTL_S, result)
+    return dict(result)
 
 
 def _resolve_bilibili_primary_cid(view_data: dict) -> int | None:
@@ -1777,9 +1918,25 @@ def _normalize_bilibili_view_summary(view_data: dict, *, fallback_video_id: str 
         return None
 
     stat = view_data.get("stat") if isinstance(view_data.get("stat"), dict) else {}
+    pages = view_data.get("pages") if isinstance(view_data.get("pages"), list) else []
+    first_page = pages[0] if pages and isinstance(pages[0], dict) else {}
+    page_duration_s = _coerce_positive_int(first_page.get("duration"))
+
+    ugc = view_data.get("ugc_season") if isinstance(view_data.get("ugc_season"), dict) else {}
+    season_id = _coerce_positive_int(ugc.get("id"))
+    season_episodes = 0
+    for section in ugc.get("sections") or []:
+        if isinstance(section, dict):
+            season_episodes += len(section.get("episodes") or [])
+
     return {
         "video_id": video_id,
         "description": _clean_bilibili_text(view_data.get("desc") or ""),
+        "page_count": len(pages) if isinstance(view_data.get("pages"), list) else None,
+        "page_duration_ms": page_duration_s * 1000 if page_duration_s else None,
+        "season_id": season_id,
+        "season_title": _clean_bilibili_text(ugc.get("title") or "") if season_id else "",
+        "season_ep_count": season_episodes if season_id else None,
         "likes": _coerce_non_negative_int(stat.get("like")),
         "favorites": _coerce_non_negative_int(stat.get("favorite")),
         "coins": _coerce_non_negative_int(stat.get("coin")),
@@ -1833,7 +1990,15 @@ async def _enrich_bilibili_search_item(item: dict) -> dict:
     enriched = dict(item)
     if summary.get("description"):
         enriched["description"] = summary["description"]
-    for key in ("likes", "favorites", "coins"):
+    for key in (
+        "likes",
+        "favorites",
+        "coins",
+        "page_count",
+        "season_id",
+        "season_title",
+        "season_ep_count",
+    ):
         value = summary.get(key)
         if value is not None:
             enriched[key] = value
@@ -1846,16 +2011,30 @@ async def _enrich_bilibili_search_items(items: list[dict]) -> list[dict]:
     return list(await asyncio.gather(*(_enrich_bilibili_search_item(item) for item in items)))
 
 
-def _fetch_bilibili_playurl_sync(video_id: str, cid: int, *, dash: bool = False) -> dict:
+def _fetch_bilibili_playurl_sync(
+    video_id: str,
+    cid: int,
+    *,
+    dash: bool = False,
+    cookie: str | None = None,
+) -> dict:
     params = _build_bilibili_api_params(video_id)
     params.update({
         "cid": int(cid),
-        "qn": 64,
+        "qn": 127,
         "fnver": 0,
-        "fnval": 16 if dash else 0,
-        "fourk": 0,
+        # 4048 = DASH + HDR + 4K + Dolby audio + Dolby vision + 8K + AV1.
+        # Privilege bits the account does not own are ignored by the server.
+        "fnval": 4048 if dash else 0,
+        "fourk": 1,
     })
-    return _request_bilibili_api_sync("/x/player/playurl", params, referer=_build_bilibili_video_url(video_id))
+    return _request_bilibili_api_sync(
+        "/x/player/playurl",
+        params,
+        referer=_build_bilibili_video_url(video_id),
+        cookie=cookie,
+        sign=False,
+    )
 
 
 def _fetch_bilibili_web_view_sync(video_id: str, *, cookie: str | None = None) -> dict:
@@ -1932,7 +2111,38 @@ def _fetch_bilibili_player_subtitle_catalog_sync(
     return []
 
 
+def _fetch_bilibili_danmaku_subtitle_catalog_sync(
+    video_id: str,
+    *,
+    aid: int,
+    cid: int,
+    cookie: str | None = None,
+) -> list[dict]:
+    """Read the subtitle catalog from the danmaku view endpoint.
+
+    ``/x/player/v2`` and ``/x/player/wbi/v2`` hide AI tracks behind a login
+    gate and return an empty list anonymously. ``/x/v2/dm/view`` exposes the
+    same ``data.subtitle.subtitles`` structure without that gate, so it is the
+    anonymous fallback when the player catalog comes back empty.
+    """
+    referer = _build_bilibili_video_url(video_id)
+    params = {"aid": int(aid), "oid": int(cid), "type": 1}
+    try:
+        data = _request_bilibili_api_sync(
+            "/x/v2/dm/view",
+            params,
+            referer=referer,
+            cookie=cookie,
+            sign=False,
+        )
+    except HTTPException as exc:
+        logger.info("bilibili dm/view subtitle catalog failed for %s: %s", video_id, exc.detail)
+        return []
+    return _extract_bilibili_subtitle_catalog(data)
+
+
 def _fetch_bilibili_subtitle_catalog_sync(video_id: str, *, cookie: str | None = None) -> list[dict]:
+    part = part_ref(video_id)
     normalized_video_id = _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
@@ -1945,11 +2155,18 @@ def _fetch_bilibili_subtitle_catalog_sync(video_id: str, *, cookie: str | None =
     aid = _coerce_positive_int(view_data.get("aid"))
     if aid is None and normalized_video_id.lower().startswith("av"):
         aid = _coerce_positive_int(normalized_video_id[2:])
-    cid = _resolve_bilibili_primary_cid(view_data)
+    cid = part.cid if part else _resolve_bilibili_primary_cid(view_data)
     if aid is None or cid is None:
         return []
 
-    return _fetch_bilibili_player_subtitle_catalog_sync(normalized_video_id, aid=aid, cid=cid, cookie=cookie)
+    subtitles = _fetch_bilibili_player_subtitle_catalog_sync(
+        normalized_video_id, aid=aid, cid=cid, cookie=cookie
+    )
+    if subtitles:
+        return subtitles
+    return _fetch_bilibili_danmaku_subtitle_catalog_sync(
+        normalized_video_id, aid=aid, cid=cid, cookie=cookie
+    )
 
 
 def _fetch_bilibili_subtitle_body_sync(subtitle_url: str, *, video_id: str, cookie: str | None = None) -> list[dict]:
@@ -2048,7 +2265,8 @@ def _resolve_bilibili_lyrics_from_candidates_sync(
 
 
 def _fetch_bilibili_lyrics_sync(video_id: str, *, title: str = "", artist: str = "") -> list[LyricLine]:
-    normalized_video_id = _extract_bilibili_video_id(video_id)
+    part = part_ref(video_id)
+    normalized_video_id = part.key if part else _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
 
@@ -2075,6 +2293,10 @@ def _fetch_bilibili_lyrics_sync(video_id: str, *, title: str = "", artist: str =
         if lyrics:
             return lyrics
 
+        if part:
+            return []
+        if not _bilibili_playwright_fallback_enabled:
+            return []
         playwright_candidates = asyncio.run(
             fetch_bilibili_subtitle_candidates_via_playwright(normalized_video_id, admin_cookie)
         )
@@ -2092,7 +2314,8 @@ def _fetch_bilibili_lyrics_sync(video_id: str, *, title: str = "", artist: str =
 
 
 async def _fetch_bilibili_lyrics(video_id: str, *, title: str = "", artist: str = "") -> list[LyricLine]:
-    normalized_video_id = _extract_bilibili_video_id(video_id)
+    part = part_ref(video_id)
+    normalized_video_id = part.key if part else _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         return []
 
@@ -2125,20 +2348,57 @@ async def _fetch_bilibili_lyrics(video_id: str, *, title: str = "", artist: str 
     return lyrics
 
 
+def _bilibili_audio_suffix(stream: dict) -> str:
+    probe = (
+        f"{stream.get('codecs') or ''} "
+        f"{stream.get('mimeType') or stream.get('mime_type') or ''}"
+    ).lower()
+    return ".flac" if "flac" in probe else ".m4s"
+
+
+_BILIBILI_AUDIO_QUALITY_RANK = {30251: 5, 30250: 4, 30280: 3, 30232: 2, 30216: 1}
+
+
+def _select_bilibili_audio_stream(dash: object) -> tuple[str, str]:
+    """Pick the highest quality audio track from a DASH playurl payload.
+
+    Bilibili returns ``dash.audio`` with ids 30216 (64K), 30232 (132K),
+    30280 (192K), 30250 (Dolby) and 30251 (Hi-Res FLAC). The ids are not
+    ordered by quality, so rank them explicitly instead of sorting by id.
+    """
+    if not isinstance(dash, dict):
+        return "", ""
+    audios = dash.get("audio")
+    if not isinstance(audios, list):
+        return "", ""
+
+    streams = [item for item in audios if isinstance(item, dict)]
+    streams.sort(
+        key=lambda item: (
+            _BILIBILI_AUDIO_QUALITY_RANK.get(_coerce_positive_int(item.get("id")) or 0, 0),
+            _coerce_positive_int(item.get("bandwidth")) or 0,
+            _coerce_positive_int(item.get("id")) or 0,
+        ),
+        reverse=True,
+    )
+    for stream in streams:
+        url = str(stream.get("baseUrl") or stream.get("base_url") or "").strip()
+        if not url:
+            backups = stream.get("backupUrl") or stream.get("backup_url") or []
+            if isinstance(backups, list):
+                url = next(
+                    (str(item).strip() for item in backups if str(item or "").strip()),
+                    "",
+                )
+        if url:
+            return url, _bilibili_audio_suffix(stream)
+    return "", ""
+
+
 def _extract_bilibili_playurl_download_target(playurl_data: dict) -> tuple[str, str]:
-    dash = playurl_data.get("dash") or {}
-    if isinstance(dash, dict):
-        audios = dash.get("audio") or []
-        if isinstance(audios, list) and audios:
-            first = audios[0] if isinstance(audios[0], dict) else {}
-            url = str((first or {}).get("baseUrl") or (first or {}).get("base_url") or "").strip()
-            if url:
-                return url, ".m4s"
-            backup_urls = (first or {}).get("backupUrl") or (first or {}).get("backup_url") or []
-            if isinstance(backup_urls, list) and backup_urls:
-                backup = str(backup_urls[0] or "").strip()
-                if backup:
-                    return backup, ".m4s"
+    url, suffix = _select_bilibili_audio_stream(playurl_data.get("dash"))
+    if url:
+        return url, suffix
 
     durl = playurl_data.get("durl") or []
     if isinstance(durl, list) and durl:
@@ -2152,7 +2412,42 @@ def _extract_bilibili_playurl_download_target(playurl_data: dict) -> tuple[str, 
             if backup:
                 return backup, ".mp4"
 
-    raise BilibiliPlaybackError(detail="bilibili playurl returned no downloadable media url")
+    return "", ""
+
+
+def _fetch_bilibili_search_payload_sync(params: dict[str, object]) -> tuple[dict, str]:
+    """Query the WBI search endpoint and fall back to the legacy one."""
+    last_error: Exception | None = None
+    for path, sign in (
+        ("/x/web-interface/wbi/search/type", True),
+        ("/x/web-interface/search/type", False),
+    ):
+        try:
+            data = _request_bilibili_api_sync(
+                path,
+                params,
+                referer="https://search.bilibili.com/",
+                sign=sign,
+            )
+        except Exception as exc:
+            last_error = exc
+            logger.info("bilibili search endpoint %s failed: %s", path, exc)
+            continue
+
+        # The risk-control path answers code=0 with only ``v_voucher`` and no
+        # result list; treat that as a failure so the legacy endpoint is tried.
+        if not isinstance(data.get("result"), list) and data.get("numResults") is None:
+            last_error = BilibiliPlaybackError(
+                detail=f"bilibili search endpoint {path} returned no result list"
+            )
+            logger.info("bilibili search endpoint %s returned a risk-control payload", path)
+            continue
+
+        return data, path
+
+    if last_error is not None:
+        raise HTTPException(status_code=502, detail=f"bilibili search failed: {last_error}")
+    raise HTTPException(status_code=502, detail="bilibili search failed")
 
 
 async def _bilibili_search_videos(*, keywords: str, limit: int = 20, page: int = 1) -> dict:
@@ -2175,31 +2470,10 @@ async def _bilibili_search_videos(*, keywords: str, limit: int = 20, page: int =
         "tids": 0,
         "highlight": 1,
     }
-    cookies = {"buvid3": f"{uuid.uuid4()}infoc"}
 
-    try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            resp = await client.get(
-                "https://api.bilibili.com/x/web-interface/search/type",
-                params=params,
-                headers=_BILIBILI_DEFAULT_HEADERS,
-                cookies=cookies,
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"bilibili search request failed: {exc}") from exc
+    data, endpoint = await asyncio.to_thread(_fetch_bilibili_search_payload_sync, params)
+    logger.debug("bilibili search served by %s", endpoint)
 
-    if resp.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"bilibili search failed: status={resp.status_code}")
-
-    try:
-        payload = resp.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail="bilibili search returned invalid json") from exc
-
-    if int(payload.get("code") or 0) != 0:
-        raise HTTPException(status_code=502, detail=f"bilibili search failed: code={payload.get('code')}")
-
-    data = payload.get("data") or {}
     raw_items = data.get("result") or []
     items = _normalize_bilibili_search_items(raw_items if isinstance(raw_items, list) else [])
     items = await _enrich_bilibili_search_items(items)
@@ -2275,7 +2549,28 @@ def _find_cached_bilibili_audio(video_id: str) -> str:
     return str(selected.resolve())
 
 
+def _bilibili_page_entries(video_id: str) -> list[dict]:
+    view = _fetch_bilibili_view_sync(video_id)
+    base = _normalize_bilibili_view_data(view, fallback_video_id=video_id)
+    if not base:
+        raise BilibiliPlaybackError(detail="B 站未返回有效的视频信息")
+    return [part_metadata(base, part) for part in read_parts(base['video_id'], view.get('pages'))]
+
+
+def _bilibili_selected_page(video_id: str) -> dict:
+    reference = part_ref(video_id)
+    page = reference.page if reference else requested_page(video_id)
+    entries = _bilibili_page_entries(_extract_bilibili_video_id(video_id))
+    for entry in entries:
+        part = part_ref(entry['part_key'])
+        if (reference and part.cid == reference.cid) or (not reference and part.page == page):
+            return entry
+    raise HTTPException(404, 'B 站视频没有所选分集')
+
+
 def _extract_bilibili_video_info_sync(video_id: str) -> dict:
+    if part_ref(video_id) or requested_page(video_id) is not None:
+        return _bilibili_selected_page(video_id)
     normalized_video_id = _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
@@ -2316,7 +2611,7 @@ async def _extract_bilibili_video_info(video_id: str) -> dict:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
 
     try:
-        normalized = await asyncio.to_thread(_extract_bilibili_video_info_sync, normalized_video_id)
+        normalized = await asyncio.to_thread(_extract_bilibili_video_info_sync, video_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -2327,12 +2622,61 @@ async def _extract_bilibili_video_info(video_id: str) -> dict:
     return normalized
 
 
+def _download_bilibili_cid(video_id: str, cid: int, cache_key: str) -> str:
+    # A logged-in admin unlocks the 192K / Dolby / Hi-Res audio tracks; fall
+    # back to the anonymous request when the cookie is absent or rejected.
+    playurl_cookies: list[str | None] = [None]
+    try:
+        admin_cookie = _get_admin_bilibili_cookie_or_none()
+    except Exception as exc:
+        # The download runs in a worker thread; a session backend bound to
+        # another thread must not break anonymous playback.
+        logger.debug("failed to read admin bilibili cookie: %s", exc)
+        admin_cookie = None
+    if admin_cookie:
+        playurl_cookies.insert(0, admin_cookie)
+
+    download_url = ""
+    suffix = ""
+    last_playurl_error: Exception | None = None
+    for playurl_cookie in playurl_cookies:
+        try:
+            playurl = _fetch_bilibili_playurl_sync(video_id, cid, dash=True, cookie=playurl_cookie)
+            download_url, suffix = _extract_bilibili_playurl_download_target(playurl)
+        except Exception as exc:
+            last_playurl_error = exc
+            continue
+        if download_url:
+            break
+
+    if not download_url:
+        if last_playurl_error is not None:
+            raise last_playurl_error
+        raise BilibiliPlaybackError(detail="bilibili playurl returned no downloadable media url")
+
+    output = BILIBILI_AUDIO_DIR / f"{cache_key}{suffix}"
+    partial = output.with_name(f"{output.name}.part")
+    headers = {**_BILIBILI_DEFAULT_HEADERS, "referer": _build_bilibili_video_url(video_id)}
+    with httpx.Client(timeout=60.0, follow_redirects=True, headers=headers) as client:
+        with client.stream("GET", download_url) as response:
+            response.raise_for_status()
+            with partial.open("wb") as output_file:
+                for chunk in response.iter_bytes():
+                    output_file.write(chunk)
+    os.replace(partial, output)
+    return str(output.resolve())
+
+
 def _download_bilibili_audio_sync(video_id: str) -> tuple[str, dict | None]:
     normalized_video_id = _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
 
     BILIBILI_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    part = part_ref(video_id)
+    if part:
+        metadata = _bilibili_selected_page(part.key)
+        return _download_bilibili_cid(part.video, part.cid, part.key), metadata
 
     api_error: Exception | None = None
     try:
@@ -2342,22 +2686,7 @@ def _download_bilibili_audio_sync(video_id: str) -> tuple[str, dict | None]:
         if cid is None:
             raise BilibiliPlaybackError(detail="bilibili view api returned no cid")
 
-        playurl_data = _fetch_bilibili_playurl_sync(normalized_video_id, cid, dash=True)
-        download_url, suffix = _extract_bilibili_playurl_download_target(playurl_data)
-        output_path = BILIBILI_AUDIO_DIR / f"{normalized_video_id}{suffix}"
-        tmp_path = output_path.with_name(f"{output_path.name}.part")
-
-        headers = dict(_BILIBILI_DEFAULT_HEADERS)
-        headers["referer"] = _build_bilibili_video_url(normalized_video_id)
-        with httpx.Client(timeout=60.0, follow_redirects=True, headers=headers) as client:
-            with client.stream("GET", download_url) as resp:
-                resp.raise_for_status()
-                with open(tmp_path, "wb") as fh:
-                    for chunk in resp.iter_bytes():
-                        if chunk:
-                            fh.write(chunk)
-        os.replace(tmp_path, output_path)
-        return str(output_path.resolve()), metadata
+        return _download_bilibili_cid(normalized_video_id, cid, normalized_video_id), metadata
     except Exception as exc:
         api_error = exc
 
@@ -2388,7 +2717,8 @@ def _download_bilibili_audio_sync(video_id: str) -> tuple[str, dict | None]:
 
 
 async def _download_bilibili_audio(video_id: str) -> tuple[str, dict | None]:
-    normalized_video_id = _extract_bilibili_video_id(video_id)
+    part = part_ref(video_id)
+    normalized_video_id = part.key if part else _extract_bilibili_video_id(video_id)
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
 
@@ -2422,10 +2752,10 @@ async def _resolve_bilibili_playback_payload(
     if not normalized_video_id:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
 
-    local_path, metadata = await _download_bilibili_audio(normalized_video_id)
+    local_path, metadata = await _download_bilibili_audio(video_id)
     needs_metadata = not artist or not album or not artwork_url or duration_ms is None
     if metadata is None and needs_metadata:
-        metadata = await _extract_bilibili_video_info(normalized_video_id)
+        metadata = await _extract_bilibili_video_info(video_id)
 
     resolved_duration_ms = _coerce_positive_int(duration_ms)
     if resolved_duration_ms is None and metadata is not None:
@@ -2644,13 +2974,14 @@ async def voice_next() -> dict:
     async with _playback_lock:
         active_item_id = _pending_queue_item_id or _current_queue_item_id or _recovery_target_item_id()
     request_generation = await _invalidate_play_requests()
+    removed_rank = None
     if active_item_id and _repeat_mode == "none":
-        await _remove_queue_item_internal(active_item_id)
+        removed_rank = await _remove_queue_item_internal(active_item_id)
     await _set_now_playing_queue_item(None)
     await voice.skip()
     if not await _is_play_request_current(request_generation):
         return {"ok": True, "action": "superseded"}
-    await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, requested_by="next")
+    await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, requested_by="next", removed_rank=removed_rank)
     return {"ok": True, "action": "next"}
 
 
@@ -2670,7 +3001,7 @@ async def voice_skip() -> dict:
     
     if active_item_id:
         # Remove current song from queue
-        await _remove_queue_item_internal(active_item_id)
+        removed_rank = await _remove_queue_item_internal(active_item_id)
         
         # Stop current playback
         await _set_now_playing_queue_item(None)
@@ -2679,7 +3010,7 @@ async def voice_skip() -> dict:
             return {"ok": True, "action": "superseded"}
         
         # Auto play next song
-        await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True)
+        await _continue_auto_play(active_item_id, repeat_finished=False, report_initial_error=True, removed_rank=removed_rank)
         return {"ok": True, "action": "skipped_and_next", "removed_track_id": active_item_id}
     else:
         return {"ok": True, "action": "no_current_track", "message": "当前没有正在播放的歌曲"}
@@ -2720,8 +3051,8 @@ async def voice_previous() -> dict:
             if cursor_item_id:
                 prev = session.execute(
                     select(QueueItem)
-                    .where(QueueItem.id < cursor_item_id)
-                    .order_by(QueueItem.id.desc())
+                    .where(queue_rank < (item_rank(session, cursor_item_id) or cursor_item_id))
+                    .order_by(queue_rank.desc())
                     .limit(1)
                 ).scalars().first()
                 
@@ -2732,7 +3063,7 @@ async def voice_previous() -> dict:
                     # Go to last track
                     last = session.execute(
                         select(QueueItem)
-                        .order_by(QueueItem.id.desc())
+                        .order_by(queue_rank.desc())
                         .limit(1)
                     ).scalars().first()
                     
@@ -2798,7 +3129,7 @@ async def _set_shuffle_enabled(enabled: bool) -> dict:
     if _shuffle_enabled:
         session = new_session()
         try:
-            queue_items = session.execute(select(QueueItem).order_by(QueueItem.id.asc())).scalars().all()
+            queue_items = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
             _shuffle_queue = [int(item.id) for item in queue_items]
             random.shuffle(_shuffle_queue)
 
@@ -3009,7 +3340,7 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
             return LyricsResponse(lyrics=[])
 
     elif track_id.startswith("bilibili:"):
-        video_id = _extract_bilibili_video_id(track_id.split(":", 1)[1])
+        video_id = track_id.split(":", 1)[1]
         if not video_id:
             return LyricsResponse(lyrics=[])
         lyrics = await _fetch_bilibili_lyrics(video_id, title=title, artist=artist)
@@ -3682,6 +4013,21 @@ async def _enqueue_bilibili_song(
         if not normalized_video_id:
             raise HTTPException(status_code=400, detail="video_id is empty")
 
+        part = part_ref(video_id)
+        if part:
+            normalized_video_id = part.key
+        elif requested_page(video_id) is not None:
+            if play_now and play_request_generation is None:
+                play_request_generation = await _begin_play_request()
+            entry = await _extract_bilibili_video_info(video_id)
+            normalized_video_id, title = entry['part_key'], entry['title']
+            duration_ms, artist = entry['duration_ms'], entry['artist']
+            album, artwork_url = entry['album'], entry['artwork_url']
+        else:
+            if not play_now and _coerce_positive_int(duration_ms) is None:
+                entry = await _extract_bilibili_video_info(normalized_video_id)
+                duration_ms = _coerce_positive_int((entry or {}).get("duration_ms"))
+
         _ensure_bilibili_duration_allowed(duration_ms, video_id=normalized_video_id, title=title)
 
         if not play_now:
@@ -3749,7 +4095,7 @@ async def _enqueue_bilibili_song(
 
         return int(item.id), False
     except (HTTPException, httpx.HTTPError) as exc:
-        if _is_transient_playback_error(exc):
+        if _is_transient_playback_error(exc) and (requested_page(video_id) is None or part_ref(normalized_video_id)):
             await _recover_failed_enqueue(session, item=item, fallback=QueueItem(
                 track_id=f"bilibili:{normalized_video_id}", title=title, artist=artist, album=album,
                 duration=duration_ms, cover_url=artwork_url, source_url=""),
@@ -3776,8 +4122,11 @@ def _parse_bilibili_chat_video_id(arg: str) -> str:
                 and not url.username and not url.password and url.port in {None, 80, 443}):
             match = re.fullmatch(r"/video/(BV[0-9A-Za-z]{10})/?", url.path)
             if match:
-                return match.group(1)
-    except ValueError:
+                page = requested_page(value)
+                # p=1 is the default page; keep the plain id so chat commands
+                # and old callers see the same value as before.
+                return f'{match[1]}?p={page}' if page is not None and page > 1 else match[1]
+    except (ValueError, HTTPException):
         pass
     return ""
 
@@ -3793,7 +4142,7 @@ async def _run_bilibili_chat_request(video_id: str, *, play_now: bool,
         if request_generation is not None and not await _is_play_request_current(request_generation):
             raise HTTPException(status_code=409, detail="bilibili chat request was superseded")
         item_id, _ = await _enqueue_bilibili_song(
-            video_id=video_id, title=str(metadata.get("title") or video_id),
+            video_id=metadata.get('part_key') or video_id, title=str(metadata.get("title") or video_id),
             artist=str(metadata.get("artist") or ""), album=str(metadata.get("album") or ""),
             duration_ms=_coerce_positive_int(metadata.get("duration_ms")),
             artwork_url=str(metadata.get("artwork_url") or ""),
@@ -4000,7 +4349,7 @@ async def _handle_chat_command(
             session = new_session()
             try:
                 total = int(session.execute(select(func.count(QueueItem.id))).scalar() or 0)
-                rows = session.execute(select(QueueItem).order_by(QueueItem.id.asc()).limit(5)).scalars().all()
+                rows = session.execute(select(QueueItem).order_by(queue_rank).limit(5)).scalars().all()
                 if not rows:
                     await reply("队列为空")
                     return
@@ -4295,7 +4644,7 @@ async def _handle_chat_command(
             first_artist = ""
             try:
                 first_item = session.execute(
-                    select(QueueItem).order_by(QueueItem.id.asc()).limit(1)
+                    select(QueueItem).order_by(queue_rank).limit(1)
                 ).scalars().first()
                 if first_item is not None:
                     first_item_id = int(first_item.id)
@@ -4414,25 +4763,23 @@ async def _handle_playback_finished(source_url: str) -> None:
 async def _auto_play_continuation_attempt(
     item_id: int | None, *, repeat_finished: bool, recovery: _QueueRecovery,
 ) -> bool:
-    if repeat_finished and _repeat_mode == "one":
-        if item_id not in recovery.excluded_ids:
-            generation_before_play = _play_request_generation
-            try:
-                if await _play_queue_item_internal(item_id, requested_by="auto"):
-                    return True
-            except (HTTPException, httpx.HTTPError) as exc:
-                if _play_request_generation != generation_before_play + 1:
-                    recovery.superseded = True
-                    return False
-                if not isinstance(exc, HTTPException) or exc.status_code not in (402, 403, 404, 410):
-                    recovery.failed_item_id = item_id
-                    recovery.preferred_item_id = item_id
-                    raise
-                await _delete_queue_item(item_id)
-        return await _auto_play_next_from_queue(start_after_id=item_id, recovery=recovery)
-
-    if repeat_finished and not _keep_after_play:
-        await _delete_queue_item(item_id)
+    if repeat_finished and _repeat_mode == "one" and item_id not in recovery.excluded_ids:
+        generation_before_play = _play_request_generation
+        try:
+            if await _play_queue_item_internal(item_id, requested_by="auto"):
+                return True
+        except (HTTPException, httpx.HTTPError) as exc:
+            if _play_request_generation != generation_before_play + 1:
+                recovery.superseded = True
+                return False
+            if not isinstance(exc, HTTPException) or exc.status_code not in (402, 403, 404, 410):
+                recovery.failed_item_id = item_id
+                recovery.preferred_item_id = item_id
+                raise
+    if repeat_finished and (_repeat_mode == "none" or (_repeat_mode == "one" and item_id not in recovery.excluded_ids)):
+        rank = await _delete_queue_item(item_id)
+        if rank is not None:
+            recovery.removed_cursor = (item_id, rank)
     return await _auto_play_next_from_queue(start_after_id=item_id, recovery=recovery)
 
 
@@ -4470,11 +4817,13 @@ def _is_transient_playback_error(exc: Exception) -> bool:
 async def _continue_auto_play(
     item_id: int | None, *, repeat_finished: bool, preferred_item_id: int | None = None,
     report_initial_error: bool = False, initial_failure: Exception | None = None,
-    requested_by: str = "auto",
+    requested_by: str = "auto", removed_rank: int | None = None,
 ) -> None:
     global _auto_play_retry_task, _recovery_state
     policy = RecoveryPolicy.snapshot(settings)
     recovery = _QueueRecovery(preferred_item_id=preferred_item_id, requested_by=requested_by)
+    if item_id is not None and removed_rank is not None:
+        recovery.removed_cursor = (item_id, removed_rank)
     initial_error: Exception | None = initial_failure
     if initial_failure is not None:
         recovery.failed_item_id = preferred_item_id
@@ -4615,7 +4964,7 @@ async def _handle_playback_error(source_url: str) -> None:
     if item_id is None:
         return
     request_generation = _play_request_generation
-    await _delete_queue_item(item_id)
+    removed_rank = await _delete_queue_item(item_id)
     try:
         await voice.send_notice(f"播放失败，已跳过并删除: #{item_id}\n将播放下一首", target_mode=2)
     except Exception:
@@ -4625,7 +4974,7 @@ async def _handle_playback_error(source_url: str) -> None:
         has_current_track = _current_queue_item_id is not None
         has_recovery = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
     if not has_pending_request and not has_current_track and not has_recovery and await _is_play_request_current(request_generation):
-        await _continue_auto_play(item_id, repeat_finished=False)
+        await _continue_auto_play(item_id, repeat_finished=False, removed_rank=removed_rank)
 
 
 
@@ -5150,9 +5499,154 @@ async def add_queue_qqmusic(req: AddQQMusicQueueRequest) -> dict:
         raise HTTPException(status_code=500, detail=str(e))
 
 
+async def _enqueue_bilibili_pages(req: AddBilibiliQueueRequest) -> dict:
+    video = _extract_bilibili_video_id(req.video_id)
+    if not video or req.play_now or requested_page(req.video_id) is not None or part_ref(req.video_id):
+        raise HTTPException(400, '批量入队需要完整视频标识，不支持指定分集或立即播放')
+    entries = await asyncio.to_thread(_bilibili_page_entries, video)
+    items = []
+    for entry in entries:
+        _ensure_bilibili_duration_allowed(entry['duration_ms'], video_id=video, title=entry['title'])
+        items.append(QueueItem(track_id=entry['track_id'], title=entry['title'], artist=entry['artist'],
+                               album=entry['album'], duration=entry['duration_ms'], cover_url=entry['artwork_url'], source_url=''))
+    with new_session() as session, session.begin():
+        session.add_all(items)
+        session.flush()
+        ids = [item.id for item in items]
+    _schedule_ts_description_update()
+    return {'ok': True, 'id': ids[0], 'ids': ids, 'count': len(ids), 'trial': False}
+
+
+def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> CollectionRef:
+    ref = parse_collection_url(req.url)
+    if ref is not None:
+        return ref
+    if req.collection_id and req.kind in {"fav", "season"}:
+        return CollectionRef(req.kind, req.collection_id, req.mid)
+    video_id = _extract_bilibili_video_id(req.url)
+    if video_id:
+        try:
+            view = _fetch_bilibili_view_sync(video_id)
+        except HTTPException:
+            view = {}
+        ref = season_ref_from_view(view)
+        if ref is not None:
+            return ref
+    raise HTTPException(status_code=400, detail="无法识别收藏夹或合集链接")
+
+
+async def _resolve_and_fetch_bilibili_collection(
+    req: AddBilibiliCollectionRequest, *, limit: int
+):
+    cookie = _get_admin_bilibili_cookie_or_none()
+
+    def work():
+        ref = _resolve_bilibili_collection_ref(req)
+        return fetch_collection(ref, limit=limit, cookie=cookie)
+
+    return await asyncio.to_thread(work)
+
+
+def _bilibili_collection_payload(preview) -> dict:
+    return {
+        "kind": preview.kind,
+        "id": preview.id,
+        "mid": preview.mid,
+        "title": preview.title,
+        "total": preview.total,
+        "truncated": preview.truncated,
+        "items": [
+            {
+                "video_id": item.bvid,
+                "title": item.title,
+                "duration_ms": item.duration_ms,
+                "artwork_url": item.artwork_url,
+                "artist": item.artist,
+            }
+            for item in preview.items
+        ],
+    }
+
+
+@app.get("/bilibili/video/pages")
+async def bilibili_video_pages(video_id: str) -> dict:
+    normalized = _extract_bilibili_video_id(video_id)
+    if not normalized:
+        raise HTTPException(status_code=400, detail="invalid bilibili video_id")
+    entries = await asyncio.to_thread(_bilibili_page_entries, normalized)
+    pages = []
+    for entry in entries:
+        reference = part_ref(entry["part_key"])
+        pages.append(
+            {
+                "page": reference.page if reference else None,
+                "track_id": entry["track_id"],
+                "part_name": entry.get("part_name") or "",
+                "title": entry["title"],
+                "duration_ms": entry["duration_ms"],
+            }
+        )
+    return {"video_id": normalized, "count": len(pages), "pages": pages}
+
+
+@app.get("/bilibili/collections/resolve")
+async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
+    limit = max(1, min(int(limit or 12), 200))
+    req = AddBilibiliCollectionRequest(url=url, limit=limit)
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    return _bilibili_collection_payload(preview)
+
+
+@app.post("/queue/bilibili/collection")
+async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
+    limit = max(1, min(int(req.limit or 100), 200))
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    if not preview.items:
+        raise HTTPException(status_code=404, detail="收藏夹或合集没有可播放视频")
+
+    rows: list[QueueItem] = []
+    for item in preview.items:
+        _ensure_bilibili_duration_allowed(
+            item.duration_ms, video_id=item.bvid, title=item.title
+        )
+        rows.append(
+            QueueItem(
+                track_id=f"bilibili:{item.bvid}",
+                title=item.title,
+                artist=item.artist,
+                album=preview.title,
+                duration=item.duration_ms,
+                cover_url=item.artwork_url,
+                source_url="",
+            )
+        )
+
+    with new_session() as session, session.begin():
+        session.add_all(rows)
+        session.flush()
+        ids = [int(row.id) for row in rows]
+    _schedule_ts_description_update()
+    logger.info(
+        "queued %s videos from bilibili %s %s", len(ids), preview.kind, preview.id
+    )
+    return {
+        "ok": True,
+        "kind": preview.kind,
+        "collection_id": preview.id,
+        "title": preview.title,
+        "total": preview.total,
+        "truncated": preview.truncated,
+        "count": len(ids),
+        "ids": ids,
+        "id": ids[0],
+    }
+
+
 @app.post("/queue/bilibili")
 async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
     try:
+        if req.include_all_pages:
+            return await _enqueue_bilibili_pages(req)
         item_id, trial = await _enqueue_bilibili_song(
             video_id=req.video_id,
             title=req.title,
@@ -5173,8 +5667,15 @@ async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
 
 @app.get("/queue")
 def get_queue(session: Session = Depends(get_session)) -> list[dict]:
-    rows = session.execute(select(QueueItem).order_by(QueueItem.id.asc())).scalars().all()
+    rows = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
     return [_serialize_queue_item(row) for row in rows]
+
+
+@app.post("/queue/reorder")
+def reorder_queue(req: QueueOrderRequest, session: Session = Depends(get_session)) -> dict:
+    persist_queue_order(session, req.track_ids)
+    _schedule_ts_description_update()
+    return {"ok": True}
 
 
 @app.delete("/queue")
@@ -5278,7 +5779,7 @@ async def _replay_history_item(
         }
 
     if track_id.startswith("bilibili:"):
-        video_id = _extract_bilibili_video_id(track_id)
+        video_id = track_id.split(':', 1)[1]
         if not video_id:
             raise HTTPException(status_code=400, detail="bilibili video_id is empty")
 
@@ -5302,8 +5803,7 @@ async def _replay_history_item(
             "track": {
                 "source": "bilibili",
                 "track_id": f"bilibili:{video_id}",
-                "video_id": video_id,
-                "webpage_url": _build_bilibili_video_url(video_id),
+                **_build_track_reference(track_id),
             },
         }
 
@@ -5836,6 +6336,32 @@ def _get_admin_bilibili_cookie_or_none() -> str | None:
         return None
 
 
+def _load_bilibili_playwright_fallback_flag() -> bool:
+    global _bilibili_playwright_fallback_enabled
+    session = new_session()
+    try:
+        row = session.get(AppSetting, _BILIBILI_PLAYWRIGHT_FALLBACK_KEY)
+        _bilibili_playwright_fallback_enabled = bool(row is not None and row.value == "1")
+    except Exception as exc:
+        logger.warning("failed to load bilibili playwright fallback flag: %s", exc)
+        _bilibili_playwright_fallback_enabled = False
+    finally:
+        session.close()
+    return _bilibili_playwright_fallback_enabled
+
+
+def _set_bilibili_playwright_fallback_flag(session: Session, enabled: bool) -> None:
+    global _bilibili_playwright_fallback_enabled
+    row = session.get(AppSetting, _BILIBILI_PLAYWRIGHT_FALLBACK_KEY)
+    value = "1" if enabled else "0"
+    if row is None:
+        session.add(AppSetting(key=_BILIBILI_PLAYWRIGHT_FALLBACK_KEY, value=value))
+    else:
+        row.value = value
+    session.commit()
+    _bilibili_playwright_fallback_enabled = enabled
+
+
 # QQ 音乐 API 端点
 
 @app.get("/bilibili/search/videos")
@@ -6024,11 +6550,44 @@ async def admin_qqmusic_qr_confirm(
 async def admin_bilibili_status(request: Request, session: Session = Depends(get_session)) -> dict:
     _require_admin_token(request)
     row = session.get(Secret, "bilibili_cookie")
+    playwright = await asyncio.to_thread(playwright_status_payload)
     return {
         "admin_cookie_set": bool(row and row.value),
         "playwright_available": await is_playwright_runtime_available(),
-        "playwright_dependency_installed": is_playwright_available(),
+        "playwright_dependency_installed": playwright["playwright_dependency_installed"],
+        "playwright_browser_installed": playwright["playwright_browser_installed"],
+        "playwright_fallback_enabled": _bilibili_playwright_fallback_enabled,
+        "playwright_install_state": playwright["playwright_install_state"],
+        "playwright_install_running": playwright["playwright_install_running"],
+        "playwright_install_message": playwright["playwright_install_message"],
+        "playwright_install_log_tail": playwright["playwright_install_log_tail"],
     }
+
+
+@app.post("/admin/bilibili/playwright/install")
+async def admin_bilibili_playwright_install(request: Request) -> dict:
+    _require_admin_token(request)
+    return await asyncio.to_thread(start_playwright_install)
+
+
+@app.get("/admin/bilibili/playwright/install")
+async def admin_bilibili_playwright_install_status(request: Request) -> dict:
+    _require_admin_token(request)
+    state = await asyncio.to_thread(playwright_install_state)
+    if state.get("state") == "success":
+        reset_playwright_runtime_cache()
+    return state
+
+
+@app.post("/admin/bilibili/playwright/toggle")
+async def admin_bilibili_playwright_toggle(
+    req: BilibiliPlaywrightToggleRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _require_admin_token(request)
+    _set_bilibili_playwright_fallback_flag(session, req.enabled)
+    return {"ok": True, "playwright_fallback_enabled": req.enabled}
 
 
 @app.get("/admin/bilibili/account")
@@ -6042,6 +6601,17 @@ async def admin_bilibili_account(request: Request, session: Session = Depends(ge
         "level_info": data.get("level_info") or {},
         "is_login": bool(data.get("isLogin")),
     }
+
+
+@app.get("/admin/bilibili/cookie/check")
+async def admin_bilibili_cookie_check(
+    request: Request,
+    session: Session = Depends(get_session),
+    force: bool = False,
+) -> dict:
+    _require_admin_token(request)
+    cookie = _get_admin_bilibili_cookie(session)
+    return await asyncio.to_thread(_probe_bilibili_cookie_status, cookie, force=force)
 
 
 @app.post("/admin/bilibili/cookie")

@@ -55,6 +55,7 @@ class QueueItem(Base):
     __tablename__ = "queue_items"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sort_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=beijing_now, index=True)
 
     track_id: Mapped[str] = mapped_column(String(64), index=True)

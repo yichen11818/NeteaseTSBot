@@ -284,7 +284,7 @@
                     {{ bilibiliAdminStatus ? '已授权' : '未授权' }}
                   </span>
                 </h2>
-                <p class="text-gray-500 text-sm mt-2">用于服务器端登录态接口和 AI 字幕 Playwright 抓取兜底</p>
+                <p class="text-gray-500 text-sm mt-2">用于服务器端登录态接口；AI 字幕默认走播放器接口，Chromium 仅作可选兜底</p>
               </div>
             </div>
 
@@ -307,21 +307,69 @@
                     服务器已配置有效 Cookie
                   </div>
 
-                  <div
-                    :class="[
-                      'inline-flex items-center gap-2 text-sm font-medium',
-                      bilibiliPlaywrightAvailable ? 'text-green-600' : 'text-amber-600'
-                    ]"
-                  >
-                    <CheckCircle2 v-if="bilibiliPlaywrightAvailable" :size="16" />
-                    <AlertCircle v-else :size="16" />
-                    {{
-                      bilibiliPlaywrightAvailable
-                        ? 'Playwright Chromium 已就绪，可用于 AI 字幕抓取'
-                        : bilibiliPlaywrightDependencyInstalled
-                          ? 'Playwright 已安装，但 Chromium 未就绪，请在服务器执行 python -m playwright install chromium'
-                          : 'Playwright 未安装，请先安装后端依赖并补装 Chromium'
-                    }}
+                  <div class="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 md:p-5 space-y-3">
+                    <div class="flex items-start justify-between gap-4">
+                      <div>
+                        <h3 class="text-sm font-bold text-gray-900 flex items-center gap-2">
+                          <Puzzle :size="16" class="text-gray-400" />
+                          AI 字幕兜底（可选）
+                        </h3>
+                        <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                          关闭时不需要 Chromium，字幕直接走登录态播放器接口；开启后仅在同一 Cookie 下拿不到字幕轨时，才用浏览器补抓。
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="bilibiliPlaywrightEnabled"
+                        @click="toggleBilibiliPlaywright"
+                        :class="[
+                          'relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors',
+                          bilibiliPlaywrightEnabled ? 'bg-blue-600' : 'bg-gray-300'
+                        ]"
+                      >
+                        <span
+                          :class="[
+                            'inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform',
+                            bilibiliPlaywrightEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                          ]"
+                        />
+                      </button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
+                      <span :class="bilibiliPlaywrightDependencyInstalled ? 'text-green-600' : 'text-amber-600'">
+                        Python 包：{{ bilibiliPlaywrightDependencyInstalled ? '已安装' : '未安装' }}
+                      </span>
+                      <span :class="bilibiliPlaywrightBrowserInstalled ? 'text-green-600' : 'text-amber-600'">
+                        Chromium：{{ bilibiliPlaywrightBrowserInstalled ? '已就绪' : '未安装' }}
+                      </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button
+                        @click="installBilibiliChromium"
+                        :disabled="bilibiliPlaywrightInstalling || !bilibiliPlaywrightDependencyInstalled"
+                        class="btn-secondary text-xs"
+                      >
+                        <Download :size="14" />
+                        {{
+                          bilibiliPlaywrightInstalling
+                            ? '安装中…'
+                            : bilibiliPlaywrightBrowserInstalled
+                              ? '重新安装 Chromium'
+                              : '一键下载 Chromium'
+                        }}
+                      </button>
+                      <span v-if="bilibiliPlaywrightInstallMessage" class="text-xs text-gray-500">
+                        {{ bilibiliPlaywrightInstallMessage }}
+                      </span>
+                    </div>
+
+                    <pre
+                      v-if="bilibiliPlaywrightLog"
+                      class="max-h-32 overflow-auto rounded-lg bg-gray-900 p-3 text-[11px] leading-relaxed text-gray-200"
+                    >{{ bilibiliPlaywrightLog }}</pre>
                   </div>
                 </div>
 
@@ -381,7 +429,9 @@ import {
   Smartphone, 
   Shield, 
   Terminal, 
-  AlertCircle 
+  AlertCircle,
+  Download,
+  Puzzle
 } from 'lucide-vue-next'
 
 withDefaults(defineProps<{ embedded?: boolean }>(), {
@@ -407,8 +457,13 @@ const qqAdminAuthUrl = ref('')
 const bilibiliAdminStatus = ref<boolean>(false)
 const bilibiliAdminQrSessionId = ref('')
 const bilibiliAdminQrImg = ref('')
-const bilibiliPlaywrightAvailable = ref(false)
 const bilibiliPlaywrightDependencyInstalled = ref(false)
+const bilibiliPlaywrightBrowserInstalled = ref(false)
+const bilibiliPlaywrightEnabled = ref(false)
+const bilibiliPlaywrightInstalling = ref(false)
+const bilibiliPlaywrightInstallMessage = ref('')
+const bilibiliPlaywrightLog = ref('')
+let bilibiliPlaywrightTimer: number | null = null
 
 const adminManualCookie = ref('')
 const qqAdminManualCookie = ref('')
@@ -439,14 +494,81 @@ async function load() {
   }
 
   try {
-    const bst = await apiGet<{ admin_cookie_set: boolean; playwright_available?: boolean; playwright_dependency_installed?: boolean }>('/admin/bilibili/status', getAdminHeaders())
+    const bst = await apiGet<any>('/admin/bilibili/status', getAdminHeaders())
     bilibiliAdminStatus.value = !!bst?.admin_cookie_set
-    bilibiliPlaywrightAvailable.value = !!bst?.playwright_available
     bilibiliPlaywrightDependencyInstalled.value = !!bst?.playwright_dependency_installed
+    bilibiliPlaywrightBrowserInstalled.value = !!bst?.playwright_browser_installed
+    bilibiliPlaywrightEnabled.value = !!bst?.playwright_fallback_enabled
+    bilibiliPlaywrightInstalling.value = !!bst?.playwright_install_running
+    bilibiliPlaywrightInstallMessage.value = String(bst?.playwright_install_message || '')
+    bilibiliPlaywrightLog.value = String(bst?.playwright_install_log_tail || '')
+    if (bilibiliPlaywrightInstalling.value) startPlaywrightInstallPoll()
   } catch {
     bilibiliAdminStatus.value = false
-    bilibiliPlaywrightAvailable.value = false
     bilibiliPlaywrightDependencyInstalled.value = false
+    bilibiliPlaywrightBrowserInstalled.value = false
+    bilibiliPlaywrightEnabled.value = false
+    bilibiliPlaywrightInstalling.value = false
+    bilibiliPlaywrightInstallMessage.value = ''
+    bilibiliPlaywrightLog.value = ''
+  }
+}
+
+function applyPlaywrightInstallState(state: any) {
+  if (!state) return
+  const running = !!state.running || state.state === 'running'
+  bilibiliPlaywrightInstalling.value = running
+  bilibiliPlaywrightInstallMessage.value = String(state.message || '')
+  bilibiliPlaywrightLog.value = String(state.log_tail || '')
+  if (state.state === 'success') {
+    bilibiliPlaywrightBrowserInstalled.value = true
+  }
+}
+
+function stopPlaywrightInstallPoll() {
+  if (bilibiliPlaywrightTimer !== null) {
+    window.clearInterval(bilibiliPlaywrightTimer)
+    bilibiliPlaywrightTimer = null
+  }
+}
+
+async function pollPlaywrightInstall() {
+  try {
+    const state = await apiGet<any>('/admin/bilibili/playwright/install', getAdminHeaders())
+    applyPlaywrightInstallState(state)
+    if (!bilibiliPlaywrightInstalling.value) {
+      stopPlaywrightInstallPoll()
+      if (state?.state === 'success') await load()
+    }
+  } catch {
+    stopPlaywrightInstallPoll()
+  }
+}
+
+function startPlaywrightInstallPoll() {
+  stopPlaywrightInstallPoll()
+  bilibiliPlaywrightTimer = window.setInterval(pollPlaywrightInstall, 2000)
+}
+
+async function installBilibiliChromium() {
+  status.value = ''
+  try {
+    const state = await apiPost<any>('/admin/bilibili/playwright/install', {}, getAdminHeaders())
+    applyPlaywrightInstallState(state)
+    startPlaywrightInstallPoll()
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  }
+}
+
+async function toggleBilibiliPlaywright() {
+  const next = !bilibiliPlaywrightEnabled.value
+  bilibiliPlaywrightEnabled.value = next
+  try {
+    await apiPost<any>('/admin/bilibili/playwright/toggle', { enabled: next }, getAdminHeaders())
+  } catch (e: any) {
+    bilibiliPlaywrightEnabled.value = !next
+    status.value = String(e?.message ?? e)
   }
 }
 
@@ -766,5 +888,6 @@ onUnmounted(() => {
   stopAdminPoll()
   stopQQAdminPoll()
   stopBilibiliAdminPoll()
+  stopPlaywrightInstallPoll()
 })
 </script>
