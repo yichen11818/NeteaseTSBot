@@ -24,6 +24,7 @@ let updatedAt = Date.now()
 let volume = 65
 let shuffled = false
 let repeat = 'all'
+let keepAfterPlay = false
 let history = [track(catalogue[3], 1)]
 let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
 const initialSettings = () => ({
@@ -56,6 +57,7 @@ const qualityOptions: Record<string, string[]> = {
 export function resetDemo() {
   queue = initialQueue(); nextId = 4; currentId = 1; playing = false; position = 24
   updatedAt = Date.now(); volume = 65; shuffled = false; repeat = 'all'
+  keepAfterPlay = false
   history = [track(catalogue[3], 1)]
   fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
   settings = initialSettings(); applyPending = false
@@ -71,7 +73,16 @@ function updateClock() {
   const selected = queue.find(item => item.id === currentId)
   if (selected && position >= selected.duration) {
     if (repeat === 'one') position %= selected.duration
-    else advance(1)
+    else {
+      if (!keepAfterPlay) {
+        const finishedId = selected.id
+        advance(1)
+        queue = queue.filter(item => item.id !== finishedId)
+        if (currentId === finishedId) choose(queue[0]?.id ?? null)
+      } else {
+        advance(1)
+      }
+    }
   }
 }
 function advance(direction: number) {
@@ -112,6 +123,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       now_playing_title: selected?.title || '', now_playing_artist: selected?.artist || '', now_playing_album: selected?.album || '',
       artwork_url: selected?.artwork || '', current_time: position, duration: selected?.duration || 0,
       volume_percent: volume, is_shuffled: shuffled, repeat_mode: repeat,
+      keep_after_play: keepAfterPlay,
       voice_connected: true, teamspeak_connected: true, voice_config_revision: 'demo' }
   } else if (route === '/queue' && method === 'GET') result = queue
   else if (route === '/queue' && method === 'DELETE') { queue = []; choose(null); result = { ok: true } }
@@ -143,6 +155,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     else if (route === '/voice/volume') volume = Math.min(100, Math.max(0, Number(body.volume_percent) || 0))
     else if (route === '/voice/shuffle') shuffled = !!body.enabled
     else if (route === '/voice/repeat') repeat = ['none', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
+    else if (route === '/voice/keep-after-play') keepAfterPlay = !!body.enabled
     else if (route === '/voice/fx') fx = { ...fx, ...body }
     else throw new Error('演示模式不支持此操作')
     result = { ok: true }

@@ -96,6 +96,26 @@
                 1
               </span>
             </button>
+
+            <label
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-2 text-xs transition-colors"
+              :class="keepAfterPlayDisabledValue
+                ? 'cursor-not-allowed text-gray-400 opacity-60'
+                : 'cursor-pointer text-gray-500 hover:bg-gray-100 hover:text-gray-700'"
+              :title="keepAfterPlayDisabledValue
+                ? '单曲循环时始终保留歌曲'
+                : '勾选后，歌曲播放完成仍保留在播放队列'"
+            >
+              <input
+                type="checkbox"
+                class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                :checked="keepAfterPlayCheckedValue"
+                :disabled="keepAfterPlayDisabledValue"
+                aria-label="播放后保留"
+                @change="onKeepAfterPlayChange"
+              />
+              <span class="hidden whitespace-nowrap lg:inline">播放后保留</span>
+            </label>
             
             <button 
               @click="skipBackward"
@@ -326,6 +346,7 @@ import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { getQQMusicQuality, setQQMusicQuality, QQMUSIC_QUALITY_OPTIONS } from '../utils/qqmusicQuality'
+import { keepAfterPlayChecked, keepAfterPlayDisabled } from '../utils/keepAfterPlay'
 import {
   NETEASE_QUALITY_OPTIONS,
   getNeteaseQualityLabel,
@@ -357,6 +378,7 @@ interface PlayerState {
   isMuted: boolean
   isShuffled: boolean
   repeatMode: 'none' | 'one' | 'all'
+  keepAfterPlay: boolean
 }
 
 type PlaybackMode = 'list' | 'shuffle' | 'repeat_all' | 'repeat_one'
@@ -369,7 +391,8 @@ const playerState = ref<PlayerState>({
   volume: 100,
   isMuted: false,
   isShuffled: false,
-  repeatMode: 'none'
+  repeatMode: 'none',
+  keepAfterPlay: false
 })
 
 const error = ref('')
@@ -444,6 +467,15 @@ const playbackModeLabel = computed(() => {
   }
 })
 const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
+const keepAfterPlayCheckedValue = computed(() =>
+  keepAfterPlayChecked(
+    playerState.value.repeatMode,
+    playerState.value.keepAfterPlay,
+  ),
+)
+const keepAfterPlayDisabledValue = computed(() =>
+  keepAfterPlayDisabled(playerState.value.repeatMode),
+)
 const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
@@ -675,6 +707,27 @@ async function cyclePlaybackMode() {
   await setPlaybackMode(nextMode)
 }
 
+async function setKeepAfterPlay(enabled: boolean) {
+  const previous = playerState.value.keepAfterPlay
+  playerState.value.keepAfterPlay = enabled
+  try {
+    const result = await apiPost<{ enabled: boolean }>(
+      '/voice/keep-after-play',
+      { enabled },
+    )
+    playerState.value.keepAfterPlay = Boolean(result.enabled)
+  } catch (e: any) {
+    playerState.value.keepAfterPlay = previous
+    error.value = String(e?.message ?? e)
+    setTimeout(() => error.value = '', 3000)
+  }
+}
+
+function onKeepAfterPlayChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  void setKeepAfterPlay(input.checked)
+}
+
 function toggleQualityMenu() {
   showQualityMenu.value = !showQualityMenu.value
 }
@@ -722,6 +775,7 @@ async function loadPlayerState() {
     playerState.value.duration = Number(state.duration ?? 0)
     playerState.value.isShuffled = Boolean(state.is_shuffled ?? false)
     playerState.value.repeatMode = state.repeat_mode ?? 'none'
+    playerState.value.keepAfterPlay = Boolean(state.keep_after_play ?? false)
     
     // Check if track changed to update local like status
     const nextTrackId = Number(state.track_id || 0)

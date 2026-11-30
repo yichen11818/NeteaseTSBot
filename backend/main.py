@@ -19,7 +19,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -212,6 +212,7 @@ _voice_unavailable_last_log: float = 0.0
 
 _shuffle_enabled: bool = False
 _repeat_mode: str = "none"  # "none", "all", "one"
+_keep_after_play: bool = False
 _shuffle_queue: list[int] = []
 _current_shuffle_index: int = -1
 
@@ -2519,6 +2520,7 @@ async def voice_status() -> dict:
         "volume_percent": st.volume_percent,
         "is_shuffled": _shuffle_enabled,
         "repeat_mode": _repeat_mode,
+        "keep_after_play": _keep_after_play,
         "voice_connected": voice_connected,
         "recovery_pending": _auto_play_retry_task is not None and not _auto_play_retry_task.done(),
         "recovery": _recovery_status_payload(),
@@ -2837,6 +2839,18 @@ async def voice_repeat(req: RepeatRequest) -> dict:
     
     _schedule_ts_description_update()
     return {"ok": True, "mode": _repeat_mode}
+
+
+class KeepAfterPlayRequest(BaseModel):
+    enabled: StrictBool
+
+
+@app.post("/voice/keep-after-play")
+async def voice_keep_after_play(req: KeepAfterPlayRequest) -> dict:
+    global _keep_after_play
+
+    _keep_after_play = req.enabled
+    return {"ok": True, "enabled": _keep_after_play}
 
 
 @app.get("/search", response_model=SearchResponse)
@@ -4390,7 +4404,7 @@ async def _handle_playback_finished(source_url: str) -> None:
         has_pending_request = _pending_play_request_generation is not None
         has_recovery = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
     if has_pending_request or has_recovery:
-        if _repeat_mode == "none":
+        if _repeat_mode != "one" and not _keep_after_play:
             await _delete_queue_item(item_id)
         return
     await _continue_auto_play(item_id, repeat_finished=True)
@@ -4400,21 +4414,24 @@ async def _handle_playback_finished(source_url: str) -> None:
 async def _auto_play_continuation_attempt(
     item_id: int | None, *, repeat_finished: bool, recovery: _QueueRecovery,
 ) -> bool:
-    if repeat_finished and _repeat_mode == "one" and item_id not in recovery.excluded_ids:
-        generation_before_play = _play_request_generation
-        try:
-            if await _play_queue_item_internal(item_id, requested_by="auto"):
-                return True
-        except (HTTPException, httpx.HTTPError) as exc:
-            if _play_request_generation != generation_before_play + 1:
-                recovery.superseded = True
-                return False
-            if not isinstance(exc, HTTPException) or exc.status_code not in (402, 403, 404, 410):
-                recovery.failed_item_id = item_id
-                recovery.preferred_item_id = item_id
-                raise
-            await _delete_queue_item(item_id)
-    elif repeat_finished and _repeat_mode == "none":
+    if repeat_finished and _repeat_mode == "one":
+        if item_id not in recovery.excluded_ids:
+            generation_before_play = _play_request_generation
+            try:
+                if await _play_queue_item_internal(item_id, requested_by="auto"):
+                    return True
+            except (HTTPException, httpx.HTTPError) as exc:
+                if _play_request_generation != generation_before_play + 1:
+                    recovery.superseded = True
+                    return False
+                if not isinstance(exc, HTTPException) or exc.status_code not in (402, 403, 404, 410):
+                    recovery.failed_item_id = item_id
+                    recovery.preferred_item_id = item_id
+                    raise
+                await _delete_queue_item(item_id)
+        return await _auto_play_next_from_queue(start_after_id=item_id, recovery=recovery)
+
+    if repeat_finished and not _keep_after_play:
         await _delete_queue_item(item_id)
     return await _auto_play_next_from_queue(start_after_id=item_id, recovery=recovery)
 
