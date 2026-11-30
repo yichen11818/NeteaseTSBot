@@ -1874,16 +1874,30 @@ async def _enrich_bilibili_search_items(items: list[dict]) -> list[dict]:
     return list(await asyncio.gather(*(_enrich_bilibili_search_item(item) for item in items)))
 
 
-def _fetch_bilibili_playurl_sync(video_id: str, cid: int, *, dash: bool = False) -> dict:
+def _fetch_bilibili_playurl_sync(
+    video_id: str,
+    cid: int,
+    *,
+    dash: bool = False,
+    cookie: str | None = None,
+) -> dict:
     params = _build_bilibili_api_params(video_id)
     params.update({
         "cid": int(cid),
-        "qn": 64,
+        "qn": 127,
         "fnver": 0,
-        "fnval": 16 if dash else 0,
-        "fourk": 0,
+        # 4048 = DASH + HDR + 4K + Dolby audio + Dolby vision + 8K + AV1.
+        # Privilege bits the account does not own are ignored by the server.
+        "fnval": 4048 if dash else 0,
+        "fourk": 1,
     })
-    return _request_bilibili_api_sync("/x/player/playurl", params, referer=_build_bilibili_video_url(video_id))
+    return _request_bilibili_api_sync(
+        "/x/player/playurl",
+        params,
+        referer=_build_bilibili_video_url(video_id),
+        cookie=cookie,
+        sign=False,
+    )
 
 
 def _fetch_bilibili_web_view_sync(video_id: str, *, cookie: str | None = None) -> dict:
@@ -2153,20 +2167,57 @@ async def _fetch_bilibili_lyrics(video_id: str, *, title: str = "", artist: str 
     return lyrics
 
 
+def _bilibili_audio_suffix(stream: dict) -> str:
+    probe = (
+        f"{stream.get('codecs') or ''} "
+        f"{stream.get('mimeType') or stream.get('mime_type') or ''}"
+    ).lower()
+    return ".flac" if "flac" in probe else ".m4s"
+
+
+_BILIBILI_AUDIO_QUALITY_RANK = {30251: 5, 30250: 4, 30280: 3, 30232: 2, 30216: 1}
+
+
+def _select_bilibili_audio_stream(dash: object) -> tuple[str, str]:
+    """Pick the highest quality audio track from a DASH playurl payload.
+
+    Bilibili returns ``dash.audio`` with ids 30216 (64K), 30232 (132K),
+    30280 (192K), 30250 (Dolby) and 30251 (Hi-Res FLAC). The ids are not
+    ordered by quality, so rank them explicitly instead of sorting by id.
+    """
+    if not isinstance(dash, dict):
+        return "", ""
+    audios = dash.get("audio")
+    if not isinstance(audios, list):
+        return "", ""
+
+    streams = [item for item in audios if isinstance(item, dict)]
+    streams.sort(
+        key=lambda item: (
+            _BILIBILI_AUDIO_QUALITY_RANK.get(_coerce_positive_int(item.get("id")) or 0, 0),
+            _coerce_positive_int(item.get("bandwidth")) or 0,
+            _coerce_positive_int(item.get("id")) or 0,
+        ),
+        reverse=True,
+    )
+    for stream in streams:
+        url = str(stream.get("baseUrl") or stream.get("base_url") or "").strip()
+        if not url:
+            backups = stream.get("backupUrl") or stream.get("backup_url") or []
+            if isinstance(backups, list):
+                url = next(
+                    (str(item).strip() for item in backups if str(item or "").strip()),
+                    "",
+                )
+        if url:
+            return url, _bilibili_audio_suffix(stream)
+    return "", ""
+
+
 def _extract_bilibili_playurl_download_target(playurl_data: dict) -> tuple[str, str]:
-    dash = playurl_data.get("dash") or {}
-    if isinstance(dash, dict):
-        audios = dash.get("audio") or []
-        if isinstance(audios, list) and audios:
-            first = audios[0] if isinstance(audios[0], dict) else {}
-            url = str((first or {}).get("baseUrl") or (first or {}).get("base_url") or "").strip()
-            if url:
-                return url, ".m4s"
-            backup_urls = (first or {}).get("backupUrl") or (first or {}).get("backup_url") or []
-            if isinstance(backup_urls, list) and backup_urls:
-                backup = str(backup_urls[0] or "").strip()
-                if backup:
-                    return backup, ".m4s"
+    url, suffix = _select_bilibili_audio_stream(playurl_data.get("dash"))
+    if url:
+        return url, suffix
 
     durl = playurl_data.get("durl") or []
     if isinstance(durl, list) and durl:
@@ -2180,7 +2231,7 @@ def _extract_bilibili_playurl_download_target(playurl_data: dict) -> tuple[str, 
             if backup:
                 return backup, ".mp4"
 
-    raise BilibiliPlaybackError(detail="bilibili playurl returned no downloadable media url")
+    return "", ""
 
 
 async def _bilibili_search_videos(*, keywords: str, limit: int = 20, page: int = 1) -> dict:
@@ -2370,8 +2421,34 @@ def _download_bilibili_audio_sync(video_id: str) -> tuple[str, dict | None]:
         if cid is None:
             raise BilibiliPlaybackError(detail="bilibili view api returned no cid")
 
-        playurl_data = _fetch_bilibili_playurl_sync(normalized_video_id, cid, dash=True)
-        download_url, suffix = _extract_bilibili_playurl_download_target(playurl_data)
+        # A logged-in admin unlocks the 192K / Dolby / Hi-Res audio tracks;
+        # fall back to the anonymous request when the cookie is absent or
+        # rejected before giving up on the direct download.
+        playurl_cookies: list[str | None] = [None]
+        admin_cookie = _get_admin_bilibili_cookie_or_none()
+        if admin_cookie:
+            playurl_cookies.insert(0, admin_cookie)
+
+        download_url = ""
+        suffix = ""
+        last_playurl_error: Exception | None = None
+        for playurl_cookie in playurl_cookies:
+            try:
+                playurl_data = _fetch_bilibili_playurl_sync(
+                    normalized_video_id, cid, dash=True, cookie=playurl_cookie
+                )
+                download_url, suffix = _extract_bilibili_playurl_download_target(playurl_data)
+            except Exception as exc:
+                last_playurl_error = exc
+                continue
+            if download_url:
+                break
+
+        if not download_url:
+            if last_playurl_error is not None:
+                raise last_playurl_error
+            raise BilibiliPlaybackError(detail="bilibili playurl returned no downloadable media url")
+
         output_path = BILIBILI_AUDIO_DIR / f"{normalized_video_id}{suffix}"
         tmp_path = output_path.with_name(f"{output_path.name}.part")
 
