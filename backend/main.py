@@ -2291,6 +2291,31 @@ def _extract_bilibili_playurl_download_target(playurl_data: dict) -> tuple[str, 
     return "", ""
 
 
+def _fetch_bilibili_search_payload_sync(params: dict[str, object]) -> tuple[dict, str]:
+    """Query the WBI search endpoint and fall back to the legacy one."""
+    last_error: Exception | None = None
+    for path, sign in (
+        ("/x/web-interface/wbi/search/type", True),
+        ("/x/web-interface/search/type", False),
+    ):
+        try:
+            data = _request_bilibili_api_sync(
+                path,
+                params,
+                referer="https://search.bilibili.com/",
+                sign=sign,
+            )
+        except Exception as exc:
+            last_error = exc
+            logger.info("bilibili search endpoint %s failed: %s", path, exc)
+            continue
+        return data, path
+
+    if last_error is not None:
+        raise HTTPException(status_code=502, detail=f"bilibili search failed: {last_error}")
+    raise HTTPException(status_code=502, detail="bilibili search failed")
+
+
 async def _bilibili_search_videos(*, keywords: str, limit: int = 20, page: int = 1) -> dict:
     query = (keywords or "").strip()
     if not query:
@@ -2311,31 +2336,10 @@ async def _bilibili_search_videos(*, keywords: str, limit: int = 20, page: int =
         "tids": 0,
         "highlight": 1,
     }
-    cookies = {"buvid3": f"{uuid.uuid4()}infoc"}
 
-    try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            resp = await client.get(
-                "https://api.bilibili.com/x/web-interface/search/type",
-                params=params,
-                headers=_BILIBILI_DEFAULT_HEADERS,
-                cookies=cookies,
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"bilibili search request failed: {exc}") from exc
+    data, endpoint = await asyncio.to_thread(_fetch_bilibili_search_payload_sync, params)
+    logger.debug("bilibili search served by %s", endpoint)
 
-    if resp.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"bilibili search failed: status={resp.status_code}")
-
-    try:
-        payload = resp.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail="bilibili search returned invalid json") from exc
-
-    if int(payload.get("code") or 0) != 0:
-        raise HTTPException(status_code=502, detail=f"bilibili search failed: code={payload.get('code')}")
-
-    data = payload.get("data") or {}
     raw_items = data.get("result") or []
     items = _normalize_bilibili_search_items(raw_items if isinstance(raw_items, list) else [])
     items = await _enrich_bilibili_search_items(items)
