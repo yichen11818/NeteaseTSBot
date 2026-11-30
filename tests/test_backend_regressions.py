@@ -400,9 +400,13 @@ class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
                     remaining_ids = session.execute(
                         select(QueueItem.id).order_by(QueueItem.id.asc())
                     ).scalars().all()
-                expected_queue = queue_ids if repeat_mode == "all" else sorted(play_order[index:])
+                expected_queue = (
+                    queue_ids
+                    if repeat_mode in ("all", "once")
+                    else sorted(play_order[index:])
+                )
                 self.assertEqual(expected_queue, remaining_ids)
-                if index < len(expected_plays) - 1 or repeat_mode == "none":
+                if index < len(expected_plays) - 1 or repeat_mode in ("none", "once"):
                     await main._handle_playback_finished(main._current_source_url)
 
             if repeat_mode == "none":
@@ -411,6 +415,14 @@ class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(play_order), play.await_count)
                 with sessions() as session:
                     self.assertEqual([], session.execute(select(QueueItem.id)).scalars().all())
+
+            if repeat_mode == "once":
+                self.assertEqual(len(play_order), play.await_count)
+                with sessions() as session:
+                    self.assertEqual(
+                        queue_ids,
+                        session.execute(select(QueueItem.id).order_by(QueueItem.id.asc())).scalars().all(),
+                    )
 
     async def test_repeat_all_preserves_queue_and_wraps_in_order_for_two_rounds(self) -> None:
         await self._assert_completion_sequence(repeat_mode="all", play_order=[10, 20, 30])
@@ -426,6 +438,12 @@ class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_repeat_consumes_shuffled_queue_and_stops(self) -> None:
         await self._assert_completion_sequence(repeat_mode="none", play_order=[30, 10, 20], shuffle=True)
+
+    async def test_repeat_once_preserves_queue_and_stops(self) -> None:
+        await self._assert_completion_sequence(repeat_mode="once", play_order=[10, 20, 30])
+
+    async def test_repeat_once_preserves_shuffled_queue_and_stops(self) -> None:
+        await self._assert_completion_sequence(repeat_mode="once", play_order=[30, 10, 20], shuffle=True)
 
 
 class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):

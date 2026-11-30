@@ -77,25 +77,48 @@
         <!-- Player controls (Center) -->
         <div class="flex flex-col items-center justify-center gap-1 flex-none sm:flex-1 max-w-xl">
           <div class="flex items-center gap-2 sm:gap-3">
-            <button 
-              @click="cyclePlaybackMode"
-              :class="[
-                'inline-flex items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
-                playbackMode === 'list'
-                  ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
-                  : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
-              ]"
-              :title="playbackModeTitle"
-            >
-              <component :is="playbackModeIcon" :size="18" />
-              <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
-              <span
-                v-if="playbackMode === 'repeat_one'"
-                class="flex h-4 w-4 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold leading-none text-white"
+            <div ref="modeMenuRef" class="relative">
+              <button
+                @click="showModeMenu = !showModeMenu"
+                :class="[
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
+                  playbackMode === 'list'
+                    ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
+                    : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                ]"
+                :title="playbackModeTitle"
+                aria-haspopup="listbox"
+                :aria-expanded="showModeMenu"
               >
-                1
-              </span>
-            </button>
+                <component :is="playbackModeIcon" :size="18" />
+                <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
+                <ChevronDown :size="12" class="hidden xl:block opacity-60" />
+              </button>
+
+              <div
+                v-if="showModeMenu"
+                role="listbox"
+                class="absolute bottom-full left-0 z-50 mb-2 w-44 overflow-hidden rounded-xl border border-gray-100 bg-white py-1 shadow-xl"
+              >
+                <button
+                  v-for="option in playbackModeOptions"
+                  :key="option.value"
+                  role="option"
+                  :aria-selected="playbackMode === option.value"
+                  @click="selectPlaybackMode(option.value)"
+                  :class="[
+                    'flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors',
+                    playbackMode === option.value
+                      ? 'bg-blue-50 font-semibold text-blue-600'
+                      : 'text-gray-600 hover:bg-gray-50'
+                  ]"
+                >
+                  <component :is="option.icon" :size="14" class="shrink-0" />
+                  <span class="flex-1">{{ option.label }}</span>
+                  <Check v-if="playbackMode === option.value" :size="14" class="shrink-0" />
+                </button>
+              </div>
+            </div>
             
             <button 
               @click="skipBackward"
@@ -313,6 +336,7 @@ import {
   Volume2, 
   VolumeX, 
   Repeat, 
+  Repeat1,
   Shuffle,
   ListMusic,
   Heart,
@@ -356,10 +380,10 @@ interface PlayerState {
   volume: number
   isMuted: boolean
   isShuffled: boolean
-  repeatMode: 'none' | 'one' | 'all'
+  repeatMode: 'none' | 'once' | 'one' | 'all'
 }
 
-type PlaybackMode = 'list' | 'shuffle' | 'repeat_all' | 'repeat_one'
+type PlaybackMode = 'list' | 'shuffle' | 'repeat_once' | 'repeat_all' | 'repeat_one'
 
 const currentTrack = ref<Track | null>(null)
 const playerState = ref<PlayerState>({
@@ -404,6 +428,8 @@ function updateQQMusicQuality(value: string) {
 }
 const showQualityMenu = ref(false)
 const qualityMenuRef = ref<HTMLElement | null>(null)
+const showModeMenu = ref(false)
+const modeMenuRef = ref<HTMLElement | null>(null)
 
 const showFxPanel = ref(false)
 const fxLoading = ref(false)
@@ -428,13 +454,16 @@ const progressPercent = computed(() => {
 const playbackMode = computed<PlaybackMode>(() => {
   if (playerState.value.repeatMode === 'one') return 'repeat_one'
   if (playerState.value.isShuffled) return 'shuffle'
+  if (playerState.value.repeatMode === 'once') return 'repeat_once'
   if (playerState.value.repeatMode === 'all') return 'repeat_all'
   return 'list'
 })
 const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
-      return playerState.value.repeatMode === 'all' ? '随机循环' : '随机'
+      return playerState.value.repeatMode === 'all' ? '随机循环' : '随机播放'
+    case 'repeat_once':
+      return '循环一次'
     case 'repeat_all':
       return '列表循环'
     case 'repeat_one':
@@ -448,13 +477,22 @@ const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
       return Shuffle
+    case 'repeat_once':
     case 'repeat_all':
-    case 'repeat_one':
       return Repeat
+    case 'repeat_one':
+      return Repeat1
     default:
       return ListMusic
   }
 })
+const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }[] = [
+  { value: 'list', label: '列表顺序', icon: ListMusic },
+  { value: 'shuffle', label: '随机播放', icon: Shuffle },
+  { value: 'repeat_once', label: '循环一次', icon: Repeat },
+  { value: 'repeat_all', label: '列表循环', icon: Repeat },
+  { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
+]
 const neteaseQualityButtonLabel = computed(() => {
   const label = getNeteaseQualityLabel(neteaseQuality.value)
   if (label === '自动最高') return '自动'
@@ -645,7 +683,13 @@ async function setRepeatMode(mode: PlayerState['repeatMode']) {
 async function setPlaybackMode(mode: PlaybackMode) {
   const nextShuffle = mode === 'shuffle'
   const nextRepeatMode: PlayerState['repeatMode'] =
-    mode === 'repeat_all' ? 'all' : mode === 'repeat_one' ? 'one' : 'none'
+    mode === 'repeat_all'
+      ? 'all'
+      : mode === 'repeat_one'
+        ? 'one'
+        : mode === 'repeat_once'
+          ? 'once'
+          : 'none'
 
   const previousShuffle = playerState.value.isShuffled
   const previousRepeatMode = playerState.value.repeatMode
@@ -668,13 +712,6 @@ async function setPlaybackMode(mode: PlaybackMode) {
   }
 }
 
-async function cyclePlaybackMode() {
-  const modes: PlaybackMode[] = ['list', 'shuffle', 'repeat_all', 'repeat_one']
-  const currentIndex = modes.indexOf(playbackMode.value)
-  const nextMode = modes[(currentIndex + 1) % modes.length]
-  await setPlaybackMode(nextMode)
-}
-
 function toggleQualityMenu() {
   showQualityMenu.value = !showQualityMenu.value
 }
@@ -685,11 +722,19 @@ function updateNeteaseQuality(value: NeteaseQualityLevel) {
 }
 
 function handleDocumentPointerDown(event: PointerEvent) {
-  if (!showQualityMenu.value) return
   const target = event.target as Node | null
   if (!target) return
-  if (qualityMenuRef.value?.contains(target)) return
-  showQualityMenu.value = false
+  if (showQualityMenu.value && !qualityMenuRef.value?.contains(target)) {
+    showQualityMenu.value = false
+  }
+  if (showModeMenu.value && !modeMenuRef.value?.contains(target)) {
+    showModeMenu.value = false
+  }
+}
+
+async function selectPlaybackMode(mode: PlaybackMode) {
+  showModeMenu.value = false
+  await setPlaybackMode(mode)
 }
 
 async function toggleLike() {

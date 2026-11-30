@@ -230,7 +230,7 @@ _current_artwork_url: str | None = None
 _voice_unavailable_last_log: float = 0.0
 
 _shuffle_enabled: bool = False
-_repeat_mode: str = "none"  # "none", "all", "one"
+_repeat_mode: str = "none"  # "none", "once", "all", "one"
 _shuffle_queue: list[int] = []
 _current_shuffle_index: int = -1
 
@@ -3154,14 +3154,14 @@ async def voice_shuffle(req: ShuffleRequest) -> dict:
 
 
 class RepeatRequest(BaseModel):
-    mode: str  # "none", "all", "one"
+    mode: str  # "none", "once", "all", "one"
 
 
 @app.post("/voice/repeat")
 async def voice_repeat(req: RepeatRequest) -> dict:
     global _repeat_mode
     
-    if req.mode in ["none", "all", "one"]:
+    if req.mode in ["none", "once", "all", "one"]:
         _repeat_mode = req.mode
     else:
         _repeat_mode = "none"

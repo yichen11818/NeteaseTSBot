@@ -142,7 +142,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     else if (route === '/voice/seek') position = Math.min(Math.max(0, Number(body.time) || 0), queue.find(item => item.id === currentId)?.duration || 0)
     else if (route === '/voice/volume') volume = Math.min(100, Math.max(0, Number(body.volume_percent) || 0))
     else if (route === '/voice/shuffle') shuffled = !!body.enabled
-    else if (route === '/voice/repeat') repeat = ['none', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
+    else if (route === '/voice/repeat') repeat = ['none', 'once', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
     else if (route === '/voice/fx') fx = { ...fx, ...body }
     else throw new Error('演示模式不支持此操作')
     result = { ok: true }
