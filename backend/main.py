@@ -32,15 +32,20 @@ from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
     cookie_string_to_dict,
     fetch_bilibili_subtitle_candidates_via_playwright,
-    is_playwright_available,
     is_playwright_runtime_available,
     poll_bilibili_qr_login_session,
+    reset_playwright_runtime_cache,
     start_bilibili_qr_login_session,
+)
+from .playwright_setup import (
+    install_state as playwright_install_state,
+    start_install as start_playwright_install,
+    status_payload as playwright_status_payload,
 )
 from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
-from .models import AdminCredential, HistoryItem, QueueItem, Secret
+from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, Secret
 from .queue_order import QueueOrderRequest, item_rank, persist_queue_order, queue_rank
 from .auth import (
     clear_session_cookie,
@@ -118,6 +123,10 @@ _bilibili_view_summary_cache: dict[str, tuple[float, dict[str, object]]] = {}
 _bilibili_view_summary_semaphore = asyncio.Semaphore(_BILIBILI_VIEW_SUMMARY_CONCURRENCY)
 _BILIBILI_SUBTITLE_CACHE_TTL_S = 1800.0
 _bilibili_subtitle_cache: dict[str, tuple[float, list[LyricLine]]] = {}
+# The Chromium subtitle fallback is opt-in: with an admin cookie the player
+# API already returns AI tracks, so the browser path stays disabled by default.
+_BILIBILI_PLAYWRIGHT_FALLBACK_KEY = "bilibili.playwright_fallback_enabled"
+_bilibili_playwright_fallback_enabled = False
 _NETEASE_QUALITY_LEVELS = (
     "standard",
     "higher",
@@ -274,6 +283,10 @@ class AddBilibiliQueueRequest(BaseModel):
     play_now: bool = False
 
 
+class BilibiliPlaywrightToggleRequest(BaseModel):
+    enabled: bool
+
+
 class VolumeUpdateRequest(BaseModel):
     volume_percent: int
 
@@ -361,6 +374,7 @@ async def _startup() -> None:
     global _chat_task
     global _main_loop
     create_db_and_tables()
+    _load_bilibili_playwright_fallback_flag()
     if settings.levels_enabled and (_levels_task is None or _levels_task.done()):
         from .levels import LevelService
         try:
@@ -2255,6 +2269,8 @@ def _fetch_bilibili_lyrics_sync(video_id: str, *, title: str = "", artist: str =
             return lyrics
 
         if part:
+            return []
+        if not _bilibili_playwright_fallback_enabled:
             return []
         playwright_candidates = asyncio.run(
             fetch_bilibili_subtitle_candidates_via_playwright(normalized_video_id, admin_cookie)
@@ -6153,6 +6169,32 @@ def _get_admin_bilibili_cookie_or_none() -> str | None:
         return None
 
 
+def _load_bilibili_playwright_fallback_flag() -> bool:
+    global _bilibili_playwright_fallback_enabled
+    session = new_session()
+    try:
+        row = session.get(AppSetting, _BILIBILI_PLAYWRIGHT_FALLBACK_KEY)
+        _bilibili_playwright_fallback_enabled = bool(row is not None and row.value == "1")
+    except Exception as exc:
+        logger.warning("failed to load bilibili playwright fallback flag: %s", exc)
+        _bilibili_playwright_fallback_enabled = False
+    finally:
+        session.close()
+    return _bilibili_playwright_fallback_enabled
+
+
+def _set_bilibili_playwright_fallback_flag(session: Session, enabled: bool) -> None:
+    global _bilibili_playwright_fallback_enabled
+    row = session.get(AppSetting, _BILIBILI_PLAYWRIGHT_FALLBACK_KEY)
+    value = "1" if enabled else "0"
+    if row is None:
+        session.add(AppSetting(key=_BILIBILI_PLAYWRIGHT_FALLBACK_KEY, value=value))
+    else:
+        row.value = value
+    session.commit()
+    _bilibili_playwright_fallback_enabled = enabled
+
+
 # QQ 音乐 API 端点
 
 @app.get("/bilibili/search/videos")
@@ -6341,11 +6383,44 @@ async def admin_qqmusic_qr_confirm(
 async def admin_bilibili_status(request: Request, session: Session = Depends(get_session)) -> dict:
     _require_admin_token(request)
     row = session.get(Secret, "bilibili_cookie")
+    playwright = await asyncio.to_thread(playwright_status_payload)
     return {
         "admin_cookie_set": bool(row and row.value),
         "playwright_available": await is_playwright_runtime_available(),
-        "playwright_dependency_installed": is_playwright_available(),
+        "playwright_dependency_installed": playwright["playwright_dependency_installed"],
+        "playwright_browser_installed": playwright["playwright_browser_installed"],
+        "playwright_fallback_enabled": _bilibili_playwright_fallback_enabled,
+        "playwright_install_state": playwright["playwright_install_state"],
+        "playwright_install_running": playwright["playwright_install_running"],
+        "playwright_install_message": playwright["playwright_install_message"],
+        "playwright_install_log_tail": playwright["playwright_install_log_tail"],
     }
+
+
+@app.post("/admin/bilibili/playwright/install")
+async def admin_bilibili_playwright_install(request: Request) -> dict:
+    _require_admin_token(request)
+    return await asyncio.to_thread(start_playwright_install)
+
+
+@app.get("/admin/bilibili/playwright/install")
+async def admin_bilibili_playwright_install_status(request: Request) -> dict:
+    _require_admin_token(request)
+    state = await asyncio.to_thread(playwright_install_state)
+    if state.get("state") == "success":
+        reset_playwright_runtime_cache()
+    return state
+
+
+@app.post("/admin/bilibili/playwright/toggle")
+async def admin_bilibili_playwright_toggle(
+    req: BilibiliPlaywrightToggleRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _require_admin_token(request)
+    _set_bilibili_playwright_fallback_flag(session, req.enabled)
+    return {"ok": True, "playwright_fallback_enabled": req.enabled}
 
 
 @app.get("/admin/bilibili/account")

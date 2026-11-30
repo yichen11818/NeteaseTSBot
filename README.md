@@ -122,7 +122,7 @@ TSBot 的目标是把边界重新划清：
 
 - **NeteaseCloudMusicApi**（仅网易云能力需要；需单独部署 HTTP 服务）
 - **QQ 音乐**（后端内建适配；用户歌单和更稳定的播放链接通常需要管理员 QQ 音乐 Cookie）
-- **Playwright Chromium**（仅 B 站扫码登录和登录态 AI 字幕抓取需要；安装 Python 依赖后执行 `python -m playwright install chromium`）
+- **Playwright Chromium**（可选，仅 B 站 AI 字幕兜底需要；默认关闭，可在“系统配置 → 音乐会员登录 → B 站后台授权”一键下载，或手动 `pip install -r backend/requirements-optional.txt && python -m playwright install chromium`）
 
 ## 架构概览
 
@@ -196,8 +196,8 @@ B 站能力由后端直接适配，不需要额外部署独立 API 服务。
 - 支持搜索 B 站视频，并返回统一后的标题、UP 主、分区、简介、点赞、收藏、投币、封面和原视频链接。
 - 支持按 `BV` / `av` / 视频 URL 入队。
 - 实际播放时，后端会先把音频下载到本地缓存，再交给 `voice-service` 播放。
-- 可通过 Web 控制台或 `/admin/bilibili/*` 接口保存管理员 B 站 Cookie，用于登录态 API 和 Playwright 抓取 AI 字幕。
-- 当公开视频接口拿不到字幕轨时，后端会在存在管理员 B 站 Cookie 的前提下，尝试使用登录态接口和 Playwright 页面环境补抓 AI 字幕。
+- 可通过 Web 控制台或 `/admin/bilibili/*` 接口保存管理员 B 站 Cookie；带 Cookie 时播放器接口会直接返回 AI 字幕轨。
+- Chromium 字幕兜底是可选能力且默认关闭：只有开启开关、且播放器接口仍拿不到字幕轨时，才启动 Playwright 页面环境补抓。不装 Chromium 不影响搜索、播放、歌词和分 P。
 - 可在 Web 控制台限制允许点播的最长视频时长，避免超长视频拖垮播放链路。
 - 音频缓存默认保留 72 小时且上限为 2 GiB，可在“音乐接口配置”中调整。
 
@@ -268,7 +268,9 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m playwright install chromium
+# 可选：B 站 AI 字幕兜底（默认关闭，也可在控制台“B 站后台授权”一键安装）
+# pip install -r requirements-optional.txt
+# python -m playwright install chromium
 cd ..
 ```
 
@@ -372,7 +374,7 @@ cp tsbot.env.example tsbot.env
 docker compose up -d --build
 ```
 
-当前仓库内置的 `backend` 镜像会在构建阶段自动安装 Playwright Chromium 及其系统依赖，因此正常情况下不需要再手动 `docker exec` 进入容器执行 `python -m playwright install chromium`。如果你更新了仓库里的 `Dockerfile.backend` 或切换了镜像版本，请重新执行带 `--build` 的启动命令，确保新的浏览器运行时已经写入镜像。
+内置 `backend` 镜像默认**不安装** Playwright Chromium，镜像更小、启动更快。需要字幕兜底时有两种方式：在控制台“B 站后台授权 → AI 字幕兜底”里点“一键下载 Chromium”（写入容器内 `PLAYWRIGHT_BROWSERS_PATH`），或在构建时加 `--build-arg INSTALL_PLAYWRIGHT=1` 把浏览器固化进镜像。不装不影响搜索、播放和分 P。
 
 ### 3) 查看状态与日志
 
@@ -500,7 +502,7 @@ Web 控制台内置了 QQ 音乐扫码登录入口。
 
 ### B 站 Cookie
 
-B 站后台授权支持扫码登录或手动 Cookie，用于登录态接口和 AI 字幕 Playwright 抓取兜底。Cookie 同样加密存储在数据库中，Web 入口位于“系统配置 → 音乐会员登录”。
+B 站后台授权支持扫码登录或手动 Cookie，用于登录态接口；带 Cookie 时播放器接口会直接返回 AI 字幕轨。Chromium 补抓是可关闭的兜底，默认不启用，可在同一页面按需下载。Cookie 同样加密存储在数据库中，Web 入口位于“系统配置 → 音乐会员登录”。
 
 ## 日志
 

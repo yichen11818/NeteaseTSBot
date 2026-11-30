@@ -6,14 +6,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
+# Chromium is an optional subtitle fallback. Leave this at 0 for a slim image
+# and install it later from the web console (B站授权卡片 → 一键安装), or build
+# with --build-arg INSTALL_PLAYWRIGHT=1 to bake it in.
+ARG INSTALL_PLAYWRIGHT=0
+
 COPY backend/requirements.txt /app/backend/requirements.txt
-# Playwright's Node must start before --with-deps can install browser libraries.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 \
-    && pip install --no-cache-dir -r /app/backend/requirements.txt \
-    && python -m playwright install --with-deps chromium \
-    && python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True, args=['--disable-dev-shm-usage', '--no-sandbox']); b.close(); p.stop()" \
-    && rm -rf /var/lib/apt/lists/*
+COPY backend/requirements-optional.txt /app/backend/requirements-optional.txt
+
+RUN pip install --no-cache-dir -r /app/backend/requirements.txt \
+    && if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
+         apt-get update \
+         && apt-get install -y --no-install-recommends libatomic1 \
+         && pip install --no-cache-dir -r /app/backend/requirements-optional.txt \
+         && python -m playwright install --with-deps chromium \
+         && python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True, args=['--disable-dev-shm-usage', '--no-sandbox']); b.close(); p.stop()" \
+         && rm -rf /var/lib/apt/lists/*; \
+       fi
 
 COPY backend /app/backend
 COPY proto /app/proto

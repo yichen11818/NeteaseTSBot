@@ -209,7 +209,10 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m playwright install chromium
+# Optional: Bilibili AI-subtitle fallback (disabled by default, can also be
+# installed from the console with one click)
+# pip install -r requirements-optional.txt
+# python -m playwright install chromium
 cd ..
 ```
 
@@ -390,7 +393,7 @@ Use **System settings → Music membership login** to manage platform logins. Co
 
 ### Bilibili
 
-The built-in adapter supports video search and audio playback, with local audio caching. Administrator login is available through QR code or manual cookie entry. For subtitle fallback on videos with AI subtitles, the backend may use Playwright with the stored Bilibili login. Source installations need `python -m playwright install chromium`; the provided backend Docker image installs Chromium and its system dependencies during the image build.
+The built-in adapter supports video search and audio playback, with local audio caching. Administrator login is available through QR code or manual cookie entry. With a cookie, the player API returns AI subtitle tracks directly. The Chromium fallback is optional and off by default: it only renders the page when the player API returns no tracks, and can be installed from the same card. The backend Docker image no longer bundles Chromium; build with `--build-arg INSTALL_PLAYWRIGHT=1` to bake it in.
 
 
 ### Netease Cookie
