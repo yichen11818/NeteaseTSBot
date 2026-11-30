@@ -27,6 +27,12 @@ from sqlalchemy.orm import Session
 from .bilibili_cache import prune_audio_cache
 from .bilibili_parts import part_metadata, part_ref, read_parts, requested_page
 from .bilibili_errors import BilibiliPlaybackError, bilibili_fallback_error, bilibili_playback_error
+from .bilibili_collections import (
+    CollectionRef,
+    fetch_collection,
+    parse_collection_url,
+    season_ref_from_view,
+)
 from .diagnostics import run_diagnostics
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
@@ -285,6 +291,14 @@ class AddBilibiliQueueRequest(BaseModel):
 
 class BilibiliPlaywrightToggleRequest(BaseModel):
     enabled: bool
+
+
+class AddBilibiliCollectionRequest(BaseModel):
+    url: str = ""
+    kind: str = ""  # "fav" | "season", optional when `url` is recognisable
+    collection_id: int | None = None
+    mid: int | None = None
+    limit: int = 100
 
 
 class VolumeUpdateRequest(BaseModel):
@@ -1903,10 +1917,14 @@ def _normalize_bilibili_view_summary(view_data: dict, *, fallback_video_id: str 
         return None
 
     stat = view_data.get("stat") if isinstance(view_data.get("stat"), dict) else {}
+    pages = view_data.get("pages") if isinstance(view_data.get("pages"), list) else []
+    first_page = pages[0] if pages and isinstance(pages[0], dict) else {}
+    page_duration_s = _coerce_positive_int(first_page.get("duration"))
     return {
         "video_id": video_id,
         "description": _clean_bilibili_text(view_data.get("desc") or ""),
-        "page_count": len(view_data['pages']) if isinstance(view_data.get('pages'), list) else None,
+        "page_count": len(pages) if isinstance(view_data.get("pages"), list) else None,
+        "page_duration_ms": page_duration_s * 1000 if page_duration_s else None,
         "likes": _coerce_non_negative_int(stat.get("like")),
         "favorites": _coerce_non_negative_int(stat.get("favorite")),
         "coins": _coerce_non_negative_int(stat.get("coin")),
@@ -3972,6 +3990,10 @@ async def _enqueue_bilibili_song(
             normalized_video_id, title = entry['part_key'], entry['title']
             duration_ms, artist = entry['duration_ms'], entry['artist']
             album, artwork_url = entry['album'], entry['artwork_url']
+        else:
+            if not play_now and _coerce_positive_int(duration_ms) is None:
+                entry = await _extract_bilibili_video_info(normalized_video_id)
+                duration_ms = _coerce_positive_int((entry or {}).get("duration_ms"))
 
         _ensure_bilibili_duration_allowed(duration_ms, video_id=normalized_video_id, title=title)
 
@@ -5460,6 +5482,110 @@ async def _enqueue_bilibili_pages(req: AddBilibiliQueueRequest) -> dict:
         ids = [item.id for item in items]
     _schedule_ts_description_update()
     return {'ok': True, 'id': ids[0], 'ids': ids, 'count': len(ids), 'trial': False}
+
+
+def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> CollectionRef:
+    ref = parse_collection_url(req.url)
+    if ref is not None:
+        return ref
+    if req.collection_id and req.kind in {"fav", "season"}:
+        return CollectionRef(req.kind, req.collection_id, req.mid)
+    video_id = _extract_bilibili_video_id(req.url)
+    if video_id:
+        try:
+            view = _fetch_bilibili_view_sync(video_id)
+        except HTTPException:
+            view = {}
+        ref = season_ref_from_view(view)
+        if ref is not None:
+            return ref
+    raise HTTPException(status_code=400, detail="无法识别收藏夹或合集链接")
+
+
+async def _resolve_and_fetch_bilibili_collection(
+    req: AddBilibiliCollectionRequest, *, limit: int
+):
+    cookie = _get_admin_bilibili_cookie_or_none()
+
+    def work():
+        ref = _resolve_bilibili_collection_ref(req)
+        return fetch_collection(ref, limit=limit, cookie=cookie)
+
+    return await asyncio.to_thread(work)
+
+
+def _bilibili_collection_payload(preview) -> dict:
+    return {
+        "kind": preview.kind,
+        "id": preview.id,
+        "mid": preview.mid,
+        "title": preview.title,
+        "total": preview.total,
+        "truncated": preview.truncated,
+        "items": [
+            {
+                "video_id": item.bvid,
+                "title": item.title,
+                "duration_ms": item.duration_ms,
+                "artwork_url": item.artwork_url,
+                "artist": item.artist,
+            }
+            for item in preview.items
+        ],
+    }
+
+
+@app.get("/bilibili/collections/resolve")
+async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
+    limit = max(1, min(int(limit or 12), 200))
+    req = AddBilibiliCollectionRequest(url=url, limit=limit)
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    return _bilibili_collection_payload(preview)
+
+
+@app.post("/queue/bilibili/collection")
+async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
+    limit = max(1, min(int(req.limit or 100), 200))
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    if not preview.items:
+        raise HTTPException(status_code=404, detail="收藏夹或合集没有可播放视频")
+
+    rows: list[QueueItem] = []
+    for item in preview.items:
+        _ensure_bilibili_duration_allowed(
+            item.duration_ms, video_id=item.bvid, title=item.title
+        )
+        rows.append(
+            QueueItem(
+                track_id=f"bilibili:{item.bvid}",
+                title=item.title,
+                artist=item.artist,
+                album=preview.title,
+                duration=item.duration_ms,
+                cover_url=item.artwork_url,
+                source_url="",
+            )
+        )
+
+    with new_session() as session, session.begin():
+        session.add_all(rows)
+        session.flush()
+        ids = [int(row.id) for row in rows]
+    _schedule_ts_description_update()
+    logger.info(
+        "queued %s videos from bilibili %s %s", len(ids), preview.kind, preview.id
+    )
+    return {
+        "ok": True,
+        "kind": preview.kind,
+        "collection_id": preview.id,
+        "title": preview.title,
+        "total": preview.total,
+        "truncated": preview.truncated,
+        "count": len(ids),
+        "ids": ids,
+        "id": ids[0],
+    }
 
 
 @app.post("/queue/bilibili")

@@ -17,7 +17,8 @@ import {
   Star,
   Tv,
   ThumbsUp,
-  Coins
+  Coins,
+  Library
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
@@ -248,9 +249,13 @@ async function enqueue(song: any, playNow: boolean, allPages = false) {
       if (!videoId) {
         throw new Error('未找到 B 站视频 ID')
       }
+      // Multi-page search hits report the summed duration; queue page 1 so the
+      // backend resolves the per-page duration instead.
+      const pageCount = Number(song?.page_count || 0)
+      const queueVideoId = pageCount > 1 ? `${videoId}?p=1` : videoId
 
       const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
-        video_id: videoId,
+        video_id: queueVideoId,
         include_all_pages: allPages,
         title: getSongTitle(song) || videoId,
         artist: getSongArtist(song),
@@ -285,6 +290,81 @@ async function enqueue(song: any, playNow: boolean, allPages = false) {
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(playNow ? `点歌失败: ${msg}` : `添加到队列失败: ${msg}`)
+  }
+}
+
+const collectionUrl = ref('')
+const collectionPreview = ref<any>(null)
+const collectionBusy = ref(false)
+const collectionStatus = ref('')
+
+async function resolveBilibiliCollection() {
+  collectionStatus.value = ''
+  collectionPreview.value = null
+  const url = collectionUrl.value.trim()
+  if (!url) return
+  collectionBusy.value = true
+  try {
+    const res = await apiGet<any>(
+      `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`
+    )
+    collectionPreview.value = res
+    collectionStatus.value = `已识别${res.kind === 'fav' ? '收藏夹' : '合集'}「${res.title}」，共 ${res.total} 个视频`
+  } catch (e: any) {
+    collectionStatus.value = String(e?.message ?? e)
+  } finally {
+    collectionBusy.value = false
+  }
+}
+
+async function enqueueBilibiliCollection() {
+  const url = collectionUrl.value.trim()
+  if (!url) return
+  collectionBusy.value = true
+  try {
+    const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
+    const suffix = res.truncated ? '，已按上限截断' : ''
+    status.value = `已加入 ${res.count} 个视频（${res.title}${suffix}）`
+    collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+    setTimeout(() => {
+      status.value = ''
+    }, 4000)
+  } catch (e: any) {
+    collectionStatus.value = String(e?.message ?? e)
+  } finally {
+    collectionBusy.value = false
+  }
+}
+
+async function enqueueWholeBilibiliVideo(song: any) {
+  const videoId = getBilibiliVideoId(song)
+  if (!videoId) return
+  const pageCount = Number(song?.page_count || 0)
+  try {
+    if (pageCount > 1) {
+      const res = await apiPost<any>('/queue/bilibili', {
+        video_id: videoId,
+        include_all_pages: true,
+        title: getSongTitle(song) || videoId,
+        artist: getSongArtist(song),
+        album: getSongAlbum(song),
+        play_now: false,
+        cover_url: getSongArtwork(song),
+        duration_ms: getSongDurationMs(song),
+      })
+      status.value = `已加入 ${res.count} 个分P`
+    } else {
+      const res = await apiPost<any>('/queue/bilibili/collection', {
+        url: `https://www.bilibili.com/video/${videoId}`,
+        limit: 100,
+      })
+      status.value = `已加入合集「${res.title}」共 ${res.count} 个视频`
+    }
+    setTimeout(() => {
+      status.value = ''
+    }, 4000)
+  } catch (e: any) {
+    showActionError(`加入整部失败: ${String(e?.message ?? e)}`)
   }
 }
 
@@ -646,6 +726,69 @@ onMounted(() => {
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
+      <!-- Bilibili favourite folder / UGC season import -->
+      <div
+        v-if="selectedPlatform === 'bilibili'"
+        class="mb-5 rounded-2xl border border-pink-100 bg-pink-50/40 p-4 md:p-5"
+      >
+        <div class="flex items-center gap-2 mb-3">
+          <Library :size="16" class="text-[#fb7299]" />
+          <h3 class="text-sm font-bold text-gray-900">收藏夹 / 合集批量导入</h3>
+          <span class="text-[11px] text-gray-500">支持 list/ml 链接、favlist、collectiondetail</span>
+        </div>
+
+        <div class="flex flex-col md:flex-row gap-2">
+          <input
+            v-model="collectionUrl"
+            type="text"
+            aria-label="B站收藏夹或合集链接"
+            placeholder="粘贴 https://www.bilibili.com/list/ml... 或 space.bilibili.com/.../favlist?fid=..."
+            class="flex-1 px-3 py-2.5 bg-white border border-pink-100 rounded-xl text-sm text-gray-900 outline-none focus:ring-2 focus:ring-pink-100 focus:border-[#fb7299] transition-all"
+            @keypress.enter="resolveBilibiliCollection"
+          />
+          <div class="flex gap-2">
+            <button
+              @click="resolveBilibiliCollection"
+              :disabled="collectionBusy || !collectionUrl.trim()"
+              class="px-4 py-2.5 bg-white border border-pink-200 text-[#fb7299] rounded-xl text-sm font-medium hover:bg-pink-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
+            >
+              <Loader2 v-if="collectionBusy" :size="16" class="animate-spin" />
+              <span v-else>识别</span>
+            </button>
+            <button
+              @click="enqueueBilibiliCollection"
+              :disabled="collectionBusy || !collectionUrl.trim()"
+              class="px-4 py-2.5 bg-[#fb7299] hover:bg-[#e45f87] text-white rounded-xl text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
+            >
+              <ListPlus :size="16" />
+              全部加入队列
+            </button>
+          </div>
+        </div>
+
+        <p v-if="collectionStatus" class="mt-3 text-xs text-gray-600">{{ collectionStatus }}</p>
+
+        <div v-if="collectionPreview?.items?.length" class="mt-3 grid gap-1.5">
+          <div
+            v-for="item in collectionPreview.items"
+            :key="item.video_id"
+            class="flex items-center gap-2 text-xs text-gray-600 bg-white/70 rounded-lg px-3 py-1.5"
+          >
+            <span class="font-mono text-[10px] text-gray-400 shrink-0">{{ item.video_id }}</span>
+            <span class="truncate">{{ item.title }}</span>
+            <span v-if="item.duration_ms" class="ml-auto shrink-0 text-gray-400">
+              {{ formatDuration(item.duration_ms) }}
+            </span>
+          </div>
+          <p
+            v-if="collectionPreview.total > collectionPreview.items.length"
+            class="text-[11px] text-gray-400"
+          >
+            仅预览前 {{ collectionPreview.items.length }} 条，共 {{ collectionPreview.total }} 条
+          </p>
+        </div>
+      </div>
+
       <!-- Status messages -->
       <div v-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
         <div class="font-medium">搜索失败</div>
@@ -798,6 +941,15 @@ onMounted(() => {
                 </button>
                 
                 <div class="flex gap-2">
+                  <button
+                    v-if="selectedPlatform === 'bilibili'"
+                    @click.stop="enqueueWholeBilibiliVideo(song)"
+                    class="p-2.5 text-gray-500 hover:text-[#fb7299] hover:bg-pink-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
+                    :title="Number(song?.page_count || 0) > 1 ? '加入全部分P' : '加入该视频所在合集'"
+                  >
+                    <Library :size="18" />
+                  </button>
+
                   <button
                     @click="enqueue(song, false)"
                     class="p-2.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
