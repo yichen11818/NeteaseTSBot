@@ -5554,6 +5554,27 @@ def _bilibili_collection_payload(preview) -> dict:
     }
 
 
+@app.get("/bilibili/video/pages")
+async def bilibili_video_pages(video_id: str) -> dict:
+    normalized = _extract_bilibili_video_id(video_id)
+    if not normalized:
+        raise HTTPException(status_code=400, detail="invalid bilibili video_id")
+    entries = await asyncio.to_thread(_bilibili_page_entries, normalized)
+    pages = []
+    for entry in entries:
+        reference = part_ref(entry["part_key"])
+        pages.append(
+            {
+                "page": reference.page if reference else None,
+                "track_id": entry["track_id"],
+                "part_name": entry.get("part_name") or "",
+                "title": entry["title"],
+                "duration_ms": entry["duration_ms"],
+            }
+        )
+    return {"video_id": normalized, "count": len(pages), "pages": pages}
+
+
 @app.get("/bilibili/collections/resolve")
 async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
     limit = max(1, min(int(limit or 12), 200))

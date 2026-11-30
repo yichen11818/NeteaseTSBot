@@ -72,4 +72,5 @@ def read_parts(video: str, rows: object) -> list[VideoPart]:
 def part_metadata(base: dict, part: VideoPart) -> dict:
     title = f"{base['title']} · P{part.ref.page} {part.name}".rstrip()
     return {**base, 'part_key': part.ref.key, 'track_id': f'bilibili:{part.ref.key}',
-            'title': title, 'duration_ms': part.duration_ms, 'webpage_url': part.ref.url}
+            'part_name': part.name, 'title': title, 'duration_ms': part.duration_ms,
+            'webpage_url': part.ref.url}

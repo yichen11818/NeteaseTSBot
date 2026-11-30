@@ -18,7 +18,8 @@ import {
   Tv,
   ThumbsUp,
   Coins,
-  Library
+  Library,
+  X
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
@@ -356,30 +357,94 @@ async function enqueueBilibiliCollection() {
   }
 }
 
+const pagePicker = ref<any>(null)
+const pagePickerLoading = ref(false)
+
+async function openPagePicker(song: any) {
+  const videoId = getBilibiliVideoId(song)
+  if (!videoId) return
+  pagePicker.value = {
+    videoId,
+    title: getSongTitle(song),
+    artist: getSongArtist(song),
+    album: getSongAlbum(song),
+    cover: getSongArtwork(song),
+    pages: [],
+  }
+  pagePickerLoading.value = true
+  try {
+    const res = await apiGet<any>(
+      `/bilibili/video/pages?video_id=${encodeURIComponent(videoId)}`
+    )
+    if (pagePicker.value) pagePicker.value.pages = res?.pages || []
+  } catch (e: any) {
+    pagePicker.value = null
+    showActionError(`读取分P失败: ${String(e?.message ?? e)}`)
+  } finally {
+    pagePickerLoading.value = false
+  }
+}
+
+async function queuePickedPage(page: any) {
+  if (!pagePicker.value) return
+  const picker = pagePicker.value
+  try {
+    await apiPost<any>('/queue/bilibili', {
+      video_id: `${picker.videoId}?p=${page.page}`,
+      include_all_pages: false,
+      title: page.part_name || page.title || picker.title,
+      artist: picker.artist,
+      album: picker.album,
+      play_now: false,
+      cover_url: picker.cover,
+      duration_ms: page.duration_ms,
+    })
+    status.value = `已加入 P${page.page}`
+    setTimeout(() => {
+      status.value = ''
+    }, 3000)
+  } catch (e: any) {
+    showActionError(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`)
+  }
+}
+
+async function queueAllPickedPages() {
+  if (!pagePicker.value) return
+  const picker = pagePicker.value
+  try {
+    const res = await apiPost<any>('/queue/bilibili', {
+      video_id: picker.videoId,
+      include_all_pages: true,
+      title: picker.title,
+      artist: picker.artist,
+      album: picker.album,
+      play_now: false,
+      cover_url: picker.cover,
+    })
+    status.value = `已加入 ${res.count} 个分P`
+    pagePicker.value = null
+    setTimeout(() => {
+      status.value = ''
+    }, 3000)
+  } catch (e: any) {
+    showActionError(`批量加入失败: ${String(e?.message ?? e)}`)
+  }
+}
+
 async function enqueueWholeBilibiliVideo(song: any) {
   const videoId = getBilibiliVideoId(song)
   if (!videoId) return
   const pageCount = Number(song?.page_count || 0)
+  if (pageCount > 1) {
+    await openPagePicker(song)
+    return
+  }
   try {
-    if (pageCount > 1) {
-      const res = await apiPost<any>('/queue/bilibili', {
-        video_id: videoId,
-        include_all_pages: true,
-        title: getSongTitle(song) || videoId,
-        artist: getSongArtist(song),
-        album: getSongAlbum(song),
-        play_now: false,
-        cover_url: getSongArtwork(song),
-        duration_ms: getSongDurationMs(song),
-      })
-      status.value = `已加入 ${res.count} 个分P`
-    } else {
-      const res = await apiPost<any>('/queue/bilibili/collection', {
-        url: `https://www.bilibili.com/video/${videoId}`,
-        limit: 100,
-      })
-      status.value = `已加入合集「${res.title}」共 ${res.count} 个视频`
-    }
+    const res = await apiPost<any>('/queue/bilibili/collection', {
+      url: `https://www.bilibili.com/video/${videoId}`,
+      limit: 100,
+    })
+    status.value = `已加入合集「${res.title}」共 ${res.count} 个视频`
     setTimeout(() => {
       status.value = ''
     }, 4000)
@@ -1152,4 +1217,55 @@ onMounted(() => {
 
   </div>
   <FloatingErrorToast :message="actionError" />
+
+  <!-- Multi-page picker -->
+  <div
+    v-if="pagePicker"
+    class="fixed inset-0 z-[60] flex items-end md:items-center justify-center"
+  >
+    <div class="absolute inset-0 bg-black/40" @click="pagePicker = null"></div>
+    <div
+      class="relative w-full md:max-w-lg max-h-[70vh] bg-white rounded-t-2xl md:rounded-2xl shadow-2xl flex flex-col"
+    >
+      <div class="flex items-center gap-3 px-4 py-3 border-b border-gray-100">
+        <div class="min-w-0">
+          <p class="text-sm font-bold text-gray-900 truncate">{{ pagePicker.title }}</p>
+          <p class="text-xs text-gray-500">{{ pagePicker.pages.length }} 个分P</p>
+        </div>
+        <button
+          @click="queueAllPickedPages"
+          class="ml-auto px-3 py-1.5 bg-[#fb7299] text-white text-xs font-bold rounded-lg hover:bg-[#e45f87] transition-colors"
+        >
+          全部加入
+        </button>
+        <button
+          @click="pagePicker = null"
+          class="p-1.5 text-gray-400 hover:text-gray-600 transition-colors"
+          aria-label="关闭"
+        >
+          <X :size="18" />
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto divide-y divide-gray-50">
+        <div v-if="pagePickerLoading" class="p-8 flex justify-center">
+          <Loader2 :size="20" class="animate-spin text-gray-400" />
+        </div>
+        <button
+          v-for="page in pagePicker.pages"
+          :key="page.track_id"
+          @click="queuePickedPage(page)"
+          class="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-pink-50/60 transition-colors"
+        >
+          <span class="w-8 shrink-0 text-[11px] font-mono text-gray-400">P{{ page.page }}</span>
+          <span class="flex-1 text-xs text-gray-700 truncate">
+            {{ page.part_name || page.title }}
+          </span>
+          <span class="text-[11px] text-gray-400 tabular-nums">
+            {{ formatDuration(page.duration_ms || 0) }}
+          </span>
+          <Plus :size="14" class="text-gray-300" />
+        </button>
+      </div>
+    </div>
+  </div>
 </template>
