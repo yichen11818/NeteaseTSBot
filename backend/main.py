@@ -1735,6 +1735,63 @@ def _fetch_bilibili_nav_sync(cookie: str | None = None) -> dict:
     return data
 
 
+_BILIBILI_COOKIE_PROBE_TTL_S = 120.0
+_bilibili_cookie_probe_cache: dict[str, tuple[float, dict[str, object]]] = {}
+
+
+def _bilibili_cookie_cache_key(cookie: str) -> str:
+    return hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:16]
+
+
+def _request_bilibili_cookie_probe(cookie: str) -> dict[str, object]:
+    """Ask nav whether the cookie still belongs to a logged-in account."""
+    headers = dict(_BILIBILI_DEFAULT_HEADERS)
+    headers["referer"] = "https://www.bilibili.com/"
+    cookies = _build_bilibili_request_cookies(cookie)
+    checked_at = int(time.time())
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
+            resp = client.get("https://api.bilibili.com/x/web-interface/nav")
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:
+        logger.warning("bilibili cookie probe failed: %s", exc)
+        return {"valid": False, "reason": "network_error", "checked_at": checked_at}
+
+    if not isinstance(payload, dict):
+        return {"valid": False, "reason": "invalid_response", "checked_at": checked_at}
+
+    code = int(payload.get("code") or 0)
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    valid = code == 0 and bool(data.get("isLogin"))
+    level_info = data.get("level_info") if isinstance(data.get("level_info"), dict) else {}
+    return {
+        "valid": valid,
+        "reason": "" if valid else ("not_logged_in" if code in (0, -101) else f"code={code}"),
+        "mid": data.get("mid"),
+        "uname": data.get("uname") or "",
+        "level": level_info.get("current_level"),
+        "vip_status": int(data.get("vipStatus") or 0),
+        "vip_due_date": int(data.get("vipDueDate") or 0),
+        "checked_at": checked_at,
+    }
+
+
+def _probe_bilibili_cookie_status(cookie: str, *, force: bool = False) -> dict[str, object]:
+    normalized = str(cookie or "").strip()
+    if not normalized:
+        return {"valid": False, "reason": "cookie_empty", "checked_at": int(time.time())}
+    key = _bilibili_cookie_cache_key(normalized)
+    now = time.time()
+    if not force:
+        cached = _bilibili_cookie_probe_cache.get(key)
+        if cached is not None and cached[0] > now:
+            return dict(cached[1])
+    result = _request_bilibili_cookie_probe(normalized)
+    _bilibili_cookie_probe_cache[key] = (now + _BILIBILI_COOKIE_PROBE_TTL_S, result)
+    return dict(result)
+
+
 def _resolve_bilibili_primary_cid(view_data: dict) -> int | None:
     cid = _coerce_positive_int(view_data.get("cid"))
     if cid is not None:
@@ -6142,6 +6199,17 @@ async def admin_bilibili_account(request: Request, session: Session = Depends(ge
         "level_info": data.get("level_info") or {},
         "is_login": bool(data.get("isLogin")),
     }
+
+
+@app.get("/admin/bilibili/cookie/check")
+async def admin_bilibili_cookie_check(
+    request: Request,
+    session: Session = Depends(get_session),
+    force: bool = False,
+) -> dict:
+    _require_admin_token(request)
+    cookie = _get_admin_bilibili_cookie(session)
+    return await asyncio.to_thread(_probe_bilibili_cookie_status, cookie, force=force)
 
 
 @app.post("/admin/bilibili/cookie")
