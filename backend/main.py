@@ -4776,7 +4776,10 @@ async def _auto_play_continuation_attempt(
                 recovery.failed_item_id = item_id
                 recovery.preferred_item_id = item_id
                 raise
-    if repeat_finished and (_repeat_mode == "none" or (_repeat_mode == "one" and item_id not in recovery.excluded_ids)):
+    if repeat_finished and (
+        (_repeat_mode == "one" and item_id not in recovery.excluded_ids)
+        or (_repeat_mode != "one" and not _keep_after_play)
+    ):
         rank = await _delete_queue_item(item_id)
         if rank is not None:
             recovery.removed_cursor = (item_id, rank)
