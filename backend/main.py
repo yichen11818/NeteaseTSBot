@@ -2378,6 +2378,16 @@ def _fetch_bilibili_search_payload_sync(params: dict[str, object]) -> tuple[dict
             last_error = exc
             logger.info("bilibili search endpoint %s failed: %s", path, exc)
             continue
+
+        # The risk-control path answers code=0 with only ``v_voucher`` and no
+        # result list; treat that as a failure so the legacy endpoint is tried.
+        if not isinstance(data.get("result"), list) and data.get("numResults") is None:
+            last_error = BilibiliPlaybackError(
+                detail=f"bilibili search endpoint {path} returned no result list"
+            )
+            logger.info("bilibili search endpoint %s returned a risk-control payload", path)
+            continue
+
         return data, path
 
     if last_error is not None:

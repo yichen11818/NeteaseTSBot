@@ -33,6 +33,19 @@ class BilibiliSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(request.call_args.kwargs["sign"])
         self.assertFalse(result["has_more"])
 
+    async def test_risk_control_payload_falls_back_to_legacy(self):
+        def side_effect(path, params, **kwargs):
+            if "wbi" in path:
+                # code=0 with only v_voucher and no result list
+                return {"v_voucher": "risk-challenge"}
+            return {"result": [], "numResults": 1, "numPages": 1}
+
+        with patch.object(main, "_request_bilibili_api_sync", side_effect=side_effect) as request:
+            result = await main._bilibili_search_videos(keywords="test")
+        self.assertEqual(2, request.call_count)
+        self.assertEqual("/x/web-interface/search/type", request.call_args.args[0])
+        self.assertEqual(1, result["total"])
+
     async def test_both_endpoints_failing_returns_502(self):
         with patch.object(
             main, "_request_bilibili_api_sync", side_effect=RuntimeError("network down")
