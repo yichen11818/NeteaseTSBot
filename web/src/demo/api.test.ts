@@ -37,6 +37,28 @@ describe('offline demo behavior', () => {
     expect(get('/voice/status').current_time).toBe(51)
   })
 
+  it('toggles whether completed demo tracks stay in the queue', () => {
+    expect(get('/voice/status').keep_after_play).toBe(false)
+    send('/voice/keep-after-play', { enabled: true })
+    expect(get('/voice/status').keep_after_play).toBe(true)
+    send('/voice/keep-after-play', { enabled: false })
+    expect(get('/voice/status').keep_after_play).toBe(false)
+  })
+
+  it('applies the demo retention policy when playback finishes', () => {
+    vi.useFakeTimers()
+    send('/voice/keep-after-play', { enabled: true })
+    send('/voice/play')
+    vi.advanceTimersByTime(200_000)
+    expect(get('/voice/status').track_id).toBe(2)
+    expect(get('/queue')).toHaveLength(3)
+
+    send('/voice/keep-after-play', { enabled: false })
+    vi.advanceTimersByTime(220_000)
+    expect(get('/voice/status').track_id).toBe(3)
+    expect(get('/queue')).toHaveLength(2)
+  })
+
   it('handles reordering, removing the current item and clearing the queue', () => {
     send('/queue/reorder', { track_ids: [3, 2, 1] })
     expect(get('/queue').map((item: any) => item.id)).toEqual([3, 2, 1])

@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine, select
@@ -318,6 +318,7 @@ class PlaybackCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeat_one_replays_finished_item_without_deleting_it(self) -> None:
         with (
             patch.object(main, "_repeat_mode", "one"),
+            patch.object(main, "_keep_after_play", False),
             patch.object(main, "_take_now_playing_if_match", AsyncMock(return_value=7)),
             patch.object(main, "_play_queue_item_internal", AsyncMock(return_value=True)) as replay,
             patch.object(main, "_delete_queue_item", AsyncMock()) as delete_item,
@@ -332,6 +333,7 @@ class PlaybackCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_normal_completion_deletes_item_and_plays_next(self) -> None:
         with (
             patch.object(main, "_repeat_mode", "none"),
+            patch.object(main, "_keep_after_play", False),
             patch.object(main, "_take_now_playing_if_match", AsyncMock(return_value=8)),
             patch.object(main, "_play_queue_item_internal", AsyncMock()) as replay,
             patch.object(main, "_delete_queue_item", AsyncMock()) as delete_item,
@@ -347,7 +349,8 @@ class PlaybackCompletionTests(unittest.IsolatedAsyncioTestCase):
 
 class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def _assert_completion_sequence(
-        self, *, repeat_mode: str, play_order: list[int], shuffle: bool = False
+        self, *, repeat_mode: str, play_order: list[int], keep_after_play: bool,
+        shuffle: bool = False,
     ) -> None:
         engine = create_engine("sqlite:///:memory:")
         self.addCleanup(engine.dispose)
@@ -366,12 +369,14 @@ class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
             )
             session.commit()
 
-        expected_plays = play_order * 2 + play_order[:1] if repeat_mode == "all" else play_order
+        looping = repeat_mode == "all" and keep_after_play
+        expected_plays = play_order * 2 + play_order[:1] if looping else play_order
         with (
             patch.object(main, "new_session", side_effect=sessions),
             patch.multiple(
                 main,
                 _repeat_mode=repeat_mode,
+                _keep_after_play=keep_after_play,
                 _shuffle_enabled=shuffle,
                 _shuffle_queue=play_order.copy() if shuffle else [],
                 _current_shuffle_index=-1,
@@ -400,32 +405,56 @@ class PlaybackQueueCompletionTests(unittest.IsolatedAsyncioTestCase):
                     remaining_ids = session.execute(
                         select(QueueItem.id).order_by(QueueItem.id.asc())
                     ).scalars().all()
-                expected_queue = queue_ids if repeat_mode == "all" else sorted(play_order[index:])
+                expected_queue = queue_ids if keep_after_play else sorted(play_order[index:])
                 self.assertEqual(expected_queue, remaining_ids)
-                if index < len(expected_plays) - 1 or repeat_mode == "none":
+                if index < len(expected_plays) - 1 or not looping:
                     await main._handle_playback_finished(main._current_source_url)
 
-            if repeat_mode == "none":
+            if not looping:
                 self.assertIsNone(main._current_queue_item_id)
                 self.assertEqual("", main._current_source_url)
                 self.assertEqual(len(play_order), play.await_count)
                 with sessions() as session:
-                    self.assertEqual([], session.execute(select(QueueItem.id)).scalars().all())
+                    final_queue = queue_ids if keep_after_play else []
+                    self.assertEqual(final_queue, session.execute(select(QueueItem.id)).scalars().all())
 
     async def test_repeat_all_preserves_queue_and_wraps_in_order_for_two_rounds(self) -> None:
-        await self._assert_completion_sequence(repeat_mode="all", play_order=[10, 20, 30])
+        await self._assert_completion_sequence(
+            repeat_mode="all", play_order=[10, 20, 30], keep_after_play=True,
+        )
 
     async def test_repeat_all_preserves_shuffled_queue_for_two_rounds(self) -> None:
-        await self._assert_completion_sequence(repeat_mode="all", play_order=[30, 10, 20], shuffle=True)
+        await self._assert_completion_sequence(
+            repeat_mode="all", play_order=[30, 10, 20], shuffle=True,
+            keep_after_play=True,
+        )
 
     async def test_repeat_all_with_one_item_keeps_replaying(self) -> None:
-        await self._assert_completion_sequence(repeat_mode="all", play_order=[10])
+        await self._assert_completion_sequence(
+            repeat_mode="all", play_order=[10], keep_after_play=True,
+        )
 
     async def test_no_repeat_consumes_queue_and_stops(self) -> None:
-        await self._assert_completion_sequence(repeat_mode="none", play_order=[10, 20, 30])
+        await self._assert_completion_sequence(
+            repeat_mode="none", play_order=[10, 20, 30], keep_after_play=False,
+        )
 
     async def test_no_repeat_consumes_shuffled_queue_and_stops(self) -> None:
-        await self._assert_completion_sequence(repeat_mode="none", play_order=[30, 10, 20], shuffle=True)
+        await self._assert_completion_sequence(
+            repeat_mode="none", play_order=[30, 10, 20], shuffle=True,
+            keep_after_play=False,
+        )
+
+    async def test_repeat_all_with_delete_policy_consumes_queue(self) -> None:
+        await self._assert_completion_sequence(
+            repeat_mode="all", play_order=[10, 20, 30], keep_after_play=False,
+        )
+
+    async def test_shuffle_retains_played_items_when_enabled(self) -> None:
+        await self._assert_completion_sequence(
+            repeat_mode="none", play_order=[30, 10, 20], shuffle=True,
+            keep_after_play=True,
+        )
 
 
 class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
@@ -447,7 +476,8 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         patches.enter_context(patch.object(main, "_schedule_ts_description_update"))
         patches.enter_context(patch.multiple(
             main,
-            _repeat_mode="none", _shuffle_enabled=False, _shuffle_queue=[], _current_shuffle_index=-1,
+            _repeat_mode="none", _keep_after_play=False,
+            _shuffle_enabled=False, _shuffle_queue=[], _current_shuffle_index=-1,
             _current_queue_item_id=None, _pending_queue_item_id=None, _current_source_url="",
             _pending_play_request_generation=None,
             _playback_lock=asyncio.Lock(), _play_request_generation=0,
@@ -477,6 +507,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         for mode in ["one", "all"]:
             with self.subTest(mode=mode):
                 main._repeat_mode = mode
+                main._keep_after_play = True
                 await main._play_queue_item_internal(10, requested_by="test")
                 await main.voice_next()
                 self.assertEqual(20, main._current_queue_item_id)
@@ -904,6 +935,34 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
             main.delete_queue_item(20, session=session)
         await main.voice_previous()
         self.assertEqual(10, main._current_queue_item_id)
+
+
+class KeepAfterPlaySettingsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_keep_after_play_defaults_false_and_can_be_enabled(self) -> None:
+        with patch.object(main, "_keep_after_play", False):
+            self.assertFalse(main._keep_after_play)
+            result = await main.voice_keep_after_play(
+                main.KeepAfterPlayRequest(enabled=True),
+            )
+            self.assertEqual({"ok": True, "enabled": True}, result)
+            self.assertTrue(main._keep_after_play)
+
+    async def test_keep_after_play_rejects_non_boolean(self) -> None:
+        with self.assertRaises(ValueError):
+            main.KeepAfterPlayRequest(enabled="true")
+
+    async def test_voice_status_includes_keep_after_play(self) -> None:
+        with (
+            patch.object(main.voice, "get_status", AsyncMock(return_value=SimpleNamespace(
+                state="STATE_IDLE", now_playing_title="", now_playing_source_url="",
+                volume_percent=100, config_revision="", teamspeak_connected=True,
+            ))),
+            patch.object(main, "_current_queue_item_id", None),
+            patch.object(main, "_keep_after_play", True),
+        ):
+            result = await main.voice_status()
+
+        self.assertTrue(result["keep_after_play"])
 
 
 class VoiceStatusFallbackTests(unittest.IsolatedAsyncioTestCase):

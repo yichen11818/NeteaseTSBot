@@ -56,7 +56,8 @@ class AutoPlayRetryTests(unittest.IsolatedAsyncioTestCase):
         patches.enter_context(patch.object(main, '_deferred_queue_item_ids', set(), create=True))
         patches.enter_context(patch.object(main, '_recovery_state', None, create=True))
         patches.enter_context(patch.multiple(main,
-            _repeat_mode='none', _shuffle_enabled=False, _shuffle_queue=[], _current_shuffle_index=-1,
+            _repeat_mode='none', _keep_after_play=False,
+            _shuffle_enabled=False, _shuffle_queue=[], _current_shuffle_index=-1,
             _current_queue_item_id=None, _pending_queue_item_id=None, _current_source_url='',
             _pending_play_request_generation=None, _playback_lock=asyncio.Lock(), _play_request_generation=0,
             _play_started_at=None, _paused_at=None, _paused_total_s=0, _current_duration_ms=0,
@@ -300,6 +301,7 @@ class AutoPlayRetryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeat_all_preserves_completed_and_waiting_entries(self):
         main._repeat_mode = 'all'
+        main._keep_after_play = True
         await self.finish_with_failure()
         await self.wait_retry()
         self.assertEqual(20, main._current_queue_item_id)
