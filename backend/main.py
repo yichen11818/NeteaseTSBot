@@ -35,6 +35,7 @@ from .bilibili_auth import (
     poll_bilibili_qr_login_session,
     start_bilibili_qr_login_session,
 )
+from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
 from .models import AdminCredential, HistoryItem, QueueItem, Secret
@@ -1660,10 +1661,23 @@ def _request_bilibili_api_sync(
     *,
     referer: str = "https://www.bilibili.com/",
     cookie: str | None = None,
+    sign: bool | None = None,
 ) -> dict:
     headers = dict(_BILIBILI_DEFAULT_HEADERS)
     headers["referer"] = referer
     cookies = _build_bilibili_request_cookies(cookie)
+
+    if sign is None:
+        sign = "/wbi/" in path
+    if sign:
+        try:
+            keys = get_wbi_keys(headers=headers, cookies=cookies)
+        except Exception as exc:
+            # Signing is best effort: unsigned requests still work for some
+            # endpoints and are better than failing the whole playback.
+            logger.warning("bilibili wbi key fetch failed for %s: %s", path, exc)
+        else:
+            params = sign_params(params, keys)
 
     try:
         with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
@@ -1715,6 +1729,9 @@ def _fetch_bilibili_nav_sync(cookie: str | None = None) -> dict:
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict):
         raise HTTPException(status_code=502, detail="bilibili nav returned invalid data")
+    wbi_img = data.get("wbi_img")
+    if isinstance(wbi_img, dict):
+        remember_wbi_keys(wbi_img.get("img_url"), wbi_img.get("sub_url"))
     return data
 
 
