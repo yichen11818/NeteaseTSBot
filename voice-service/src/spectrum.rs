@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rustfft::{num_complex::Complex, Fft, FftPlanner};
+use rustfft::{num_complex::Complex, FftPlanner};
 
 pub const FFT_SIZE: usize = 1024;
 pub const DEFAULT_BANDS: usize = 16;

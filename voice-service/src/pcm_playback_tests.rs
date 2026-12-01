@@ -52,6 +52,7 @@ async fn ten_minute_playback_completes_with_bounded_pcm() {
             audio.0.to_string_lossy().into_owned(),
             0.0,
             sender,
+            broadcast::channel::<Vec<f32>>(4).0,
             paused_receiver,
             CancellationToken::new(),
             status,
