@@ -11,7 +11,6 @@ fn service() -> VoiceServiceImpl {
         ts3_notice_tx: mpsc::channel(1).0,
         ts3_cmd_tx: mpsc::channel(1).0,
         events_tx: broadcast::channel(4).0,
-        spectrum_tx: broadcast::channel::<Vec<f32>>(4).0,
         persist_tx: mpsc::channel(1).0,
     }
 }
