@@ -383,7 +383,7 @@ interface PlayerState {
   repeatMode: 'none' | 'once' | 'one' | 'all'
 }
 
-type PlaybackMode = 'list' | 'shuffle' | 'repeat_once' | 'repeat_all' | 'repeat_one'
+type PlaybackMode = 'list' | 'shuffle' | 'repeat_all' | 'repeat_one'
 
 const currentTrack = ref<Track | null>(null)
 const playerState = ref<PlayerState>({
@@ -454,7 +454,6 @@ const progressPercent = computed(() => {
 const playbackMode = computed<PlaybackMode>(() => {
   if (playerState.value.repeatMode === 'one') return 'repeat_one'
   if (playerState.value.isShuffled) return 'shuffle'
-  if (playerState.value.repeatMode === 'once') return 'repeat_once'
   if (playerState.value.repeatMode === 'all') return 'repeat_all'
   return 'list'
 })
@@ -462,14 +461,12 @@ const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
       return playerState.value.repeatMode === 'all' ? '随机循环' : '随机播放'
-    case 'repeat_once':
-      return '循环一次'
     case 'repeat_all':
       return '列表循环'
     case 'repeat_one':
       return '单曲循环'
     default:
-      return '列表顺序'
+      return '顺序播放'
   }
 })
 const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
@@ -477,7 +474,6 @@ const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
       return Shuffle
-    case 'repeat_once':
     case 'repeat_all':
       return Repeat
     case 'repeat_one':
@@ -487,9 +483,8 @@ const playbackModeIcon = computed(() => {
   }
 })
 const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }[] = [
-  { value: 'list', label: '列表顺序', icon: ListMusic },
+  { value: 'list', label: '顺序播放', icon: ListMusic },
   { value: 'shuffle', label: '随机播放', icon: Shuffle },
-  { value: 'repeat_once', label: '循环一次', icon: Repeat },
   { value: 'repeat_all', label: '列表循环', icon: Repeat },
   { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
 ]
@@ -682,14 +677,10 @@ async function setRepeatMode(mode: PlayerState['repeatMode']) {
 
 async function setPlaybackMode(mode: PlaybackMode) {
   const nextShuffle = mode === 'shuffle'
+  // Ordinary players keep the queue when playback ends; only an explicit
+  // "none" (set through the API) consumes entries.
   const nextRepeatMode: PlayerState['repeatMode'] =
-    mode === 'repeat_all'
-      ? 'all'
-      : mode === 'repeat_one'
-        ? 'one'
-        : mode === 'repeat_once'
-          ? 'once'
-          : 'none'
+    mode === 'repeat_all' ? 'all' : mode === 'repeat_one' ? 'one' : 'once'
 
   const previousShuffle = playerState.value.isShuffled
   const previousRepeatMode = playerState.value.repeatMode

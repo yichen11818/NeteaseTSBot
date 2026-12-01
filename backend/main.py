@@ -230,7 +230,7 @@ _current_artwork_url: str | None = None
 _voice_unavailable_last_log: float = 0.0
 
 _shuffle_enabled: bool = False
-_repeat_mode: str = "none"  # "none", "once", "all", "one"
+_repeat_mode: str = "once"  # "none", "once", "all", "one"
 _shuffle_queue: list[int] = []
 _current_shuffle_index: int = -1
 

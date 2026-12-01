@@ -186,7 +186,7 @@ x-netease-cookie: <cookie字符串>
 说明：
 
 - 这里的 `track_id` 实际上是“当前播放的队列项 ID”，不是媒体字符串 `track_id`
-- `repeat_mode` 取值：`none`（顺序播放，播完删除）、`once`（循环一次，播完保留且列表走完后停止）、`all`（列表循环，走完回到第一首）、`one`（单曲循环）
+- `repeat_mode` 取值：`once`（默认，顺序播放，播完保留并在列表末尾停止）、`all`（列表循环，走完回到第一首）、`one`（单曲循环）、`none`（播完移除队列项，供外部脚本使用；网页播放器不提供该档位）
 
 ### 4.3 `GET /external/search`
 
