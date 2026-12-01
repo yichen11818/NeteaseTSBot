@@ -77,48 +77,20 @@
         <!-- Player controls (Center) -->
         <div class="flex flex-col items-center justify-center gap-1 flex-none sm:flex-1 max-w-xl">
           <div class="flex items-center gap-2 sm:gap-3">
-            <div ref="modeMenuRef" class="relative">
-              <button
-                @click="showModeMenu = !showModeMenu"
-                :class="[
-                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
-                  playbackMode === 'list'
-                    ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
-                    : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
-                ]"
-                :title="playbackModeTitle"
-                aria-haspopup="listbox"
-                :aria-expanded="showModeMenu"
-              >
-                <component :is="playbackModeIcon" :size="18" />
-                <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
-                <ChevronDown :size="12" class="hidden xl:block opacity-60" />
-              </button>
-
-              <div
-                v-if="showModeMenu"
-                role="listbox"
-                class="absolute bottom-full left-0 z-50 mb-2 w-44 overflow-hidden rounded-xl border border-gray-100 bg-white py-1 shadow-xl"
-              >
-                <button
-                  v-for="option in playbackModeOptions"
-                  :key="option.value"
-                  role="option"
-                  :aria-selected="playbackMode === option.value"
-                  @click="selectPlaybackMode(option.value)"
-                  :class="[
-                    'flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors',
-                    playbackMode === option.value
-                      ? 'bg-blue-50 font-semibold text-blue-600'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  ]"
-                >
-                  <component :is="option.icon" :size="14" class="shrink-0" />
-                  <span class="flex-1">{{ option.label }}</span>
-                  <Check v-if="playbackMode === option.value" :size="14" class="shrink-0" />
-                </button>
-              </div>
-            </div>
+            <button
+              @click="cyclePlaybackMode"
+              :class="[
+                'inline-flex items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
+                playbackMode === 'list'
+                  ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
+                  : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+              ]"
+              :title="playbackModeTitle"
+              aria-label="播放模式"
+            >
+              <component :is="playbackModeIcon" :size="18" />
+              <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
+            </button>
             
             <button 
               @click="skipBackward"
@@ -343,8 +315,6 @@ import {
   MoreHorizontal,
   Maximize2,
   SlidersHorizontal,
-  Check,
-  ChevronDown,
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
@@ -428,8 +398,6 @@ function updateQQMusicQuality(value: string) {
 }
 const showQualityMenu = ref(false)
 const qualityMenuRef = ref<HTMLElement | null>(null)
-const showModeMenu = ref(false)
-const modeMenuRef = ref<HTMLElement | null>(null)
 
 const showFxPanel = ref(false)
 const fxLoading = ref(false)
@@ -675,6 +643,12 @@ async function setRepeatMode(mode: PlayerState['repeatMode']) {
   await apiPost('/voice/repeat', { mode })
 }
 
+async function cyclePlaybackMode() {
+  const modes = playbackModeOptions.map((option) => option.value)
+  const index = modes.indexOf(playbackMode.value)
+  await setPlaybackMode(modes[(index + 1) % modes.length])
+}
+
 async function setPlaybackMode(mode: PlaybackMode) {
   const nextShuffle = mode === 'shuffle'
   // Ordinary players keep the queue when playback ends; only an explicit
@@ -713,19 +687,11 @@ function updateNeteaseQuality(value: NeteaseQualityLevel) {
 }
 
 function handleDocumentPointerDown(event: PointerEvent) {
+  if (!showQualityMenu.value) return
   const target = event.target as Node | null
   if (!target) return
-  if (showQualityMenu.value && !qualityMenuRef.value?.contains(target)) {
-    showQualityMenu.value = false
-  }
-  if (showModeMenu.value && !modeMenuRef.value?.contains(target)) {
-    showModeMenu.value = false
-  }
-}
-
-async function selectPlaybackMode(mode: PlaybackMode) {
-  showModeMenu.value = false
-  await setPlaybackMode(mode)
+  if (qualityMenuRef.value?.contains(target)) return
+  showQualityMenu.value = false
 }
 
 async function toggleLike() {
