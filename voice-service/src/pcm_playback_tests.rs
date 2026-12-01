@@ -92,6 +92,7 @@ async fn long_track_memory_stays_bounded_and_stop_remains_responsive() {
         source,
         0.0,
         sender,
+        broadcast::channel::<Vec<f32>>(4).0,
         paused_receiver,
         playback_cancel,
         Arc::new(Mutex::new(SharedStatus::default())),
