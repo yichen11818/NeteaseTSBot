@@ -58,6 +58,23 @@ class ParseCollectionUrlTests(unittest.TestCase):
     def test_empty_value(self):
         self.assertIsNone(bc.parse_collection_url(""))
 
+    def test_teamspeak_url_markup_is_unwrapped(self):
+        ref = bc.parse_collection_url(
+            "[URL]https://www.bilibili.com/list/ml123035108?oid=1&bvid=BV1cdXtY9EX8[/URL]"
+        )
+        self.assertEqual(("fav", 123035108), (ref.kind, ref.id))
+
+        labelled = bc.parse_collection_url(
+            "[url=https://space.bilibili.com/946974/favlist?fid=3600132992]收藏夹[/url]"
+        )
+        self.assertEqual(("fav", 3600132992, 946974), (labelled.kind, labelled.id, labelled.mid))
+
+    def test_strip_chat_markup_leaves_plain_links(self):
+        self.assertEqual(
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+            bc.strip_chat_markup("https://www.bilibili.com/video/BV1xx411c7mD"),
+        )
+
 
 class FavPreviewTests(unittest.TestCase):
     def test_reads_pages_and_filters_dead_entries(self):

@@ -60,6 +60,8 @@ class CollectionItem:
     duration_ms: int | None = None
     artwork_url: str = ""
     artist: str = ""
+    # Multi-page videos share one bvid; the page reference goes here.
+    track_id: str = ""
 
 
 @dataclass
@@ -90,13 +92,25 @@ def _clean_title(value: object) -> str:
     return str(value or "").replace("<em class=\"keyword\">", "").replace("</em>", "").strip()
 
 
+_TS_URL_MARKUP = re.compile(r"\[url(?:=([^\]]+))?\](.*?)\[/url\]", re.IGNORECASE)
+
+
+def strip_chat_markup(value: str) -> str:
+    """Unwrap TeamSpeak URL markup so links paste into chat like in the browser."""
+    raw = str(value or "").strip()
+    match = _TS_URL_MARKUP.fullmatch(raw)
+    if match:
+        return (match.group(1) or match.group(2) or "").strip()
+    return raw
+
+
 def parse_collection_url(value: str) -> CollectionRef | None:
     """Recognise a favourite-folder or UGC-season link.
 
     A plain video URL is not a collection by itself: the caller checks
     ``view.ugc_season`` for that case.
     """
-    raw = str(value or "").strip()
+    raw = strip_chat_markup(value)
     if not raw:
         return None
     if not re.match(r"^https?://", raw, re.IGNORECASE):

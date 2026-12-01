@@ -361,6 +361,25 @@ async function enqueueBilibiliCollection() {
   if (!url) return
   collectionBusy.value = true
   try {
+    const preview = collectionPreview.value
+    if (preview?.kind === 'pages' && preview?.items?.length) {
+      const videoId = String(preview.items[0].video_id || '')
+      const res = await apiPost<any>('/queue/bilibili', {
+        video_id: videoId,
+        include_all_pages: true,
+        title: preview.title || videoId,
+        artist: '',
+        album: '',
+        play_now: false,
+        cover_url: '',
+      })
+      status.value = `已加入 ${res.count} 个分P`
+      collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+      setTimeout(() => {
+        status.value = ''
+      }, 4000)
+      return
+    }
     const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
     const suffix = res.truncated ? '，已按上限截断' : ''
     status.value = `已加入 ${res.count} 个视频（${res.title}${suffix}）`

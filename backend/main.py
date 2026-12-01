@@ -28,6 +28,8 @@ from .bilibili_cache import prune_audio_cache
 from .bilibili_parts import part_metadata, part_ref, read_parts, requested_page
 from .bilibili_errors import BilibiliPlaybackError, bilibili_fallback_error, bilibili_playback_error
 from .bilibili_collections import (
+    CollectionItem,
+    CollectionPreview,
     CollectionRef,
     fetch_collection,
     parse_collection_url,
@@ -4184,6 +4186,25 @@ async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
                 view = await asyncio.to_thread(_fetch_bilibili_view_sync, video_id)
             except HTTPException:
                 view = {}
+            pages = view.get("pages") if isinstance(view.get("pages"), list) else []
+            if len(pages) > 1:
+                try:
+                    result = await _enqueue_bilibili_pages(
+                        AddBilibiliQueueRequest(
+                            video_id=video_id,
+                            include_all_pages=True,
+                            title=str(view.get("title") or video_id),
+                            cover_url="",
+                        )
+                    )
+                except HTTPException as exc:
+                    await reply(f"加入分P失败: {exc.detail}")
+                    return
+                message = f"已加入 {result['count']} 个分P"
+                if result.get("skipped"):
+                    message += f"，跳过 {result['skipped']} 个超长视频"
+                await reply(message + "。")
+                return
             ref = season_ref_from_view(view)
     if ref is None:
         await reply("没有识别出收藏夹或合集，请粘贴 B 站收藏夹 / 合集链接。")
@@ -5569,7 +5590,34 @@ async def _enqueue_bilibili_pages(req: AddBilibiliQueueRequest) -> dict:
     return {'ok': True, 'id': ids[0], 'ids': ids, 'count': len(ids), 'trial': False}
 
 
-def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> CollectionRef:
+def _multi_page_collection_preview(view_data: dict, video_id: str, *, limit: int):
+    """Expand a multi-page video into one item per page."""
+    base = _normalize_bilibili_view_data(view_data, fallback_video_id=video_id)
+    if base is None:
+        return None
+    parts = read_parts(base["video_id"], view_data.get("pages"))
+    items: list[CollectionItem] = []
+    for part in parts[:limit]:
+        metadata = part_metadata(base, part)
+        items.append(
+            CollectionItem(
+                bvid=base["video_id"],
+                title=str(metadata.get("title") or part.name),
+                duration_ms=part.duration_ms,
+                artwork_url=str(base.get("artwork_url") or ""),
+                artist=str(base.get("artist") or ""),
+                track_id=str(metadata.get("track_id") or ""),
+            )
+        )
+    if not items:
+        return None
+    return CollectionPreview(
+        "pages", 0, None, str(base.get("title") or video_id), len(parts), items,
+        len(parts) > len(items),
+    )
+
+
+def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest):
     ref = parse_collection_url(req.url)
     if ref is not None:
         return ref
@@ -5581,6 +5629,11 @@ def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> Colle
             view = _fetch_bilibili_view_sync(video_id)
         except HTTPException:
             view = {}
+        pages = view.get("pages") if isinstance(view.get("pages"), list) else []
+        if len(pages) > 1:
+            preview = _multi_page_collection_preview(view, video_id, limit=200)
+            if preview is not None:
+                return preview
         ref = season_ref_from_view(view)
         if ref is not None:
             return ref
@@ -5593,8 +5646,10 @@ async def _resolve_and_fetch_bilibili_collection(
     cookie = _get_admin_bilibili_cookie_or_none()
 
     def work():
-        ref = _resolve_bilibili_collection_ref(req)
-        return fetch_collection(ref, limit=limit, cookie=cookie)
+        resolved = _resolve_bilibili_collection_ref(req)
+        if isinstance(resolved, CollectionPreview):
+            return resolved
+        return fetch_collection(resolved, limit=limit, cookie=cookie)
 
     return await asyncio.to_thread(work)
 
@@ -5663,7 +5718,7 @@ def _insert_bilibili_collection_rows(preview) -> tuple[list[int], int]:
             continue
         rows.append(
             QueueItem(
-                track_id=f"bilibili:{item.bvid}",
+                track_id=item.track_id or f"bilibili:{item.bvid}",
                 title=item.title,
                 artist=item.artist,
                 album=preview.title,

@@ -65,6 +65,21 @@ class BilibiliCollectionChatTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.call("bilibili_season", "https://space.bilibili.com/1/channel/collectiondetail?sid=2", fetch=boom)
         self.assertIn("失败", reply.await_args.args[0])
 
+    async def test_multi_page_video_queues_every_page(self):
+        view = {
+            "bvid": "BV1xx411c7mD",
+            "title": "173 集歌回",
+            "pages": [{"page": i, "cid": 100 + i, "duration": 240, "part": f"第{i}集"} for i in range(1, 4)],
+        }
+        reply = AsyncMock()
+        with patch.object(main, "_fetch_bilibili_view_sync", return_value=view), patch.object(
+            main, "_enqueue_bilibili_pages", AsyncMock(return_value={"ok": True, "count": 3, "id": 7})
+        ) as enqueue, patch.object(main, "fetch_collection") as fetch:
+            await main._handle_bilibili_collection_chat("bilibili_season", "BV1xx411c7mD", reply)
+        enqueue.assert_awaited_once()
+        self.assertIn("3 个分P", reply.await_args.args[0])
+        fetch.assert_not_called()
+
     async def test_skipped_videos_are_reported(self):
         reply = await self.call(
             "bilibili_season",
