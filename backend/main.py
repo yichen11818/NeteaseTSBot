@@ -4167,6 +4167,20 @@ def _finish_bilibili_chat_task(task: asyncio.Task) -> None:
         logger.warning("Bilibili chat task failed: %s", type(task.exception()).__name__)
 
 
+async def _start_chat_bilibili_playback(first_id: int) -> None:
+    """Start the first queued item, superseding whatever is playing."""
+    request_generation = await _begin_play_request(int(first_id))
+    await _clear_pending_play_request(request_generation=request_generation)
+    if await _is_play_request_current(request_generation):
+        await _continue_auto_play(
+            None,
+            repeat_finished=False,
+            preferred_item_id=int(first_id),
+            report_initial_error=True,
+            requested_by="chat",
+        )
+
+
 async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
     """Queue a whole favourite folder or UGC season from a chat command."""
     raw = (arg or "").strip()
@@ -4203,7 +4217,16 @@ async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
                 message = f"已加入 {result['count']} 个分P"
                 if result.get("skipped"):
                     message += f"，跳过 {result['skipped']} 个超长视频"
-                await reply(message + "。")
+                try:
+                    await _start_chat_bilibili_playback(int(result["id"]))
+                except HTTPException as exc:
+                    await reply(message + f"，但开始播放失败: {exc.detail}")
+                    return
+                except Exception as exc:
+                    logger.warning("bilibili page playback failed: %s", exc)
+                    await reply(message + "，但开始播放失败。")
+                    return
+                await reply(message + "，已开始播放。")
                 return
             ref = season_ref_from_view(view)
     if ref is None:
@@ -4237,7 +4260,16 @@ async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
     message = f"已加入{label}「{preview.title}」 {len(ids)} 个视频"
     if skipped:
         message += f"，跳过 {skipped} 个超长视频"
-    await reply(message + "。")
+    try:
+        await _start_chat_bilibili_playback(ids[0])
+    except HTTPException as exc:
+        await reply(message + f"，但开始播放失败: {exc.detail}")
+        return
+    except Exception as exc:
+        logger.warning("bilibili collection playback failed: %s", exc)
+        await reply(message + "，但开始播放失败。")
+        return
+    await reply(message + "，已开始播放。")
 
 
 async def _handle_chat_command(
