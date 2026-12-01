@@ -7,7 +7,7 @@ about 1 KB/s per connected page.
 
 use std::sync::Arc;
 
-use rustfft::{num_complex::Complex, FftPlanner};
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 
 pub const FFT_SIZE: usize = 1024;
 pub const DEFAULT_BANDS: usize = 16;
