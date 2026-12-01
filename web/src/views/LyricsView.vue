@@ -182,8 +182,8 @@ onUnmounted(() => {
     <div class="absolute inset-0 bg-gradient-to-b from-black/10 via-black/40 to-black"></div>
 
     <!-- Reactive spectrum, driven by frames computed in the voice service -->
-    <div class="absolute inset-x-0 bottom-40 z-[5] px-6 md:bottom-36 md:px-12 pointer-events-none">
-      <SpectrumBars :active="isPlaying" :height="96" :bars="16" class="opacity-75" />
+    <div class="absolute inset-x-0 bottom-0 z-[1] pointer-events-none">
+      <SpectrumBars :active="isPlaying" :height="150" :bars="72" class="opacity-45" />
     </div>
     
     <!-- Animated background particles (enhanced) -->
