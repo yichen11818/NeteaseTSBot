@@ -142,14 +142,19 @@ mod tests {
     #[test]
     fn tone_activates_a_band() {
         let mut analyzer = SpectrumAnalyzer::new(DEFAULT_BANDS, 48_000.0);
-        let tone: Vec<f32> = (0..analyzer.samples_per_frame * 2)
+        let frame_size = analyzer.samples_per_frame;
+        let tone: Vec<f32> = (0..frame_size * 4)
             .map(|i| (2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / 48_000.0).sin() * 0.8)
             .collect();
-        let frame = analyzer.push(&tone).expect("frame emitted");
-        let peak = frame
-            .iter()
-            .copied()
-            .fold(0.0_f32, f32::max);
+        // The attack smoothing starts from zero, so take a later frame.
+        let mut frame = Vec::new();
+        for chunk in tone.chunks(frame_size) {
+            if let Some(next) = analyzer.push(chunk) {
+                frame = next;
+            }
+        }
+        assert!(!frame.is_empty(), "no frame emitted");
+        let peak = frame.iter().copied().fold(0.0_f32, f32::max);
         assert!(peak > 0.5, "expected a loud band, got {frame:?}");
     }
 
