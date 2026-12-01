@@ -4,7 +4,6 @@ import { onMounted, onUnmounted, ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiGet, apiPost } from '../api'
 import LyricsDisplay from '../components/LyricsDisplay.vue'
-import SpectrumBars from '../components/SpectrumBars.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { 
   ArrowLeft, 
@@ -181,10 +180,6 @@ onUnmounted(() => {
     <!-- Gradient Overlay: Shows color at top, fades to solid black at bottom -->
     <div class="absolute inset-0 bg-gradient-to-b from-black/10 via-black/40 to-black"></div>
 
-    <!-- Reactive spectrum, driven by frames computed in the voice service -->
-    <div class="absolute inset-x-0 bottom-0 z-[1] pointer-events-none">
-      <SpectrumBars :active="isPlaying" :height="150" :bars="72" class="opacity-45" />
-    </div>
     
     <!-- Animated background particles (enhanced) -->
     <div class="absolute inset-0 overflow-hidden opacity-40 pointer-events-none">
