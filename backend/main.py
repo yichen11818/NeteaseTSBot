@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 import hashlib
+import json
 from html import unescape
 import hmac
 import math
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -389,6 +390,9 @@ async def _startup() -> None:
     global _main_loop
     create_db_and_tables()
     _load_bilibili_playwright_fallback_flag()
+    global _spectrum_task
+    if _spectrum_task is None or _spectrum_task.done():
+        _spectrum_task = asyncio.create_task(_spectrum_pump())
     if settings.levels_enabled and (_levels_task is None or _levels_task.done()):
         from .levels import LevelService
         try:
@@ -3168,6 +3172,46 @@ async def voice_repeat(req: RepeatRequest) -> dict:
     
     _schedule_ts_description_update()
     return {"ok": True, "mode": _repeat_mode}
+
+
+_spectrum_task: asyncio.Task | None = None
+_spectrum_latest: list[float] = []
+_spectrum_at: float = 0.0
+
+
+async def _spectrum_pump() -> None:
+    """Keep the latest spectrum frame from the voice service."""
+    global _spectrum_latest, _spectrum_at
+    while True:
+        try:
+            async for bands in voice.watch_spectrum():
+                _spectrum_latest = [float(value) for value in bands]
+                _spectrum_at = time.time()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("spectrum stream unavailable: %s", exc)
+        await asyncio.sleep(2.0)
+
+
+@app.get("/voice/spectrum/stream")
+async def voice_spectrum_stream() -> StreamingResponse:
+    """Server-sent spectrum frames for the web visualiser."""
+
+    async def events():
+        while True:
+            fresh = (time.time() - _spectrum_at) < 1.5
+            payload = {
+                "bands": [round(value, 3) for value in _spectrum_latest] if fresh else [],
+            }
+            yield f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
+            await asyncio.sleep(0.1)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/search", response_model=SearchResponse)

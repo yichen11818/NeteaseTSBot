@@ -22,6 +22,7 @@ use tracing::{error, info, warn};
 
 mod logger;
 mod playback;
+mod spectrum;
 #[cfg(test)]
 mod pcm_playback_tests;
 
@@ -240,6 +241,7 @@ struct VoiceServiceImpl {
     ts3_notice_tx: mpsc::Sender<(i32, String)>,
     ts3_cmd_tx: mpsc::Sender<OutCommand>,
     events_tx: broadcast::Sender<voicev1::Event>,
+    spectrum_tx: broadcast::Sender<Vec<f32>>,
     persist_tx: mpsc::Sender<PersistedVoiceState>,
 }
 
@@ -619,6 +621,28 @@ impl VoiceService for VoiceServiceImpl {
     }
 
     type SubscribeEventsStream = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = std::result::Result<voicev1::Event, Status>> + Send>>;
+
+    async fn watch_spectrum(
+        &self,
+        req: Request<voicev1::SpectrumRequest>,
+    ) -> std::result::Result<Response<Self::WatchSpectrumStream>, Status> {
+        let _ = req.into_inner().bands;
+        let rx = self.spectrum_tx.subscribe();
+        let stream = BroadcastStream::new(rx).filter_map(|item| async move {
+            match item {
+                Ok(bands) => Some(Ok(voicev1::SpectrumFrame {
+                    unix_ms: now_unix_ms(),
+                    bands,
+                })),
+                Err(_) => None,
+            }
+        });
+        Ok(Response::new(Box::pin(stream) as Self::WatchSpectrumStream))
+    }
+
+    type WatchSpectrumStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = std::result::Result<voicev1::SpectrumFrame, Status>> + Send>,
+    >;
 }
 
 impl VoiceServiceImpl {
@@ -1402,6 +1426,7 @@ async fn playback_loop(
     source_url: String,
     start_time_s: f64,
     ts3_audio_tx: mpsc::Sender<OutPacket>,
+    spectrum_tx: broadcast::Sender<Vec<f32>>,
     mut paused_rx: watch::Receiver<bool>,
     cancel: CancellationToken,
     status: Arc<Mutex<SharedStatus>>,
@@ -1490,6 +1515,9 @@ async fn playback_loop(
     let mut pcm = vec![0u8; frame_bytes];
     let mut float_buf = vec![0f32; frame_samples_per_channel * channels];
     let mut opus_out = [0u8; 1275];
+
+    let mut spectrum = spectrum::SpectrumAnalyzer::new(spectrum::DEFAULT_BANDS, 48_000.0);
+    let mut mono_buf: Vec<f32> = Vec::with_capacity(frame_samples_per_channel);
 
     let mut reverb = SimpleReverb::new();
     let bass_cutoff_hz: f32 = 150.0;
@@ -1735,6 +1763,17 @@ async fn playback_loop(
             }
         }
 
+        // Only analyse when someone is listening; the bars follow the post-FX mix.
+        if spectrum_tx.receiver_count() > 0 {
+            mono_buf.clear();
+            for i in 0..frame_samples_per_channel {
+                mono_buf.push((float_buf[i * 2] + float_buf[i * 2 + 1]) * 0.5);
+            }
+            if let Some(frame) = spectrum.push(&mono_buf) {
+                let _ = spectrum_tx.send(frame);
+            }
+        }
+
         let len = encoder
             .encode_float(&float_buf, &mut opus_out)
             .map_err(|e| anyhow!("opus encode failed: {e}"))?;
@@ -1911,6 +1950,7 @@ async fn main() -> Result<()> {
         });
     }
 
+    let (spectrum_tx, _spectrum_rx) = broadcast::channel::<Vec<f32>>(64);
     let svc = VoiceServiceImpl {
         status: Arc::new(Mutex::new(init_status)),
         playback: Arc::new(Mutex::new(None)),
@@ -1918,6 +1958,7 @@ async fn main() -> Result<()> {
         ts3_notice_tx,
         ts3_cmd_tx,
         events_tx,
+        spectrum_tx,
         persist_tx,
     };
 

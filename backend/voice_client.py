@@ -76,6 +76,14 @@ class VoiceClient:
             self._pb2.PlayRequest(source_url=source_url, title=title, requested_by=requested_by, notice=notice)
         )
 
+    async def watch_spectrum(self):
+        """Yield normalised 0..1 spectrum bands from the voice service."""
+        stub = self._get_stub()
+        assert self._pb2 is not None
+        call = stub.WatchSpectrum(self._pb2.SpectrumRequest(bands=16))
+        async for frame in call:
+            yield list(frame.bands)
+
     async def pause(self) -> None:
         stub = self._get_stub()
         assert self._pb2 is not None

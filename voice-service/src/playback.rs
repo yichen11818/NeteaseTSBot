@@ -47,6 +47,7 @@ impl VoiceServiceImpl {
                 request.source_url.clone(),
                 request.start_time_s,
                 service.ts3_audio_tx.clone(),
+                service.spectrum_tx.clone(),
                 paused_rx,
                 task_cancel.clone(),
                 service.status.clone(),

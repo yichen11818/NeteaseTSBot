@@ -25,6 +25,8 @@ service VoiceService {
   rpc GetAudioFx(Empty) returns (AudioFxResponse);
 
   rpc SubscribeEvents(SubscribeRequest) returns (stream Event);
+
+  rpc WatchSpectrum(SpectrumRequest) returns (stream SpectrumFrame);
 }
 
 message PingResponse {
@@ -155,4 +157,15 @@ message LogEvent {
 
   Level level = 1;
   string message = 2;
+}
+
+message SpectrumRequest {
+  // Number of logarithmic bands to emit. Clamped to 8..64 by the service.
+  int32 bands = 1;
+}
+
+message SpectrumFrame {
+  int64 unix_ms = 1;
+  // Normalised 0.0..1.0 energy per band, low frequency first.
+  repeated float bands = 2;
 }
