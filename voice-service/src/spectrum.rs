@@ -1,9 +1,8 @@
-"""Real-time spectrum analysis for the web visualiser.
-
-FFT runs on the server because the browser never receives audio: playback happens
-in this process. Emitting 16 normalised bands at 10 Hz costs ~1 % of one core and
-about 1 KB/s per connected page.
-"""
+//! Real-time spectrum analysis for the web visualiser.
+//!
+//! FFT runs on the server because the browser never receives audio: playback
+//! happens in this process. Emitting 16 normalised bands at 10 Hz costs about
+//! 1 % of one core and roughly 1 KB/s per connected page.
 
 use std::sync::Arc;
 
