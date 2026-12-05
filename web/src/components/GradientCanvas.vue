@@ -19,14 +19,15 @@ function draw() {
   if (!parent) return
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const width = parent.clientWidth
-  const height = parent.clientHeight
+  // Read the box the element already occupies; never write CSS sizes back, or
+  // the canvas pins its own width and stops following the window.
+  const rect = el.getBoundingClientRect()
+  const width = Math.round(rect.width)
+  const height = Math.round(rect.height)
   if (!width || !height) return
 
   el.width = Math.floor(width * dpr)
   el.height = Math.floor(height * dpr)
-  el.style.width = `${width}px`
-  el.style.height = `${height}px`
 
   const ctx = el.getContext('2d')
   if (!ctx) return
