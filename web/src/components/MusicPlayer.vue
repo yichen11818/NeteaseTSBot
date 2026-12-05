@@ -130,31 +130,42 @@
           <div class="flex items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
+              aria-label="静音切换"
               class="p-1.5 text-gray-500 hover:text-gray-800 transition-colors"
             >
               <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="20" />
               <Volume2 v-else :size="20" />
             </button>
-            
-            <div class="w-24 h-1.5 bg-gray-200 rounded-full relative cursor-pointer hidden md:block overflow-hidden">
-              <div 
-                class="absolute inset-0 bg-gray-200"
-                @click="(e) => setVolumeByClick(e)"
-              ></div>
-              <div 
-                class="absolute top-0 left-0 h-full bg-gray-500 hover:bg-gray-700 transition-colors"
-                :style="{ width: `${playerState.volume}%` }"
-                @click="(e) => setVolumeByClick(e)"
-              ></div>
-              <!-- Hidden Range Input for functionality -->
-              <input
-                type="range"
-                min="0"
-                max="100"
-                :value="playerState.volume"
-                @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
-                class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
+
+            <div class="hidden md:flex items-center gap-2">
+              <div
+                class="relative h-4 w-24 cursor-pointer"
+                @wheel.prevent="adjustVolumeByWheel"
+                @mouseleave="resetVolumeWheel"
+              >
+                <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-gradient-to-r from-sky-400 via-violet-500 to-pink-500">
+                  <div
+                    class="absolute inset-y-0 right-0 bg-gray-200"
+                    :style="{ left: `${volumePercent}%` }"
+                  ></div>
+                </div>
+                <span
+                  class="pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-slate-700 shadow"
+                  :style="{ left: volumeThumbLeft }"
+                ></span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  :value="playerState.volume"
+                  @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
+                  class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
+                  aria-label="音量"
+                />
+              </div>
+              <span class="w-9 text-right font-mono text-xs tabular-nums text-gray-500">
+                {{ volumePercent }}%
+              </span>
             </div>
           </div>
           
@@ -318,6 +329,7 @@ import {
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
+import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { getQQMusicQuality, setQQMusicQuality, QQMUSIC_QUALITY_OPTIONS } from '../utils/qqmusicQuality'
 import {
@@ -411,10 +423,17 @@ let fxPending: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: numb
 let timer: number | null = null
 let pollInterval = 1000 // Dynamic polling interval
 let lastUpdateTime = 0
+let volumeWheelRemainder = 0
+let volumeCommitTimer: number | null = null
+let pendingVolume: number | null = null
+let volumeRequestInFlight = false
+let volumeAuthoritativeUntil = 0
 
 // Computed properties
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
+const volumePercent = computed(() => Math.min(100, Math.max(0, Math.round(playerState.value.volume))))
+const volumeThumbLeft = computed(() => `clamp(0px, calc(${volumePercent.value}% - 6px), calc(100% - 12px))`)
 const progressPercent = computed(() => {
   if (playerState.value.duration === 0) return 0
   return (playerState.value.currentTime / playerState.value.duration) * 100
@@ -597,24 +616,72 @@ async function skipBackward() {
   }
 }
 
-async function setVolume(volume: number) {
+function setVolume(volume: number) {
+  const nextVolume = Math.min(100, Math.max(0, Math.round(volume)))
+  playerState.value.volume = nextVolume
+  pendingVolume = nextVolume
+  volumeAuthoritativeUntil = Date.now() + 1000
+  scheduleVolumeCommit()
+}
+
+function scheduleVolumeCommit() {
+  if (volumeCommitTimer) {
+    window.clearTimeout(volumeCommitTimer)
+  }
+  volumeCommitTimer = window.setTimeout(() => {
+    volumeCommitTimer = null
+    void commitVolume()
+  }, 80)
+}
+
+async function commitVolume() {
+  if (volumeRequestInFlight || pendingVolume === null) return
+
+  const committedVolume = pendingVolume
+  pendingVolume = null
+  volumeRequestInFlight = true
   try {
-    playerState.value.volume = volume
-    await apiPut('/voice/volume', { volume_percent: volume })
-  } catch (e: any) {
-    // Silent fail for volume slider drag
+    await apiPut('/voice/volume', { volume_percent: committedVolume })
+  } catch {
+    // Keep the local value responsive; the next poll reconciles server state.
+  } finally {
+    volumeRequestInFlight = false
+    volumeAuthoritativeUntil = Math.max(volumeAuthoritativeUntil, Date.now() + 500)
+    if (pendingVolume !== null) {
+      scheduleVolumeCommit()
+    }
   }
 }
 
-function setVolumeByClick(event: MouseEvent) {
-  const target = event.currentTarget as HTMLElement
-  const rect = target.getBoundingClientRect()
-  const percent = ((event.clientX - rect.left) / rect.width) * 100
-  setVolume(Math.min(100, Math.max(0, percent)))
+function adjustVolumeByWheel(event: WheelEvent) {
+  const lineHeight = 40
+  const distance =
+    event.deltaMode === WheelEvent.DOM_DELTA_LINE
+      ? event.deltaY * lineHeight
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? event.deltaY * 40
+        : event.deltaY
+
+  volumeWheelRemainder += distance
+  const steps = Math.trunc(volumeWheelRemainder / 80)
+  if (steps === 0) return
+
+  volumeWheelRemainder -= steps * 80
+  setVolume(playerState.value.volume - steps * 2)
+}
+
+function resetVolumeWheel() {
+  volumeWheelRemainder = 0
 }
 
 async function toggleMute() {
   try {
+    if (volumeCommitTimer) {
+      window.clearTimeout(volumeCommitTimer)
+      volumeCommitTimer = null
+      pendingVolume = null
+    }
+    volumeAuthoritativeUntil = Date.now() + 1000
     const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
     playerState.value.isMuted = !playerState.value.isMuted
     await apiPut('/voice/volume', { volume_percent: newVolume })
@@ -719,7 +786,14 @@ async function loadPlayerState() {
     const previousTrackId = currentTrack.value?.id
     
     playerState.value.isPlaying = state.state === 'playing'
-    playerState.value.volume = Number(state.volume_percent ?? 100)
+    if (shouldAcceptPolledVolume({
+      hasPendingValue: pendingVolume !== null,
+      hasScheduledCommit: volumeCommitTimer !== null,
+      requestInFlight: volumeRequestInFlight,
+      authoritativeUntil: volumeAuthoritativeUntil,
+    })) {
+      playerState.value.volume = Number(state.volume_percent ?? 100)
+    }
     playerState.value.currentTime = Number(state.current_time ?? 0)
     playerState.value.duration = Number(state.duration ?? 0)
     playerState.value.isShuffled = Boolean(state.is_shuffled ?? false)
@@ -811,6 +885,10 @@ onUnmounted(() => {
   if (fxDebounceTimer) {
     window.clearTimeout(fxDebounceTimer)
     fxDebounceTimer = null
+  }
+  if (volumeCommitTimer) {
+    window.clearTimeout(volumeCommitTimer)
+    volumeCommitTimer = null
   }
 })
 </script>
