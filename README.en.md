@@ -62,7 +62,7 @@ If TSBot helps you, consider starring the repository. To receive release notific
 TSBot is a TeamSpeak based music bot; the `voice-service` primary client connection already supports TS6 (historical env var names remain `TSBOT_TS3_*`). It provides:
 
 - **TeamSpeak voice playback** (connects to TeamSpeak servers and plays audio via `voice-service`; primary client connection supports TS3/TS6)
-- **Queue and playback control** (pause/resume/next/previous, volume, etc.); the volume bar supports dragging, arrow keys and the mouse wheel (about 2% per notch) and shows the percentage
+- **Queue and playback control** (pause/resume/next/previous, volume, etc.); the volume bar supports dragging, arrow keys and the mouse wheel (about 2% per notch) and shows the percentage, and output effects are adjustable from the player popover or Settings → Output effects
 - **Four playback modes** (in-order, shuffle, list loop, single loop) selected from a menu in the player; in-order keeps the queue and stops at the end, list loop wraps, single loop repeats the current track
 - **Netease music search/playlists/likes/lyrics** (via external `NeteaseCloudMusicApi`)
 - **QQ Music search/playlists/lyrics/play URLs** (built into backend; login-required features can be configured from the web console)

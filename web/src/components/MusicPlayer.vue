@@ -127,7 +127,23 @@
             {{ formattedCurrentTime }} / {{ formattedDuration }}
           </span>
 
-          <div class="flex items-center gap-2 group/volume hidden sm:flex">
+          <div
+            v-if="showFxPanel"
+            class="theme-floating-panel absolute bottom-full right-4 mb-3 w-[21rem] max-h-[min(70vh,520px)] overflow-y-auto overscroll-contain rounded-2xl border border-gray-200 bg-white shadow-xl"
+          >
+            <div class="flex items-start justify-between px-5 pb-1 pt-4">
+              <div class="text-sm font-semibold text-gray-900">输出音效</div>
+              <button
+                class="rounded-full p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                aria-label="关闭音效面板"
+                @click="showFxPanel = false"
+              >
+                <X :size="16" />
+              </button>
+            </div>
+            <AudioEffectsCard compact />
+          </div>
+<div class="flex items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
               aria-label="静音切换"
@@ -176,8 +192,9 @@
           
           <button
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-4 ml-1"
-            title="音效与音质偏好（设置）"
-            @click="openAudioSettings"
+            :class="showFxPanel ? 'text-blue-600' : ''"
+            title="输出音效"
+            @click="showFxPanel = !showFxPanel"
           >
             <MoreHorizontal :size="20" />
           </button>
@@ -213,6 +230,7 @@ import {
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
+import AudioEffectsCard from './AudioEffectsCard.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 
 const router = useRouter()
@@ -279,6 +297,7 @@ let volumeAuthoritativeUntil = 0
 // Computed properties
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
+const showFxPanel = ref(false)
 const volumeFocused = ref(false)
 const volumeInteracting = ref(false)
 const displayVolume = ref(Math.round(playerState.value.volume))
@@ -379,10 +398,6 @@ async function togglePlayPause() {
 function showError(msg: string) {
   error.value = msg
   setTimeout(() => error.value = '', 3000)
-}
-
-function openAudioSettings() {
-  void router.push({ path: '/settings', query: { group: 'audio' } })
 }
 
 async function skipForward() {

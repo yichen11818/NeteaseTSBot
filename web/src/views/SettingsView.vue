@@ -55,7 +55,7 @@ const GROUPS = [
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ 音乐与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
   { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '独立的默认请求音质', description: '使用内建接口。当前支持 M4A、MP3 128 与 MP3 320；请求音质不保证实际格式、完整歌曲或会员权限。' },
-  { id: 'audio', label: '音效与音质', section: 'common', summary: '输出音效与本次浏览器的请求音质', description: '调整机器人的输出音效，并为新点播选择网易云与 QQ 音乐的请求音质。这些偏好只保存在当前浏览器，不影响其他管理端。' },
+  { id: 'audio', label: '输出音效', section: 'common', summary: '低音、混响、声像与立体声宽度', description: '调整机器人正在发送的音频效果，保存后对所有听众立即生效。请求音质在「网易云音乐」「QQ 音乐」分组中配置。' },
   { id: 'music', label: 'B 站与缓存', section: 'common', summary: '点播时长与下载限制', description: '配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
   { id: 'backend', label: '服务与日志', section: 'advanced', summary: '语音服务通信与问题排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
