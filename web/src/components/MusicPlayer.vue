@@ -129,18 +129,15 @@
 
           <div
             v-if="showFxPanel"
-            class="theme-floating-panel absolute bottom-full right-4 mb-3 w-[21rem] max-h-[min(70vh,520px)] overflow-y-auto overscroll-contain rounded-2xl border border-gray-200 bg-white shadow-xl"
+            class="theme-floating-panel absolute bottom-full right-4 mb-3 w-[23rem] max-h-[min(70vh,540px)] overflow-y-auto overscroll-contain rounded-2xl border border-gray-200 bg-white shadow-xl"
           >
-            <div class="flex items-start justify-between px-5 pb-1 pt-4">
-              <div class="text-sm font-semibold text-gray-900">输出音效</div>
-              <button
-                class="rounded-full p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-                aria-label="关闭音效面板"
-                @click="showFxPanel = false"
-              >
-                <X :size="16" />
-              </button>
-            </div>
+            <button
+              class="absolute right-3 top-3 z-10 rounded-full p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+              aria-label="关闭音效面板"
+              @click="showFxPanel = false"
+            >
+              <X :size="16" />
+            </button>
             <AudioEffectsCard compact />
           </div>
 <div class="flex items-center gap-2 group/volume hidden sm:flex">

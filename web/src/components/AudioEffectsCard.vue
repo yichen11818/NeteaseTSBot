@@ -113,15 +113,15 @@ defineExpose({ reload: load })
     <header
       :class="[
         'flex items-center justify-between',
-        props.compact ? 'px-5 pb-2 pt-4' : 'border-b border-gray-100 px-4 py-3 md:px-5',
+        props.compact ? 'pl-5 pr-11 pb-2 pt-4' : 'border-b border-gray-100 px-4 py-3 md:px-5',
       ]"
     >
       <div>
         <div class="text-sm font-medium text-gray-800">输出音效</div>
-        <p class="mt-0.5 text-xs text-gray-500">作用于机器人正在发送的音频，对所有人生效。</p>
+        <p v-if="!props.compact" class="mt-0.5 text-xs text-gray-500">作用于机器人正在发送的音频，对所有人生效。</p>
       </div>
       <button
-        class="rounded-lg px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50"
+        class="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50"
         :disabled="loading"
         @click="reset"
       >
@@ -137,8 +137,12 @@ defineExpose({ reload: load })
     </p>
 
     <div :class="props.compact ? 'divide-y divide-gray-100 px-5 pb-4' : 'divide-y divide-gray-100'">
-      <div class="grid gap-2 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5">
-        <div>
+      <div
+        :class="props.compact
+          ? 'py-3'
+          : 'grid gap-1.5 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5'"
+      >
+        <div :class="props.compact ? 'flex items-baseline justify-between' : 'block'">
           <div class="text-xs text-gray-600">低音</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ bassDb.toFixed(1) }} dB</div>
         </div>
@@ -154,8 +158,12 @@ defineExpose({ reload: load })
         />
       </div>
 
-      <div class="grid gap-2 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5">
-        <div>
+      <div
+        :class="props.compact
+          ? 'py-3'
+          : 'grid gap-1.5 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5'"
+      >
+        <div :class="props.compact ? 'flex items-baseline justify-between' : 'block'">
           <div class="text-xs text-gray-600">混响</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ reverbMix.toFixed(2) }}</div>
         </div>
@@ -171,8 +179,12 @@ defineExpose({ reload: load })
         />
       </div>
 
-      <div class="grid gap-2 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5">
-        <div>
+      <div
+        :class="props.compact
+          ? 'py-3'
+          : 'grid gap-1.5 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5'"
+      >
+        <div :class="props.compact ? 'flex items-baseline justify-between' : 'block'">
           <div class="text-xs text-gray-600">声像</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ pan.toFixed(2) }}</div>
         </div>
@@ -188,8 +200,12 @@ defineExpose({ reload: load })
         />
       </div>
 
-      <div class="grid gap-2 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5">
-        <div>
+      <div
+        :class="props.compact
+          ? 'py-3'
+          : 'grid gap-1.5 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:py-4 md:px-5'"
+      >
+        <div :class="props.compact ? 'flex items-baseline justify-between' : 'block'">
           <div class="text-xs text-gray-600">立体声宽度</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ width.toFixed(2) }}</div>
         </div>
