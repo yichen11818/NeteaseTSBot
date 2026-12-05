@@ -5,7 +5,7 @@ import MusicPlayer from './components/MusicPlayer.vue'
 import ServerSelector from './components/ServerSelector.vue'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
-import { applyTheme, getInitialTheme } from './theme'
+import { applyTheme, getInitialTheme, onThemeChange, themeOption, type ThemeId } from './theme'
 import { DEMO_MODE } from './demoMode'
 import { PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { 
@@ -32,8 +32,8 @@ function syncDesktop(event: MediaQueryListEvent) { isDesktop.value = event.match
 onMounted(() => desktopQuery.addEventListener('change', syncDesktop))
 onBeforeUnmount(() => desktopQuery.removeEventListener('change', syncDesktop))
 const appName = computed(() => appConfig.name)
-const themeMode = ref<'light' | 'dark'>(getInitialTheme())
-const isDarkMode = computed(() => themeMode.value === 'dark')
+const themeMode = ref<ThemeId>(getInitialTheme())
+const isDarkMode = computed(() => themeOption(themeMode.value).darkChrome)
 
 const route = useRoute()
 watch(() => route.fullPath, () => { sidebarOpen.value = false })
@@ -44,10 +44,23 @@ function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
 }
 
+let stopThemeWatch: (() => void) | null = null
+
 function toggleTheme() {
   themeMode.value = isDarkMode.value ? 'light' : 'dark'
   applyTheme(themeMode.value)
 }
+
+onMounted(() => {
+  // The settings page can switch themes while this component stays mounted.
+  stopThemeWatch = onThemeChange((mode) => {
+    themeMode.value = mode
+  })
+})
+
+onBeforeUnmount(() => {
+  stopThemeWatch?.()
+})
 </script>
 
 <template>
