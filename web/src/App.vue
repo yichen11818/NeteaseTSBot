@@ -5,7 +5,7 @@ import MusicPlayer from './components/MusicPlayer.vue'
 import ServerSelector from './components/ServerSelector.vue'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
-import { applyTheme, getInitialTheme, onThemeChange, themeOption, type ThemeId } from './theme'
+import ThemePicker from './components/ThemePicker.vue'
 import { DEMO_MODE } from './demoMode'
 import { PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { 
@@ -17,8 +17,6 @@ import {
   Clock, 
   Settings,
   Github,
-  Moon,
-  Sun,
   Menu,
   X
 } from 'lucide-vue-next'
@@ -32,8 +30,6 @@ function syncDesktop(event: MediaQueryListEvent) { isDesktop.value = event.match
 onMounted(() => desktopQuery.addEventListener('change', syncDesktop))
 onBeforeUnmount(() => desktopQuery.removeEventListener('change', syncDesktop))
 const appName = computed(() => appConfig.name)
-const themeMode = ref<ThemeId>(getInitialTheme())
-const isDarkMode = computed(() => themeOption(themeMode.value).darkChrome)
 
 const route = useRoute()
 watch(() => route.fullPath, () => { sidebarOpen.value = false })
@@ -44,23 +40,6 @@ function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
 }
 
-let stopThemeWatch: (() => void) | null = null
-
-function toggleTheme() {
-  themeMode.value = isDarkMode.value ? 'light' : 'dark'
-  applyTheme(themeMode.value)
-}
-
-onMounted(() => {
-  // The settings page can switch themes while this component stays mounted.
-  stopThemeWatch = onThemeChange((mode) => {
-    themeMode.value = mode
-  })
-})
-
-onBeforeUnmount(() => {
-  stopThemeWatch?.()
-})
 </script>
 
 <template>
@@ -199,7 +178,7 @@ onBeforeUnmount(() => {
       <!-- Main content -->
       <div class="lg:ml-64 flex flex-col h-[100dvh] pb-24">
         <!-- Top bar -->
-        <header class="theme-topbar-shell bg-white border-b border-gray-200 px-4 md:px-6 py-3 md:py-4 flex-shrink-0 flex items-center justify-between">
+        <header class="theme-topbar-shell relative z-40 bg-white border-b border-gray-200 px-4 md:px-6 py-3 md:py-4 flex-shrink-0 flex items-center justify-between">
           <div class="flex items-center gap-4">
             <button 
               @click="toggleSidebar"
@@ -222,18 +201,7 @@ onBeforeUnmount(() => {
             >
               <Github :size="20" />
             </a>
-            <button
-              type="button"
-              :class="[
-                'theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors',
-                isDarkMode ? 'theme-toolbar-btn-active' : ''
-              ]"
-              :title="isDarkMode ? '切换到浅色模式' : '切换到夜间模式'"
-              @click="toggleTheme"
-            >
-              <Moon v-if="!isDarkMode" :size="20" />
-              <Sun v-else :size="20" />
-            </button>
+            <ThemePicker />
             <RouterLink
               to="/settings"
               class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"

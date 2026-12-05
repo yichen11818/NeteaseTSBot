@@ -8,7 +8,6 @@ import { loadAppBranding } from '../appConfig'
 import FloatingToast from '../components/FloatingToast.vue'
 import CookieView from './CookieView.vue'
 import AudioPreferencesPanel from '../components/AudioPreferencesPanel.vue'
-import ThemeStore from '../components/ThemeStore.vue'
 import { DEMO_MODE } from '../demoMode'
 
 interface SettingField {
@@ -368,7 +367,6 @@ onBeforeUnmount(() => {
             <p v-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
             <AudioPreferencesPanel v-else-if="activeGroup === 'audio'" />
-            <ThemeStore v-if="activeGroup === 'web'" class="mt-6" />
 
             <section v-if="activeAssets.length" class="theme-settings-panel bg-white border border-gray-200 rounded-lg divide-y divide-gray-100 mb-6">
               <div v-for="asset in activeAssets" :key="asset.key" class="p-4 md:p-5 grid md:grid-cols-[240px_minmax(0,1fr)] gap-3 md:gap-6 items-center">
