@@ -176,136 +176,13 @@
           
           <button
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-4 ml-1"
-            title="音效与音质偏好"
-            @click="toggleFxPanel"
+            title="音效与音质偏好（设置）"
+            @click="openAudioSettings"
           >
             <MoreHorizontal :size="20" />
           </button>
 
-          <div v-if="showFxPanel" class="theme-floating-panel absolute bottom-full right-4 mb-3 w-80 max-h-[80vh] overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-xl p-4">
-            <div class="flex items-center justify-between mb-3">
-              <div class="text-sm font-semibold text-gray-900">音效与音质偏好</div>
-              <button class="p-1 text-gray-400 hover:text-gray-700" @click="showFxPanel = false">✕</button>
-            </div>
-
-            <div class="space-y-4">
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>低音 (dB)</div>
-                  <div class="font-mono tabular-nums">{{ fxBassDb.toFixed(1) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="18"
-                  step="0.1"
-                  :value="fxBassDb"
-                  class="w-full"
-                  @input="onFxBassDbInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>混响</div>
-                  <div class="font-mono tabular-nums">{{ fxReverbMix.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  :value="fxReverbMix"
-                  class="w-full"
-                  @input="onFxReverbMixInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>声像 (L/R)</div>
-                  <div class="font-mono tabular-nums">{{ fxPan.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="-1"
-                  max="1"
-                  step="0.01"
-                  :value="fxPan"
-                  class="w-full"
-                  @input="onFxPanInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>立体声宽度</div>
-                  <div class="font-mono tabular-nums">{{ fxWidth.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="3"
-                  step="0.01"
-                  :value="fxWidth"
-                  class="w-full"
-                  @input="onFxWidthInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <label class="flex items-center justify-between text-sm text-gray-700">
-                <span>左右互换</span>
-                <input type="checkbox" :checked="fxSwapLr" @change="onFxSwapChange(($event.target as HTMLInputElement).checked)" />
-              </label>
-
-              <!-- Netease Quality Setting -->
-              <div class="pt-2 border-t border-gray-100">
-                <div class="text-xs font-semibold text-gray-600 mb-1">网易云请求音质</div>
-                <p class="text-xs text-gray-500 mb-2">服务器默认：{{ serverNeteaseLabel }}</p>
-                <div class="grid grid-cols-2 gap-2">
-                  <button
-                    v-for="option in NETEASE_QUALITY_OPTIONS"
-                    :key="option.value"
-                    @click="updateNeteaseQuality(option.value)"
-                    :class="[
-                      'px-2 py-1.5 text-[11px] font-medium rounded-lg transition-all duration-200 border text-center',
-                      neteaseQuality === option.value
-                        ? 'bg-blue-50 border-blue-200 text-blue-600 shadow-sm'
-                        : 'bg-white border-gray-100 text-gray-600 hover:border-gray-300'
-                    ]"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="pt-2 border-t border-gray-100">
-                <label for="qqmusic-quality" class="text-xs font-semibold text-gray-600">QQ 音乐请求音质</label>
-                <p class="text-xs text-gray-500 my-2">服务器默认：{{ serverQQMusicLabel }}</p>
-                <select id="qqmusic-quality" class="w-full rounded border border-gray-200 px-2 py-2 text-sm" :value="qqmusicQuality" @change="updateQQMusicQuality(($event.target as HTMLSelectElement).value)">
-                  <option v-for="option in QQMUSIC_QUALITY_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                <p class="mt-2 text-xs text-gray-500">偏好仅用于此浏览器的新点播。跟随服务器使用平台各自的默认值；权限与试听限制仍适用。</p>
-              </div>
-
-              <div class="flex items-center justify-end gap-2 pt-2">
-                <button
-                  class="px-3 py-1.5 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
-                  @click="resetFx"
-                  :disabled="fxLoading"
-                >
-                  重置
-                </button>
-                <button
-                  class="px-3 py-1.5 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
-                  @click="reloadFx"
-                  :disabled="fxLoading"
-                >
-                  刷新
-                </button>
-              </div>
-            </div>
-          </div>
+          
         </div>
       </div>
     </div>
@@ -331,19 +208,12 @@ import {
   MoreHorizontal,
   Maximize2,
   SlidersHorizontal,
+  X,
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
-import { getQQMusicQuality, setQQMusicQuality, QQMUSIC_QUALITY_OPTIONS } from '../utils/qqmusicQuality'
-import {
-  NETEASE_QUALITY_OPTIONS,
-  getNeteaseQualityLabel,
-  getNeteaseQualityLevel,
-  setNeteaseQualityLevel,
-  type NeteaseQualityLevel,
-} from '../utils/neteaseQuality'
 
 const router = useRouter()
 
@@ -397,34 +267,6 @@ async function stopRecovery() {
   }
 }
 const isLiked = ref(false)
-const neteaseQuality = ref<NeteaseQualityLevel>(getNeteaseQualityLevel())
-const qqmusicQuality = ref(getQQMusicQuality())
-const serverQuality = ref<{ netease?: { default: string }; qqmusic?: { default: string } }>({})
-const serverNeteaseLabel = computed(() => serverQuality.value.netease ? getNeteaseQualityLabel(serverQuality.value.netease.default) : '加载中')
-const serverQQMusicLabel = computed(() => QQMUSIC_QUALITY_OPTIONS.find(option => option.value === serverQuality.value.qqmusic?.default)?.label ?? '加载中')
-
-async function loadServerQuality() {
-  try {
-    const config = await apiGet<{ music_quality?: typeof serverQuality.value }>('/config/public')
-    serverQuality.value = config.music_quality ?? {}
-  } catch { /* The next opening refreshes server defaults. */ }
-}
-
-function updateQQMusicQuality(value: string) {
-  qqmusicQuality.value = setQQMusicQuality(value)
-}
-const showQualityMenu = ref(false)
-const qualityMenuRef = ref<HTMLElement | null>(null)
-
-const showFxPanel = ref(false)
-const fxLoading = ref(false)
-const fxPan = ref(0)
-const fxWidth = ref(1)
-const fxSwapLr = ref(false)
-const fxBassDb = ref(0)
-const fxReverbMix = ref(0)
-let fxDebounceTimer: number | null = null
-let fxPending: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number } = {}
 let timer: number | null = null
 let pollInterval = 1000 // Dynamic polling interval
 let lastUpdateTime = 0
@@ -510,15 +352,6 @@ const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }
   { value: 'repeat_all', label: '列表循环', icon: Repeat },
   { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
 ]
-const neteaseQualityButtonLabel = computed(() => {
-  const label = getNeteaseQualityLabel(neteaseQuality.value)
-  if (label === '自动最高') return '自动'
-  if (label === '高清环绕声') return '环绕'
-  if (label === '沉浸环绕声') return '沉浸'
-  if (label === '杜比全景声') return '杜比'
-  if (label === '超清母带') return '母带'
-  return label
-})
 
 // Format time in MM:SS format
 function formatTime(seconds: number): string {
@@ -548,87 +381,8 @@ function showError(msg: string) {
   setTimeout(() => error.value = '', 3000)
 }
 
-function toggleFxPanel() {
-  showFxPanel.value = !showFxPanel.value
-  if (showFxPanel.value) {
-    void loadFx()
-    void loadServerQuality()
-  }
-}
-
-async function loadFx() {
-  fxLoading.value = true
-  try {
-    const fx = await apiGet<any>('/voice/fx')
-    fxPan.value = Number(fx?.pan ?? 0)
-    fxWidth.value = Number(fx?.width ?? 1)
-    fxSwapLr.value = Boolean(fx?.swap_lr ?? false)
-    fxBassDb.value = Number(fx?.bass_db ?? 0)
-    fxReverbMix.value = Number(fx?.reverb_mix ?? 0)
-  } catch (e: any) {
-    showError(String(e?.message ?? e))
-  } finally {
-    fxLoading.value = false
-  }
-}
-
-async function pushFx(update: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number }) {
-  try {
-    await apiPut('/voice/fx', update)
-  } catch (e: any) {
-    showError(String(e?.message ?? e))
-  }
-}
-
-function scheduleFxUpdate(update: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number }) {
-  fxPending = { ...fxPending, ...update }
-  if (fxDebounceTimer) {
-    window.clearTimeout(fxDebounceTimer)
-  }
-  fxDebounceTimer = window.setTimeout(() => {
-    const payload = fxPending
-    fxPending = {}
-    fxDebounceTimer = null
-    void pushFx(payload)
-  }, 50)
-}
-
-function onFxPanInput(v: number) {
-  fxPan.value = v
-  scheduleFxUpdate({ pan: v })
-}
-
-function onFxWidthInput(v: number) {
-  fxWidth.value = v
-  scheduleFxUpdate({ width: v })
-}
-
-function onFxSwapChange(v: boolean) {
-  fxSwapLr.value = v
-  scheduleFxUpdate({ swap_lr: v })
-}
-
-function onFxBassDbInput(v: number) {
-  fxBassDb.value = v
-  scheduleFxUpdate({ bass_db: v })
-}
-
-function onFxReverbMixInput(v: number) {
-  fxReverbMix.value = v
-  scheduleFxUpdate({ reverb_mix: v })
-}
-
-async function reloadFx() {
-  await loadFx()
-}
-
-async function resetFx() {
-  fxPan.value = 0
-  fxWidth.value = 1
-  fxSwapLr.value = false
-  fxBassDb.value = 0
-  fxReverbMix.value = 0
-  await pushFx({ pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 })
+function openAudioSettings() {
+  void router.push({ path: '/settings', query: { group: 'audio' } })
 }
 
 async function skipForward() {
@@ -789,23 +543,6 @@ async function setPlaybackMode(mode: PlaybackMode) {
   }
 }
 
-function toggleQualityMenu() {
-  showQualityMenu.value = !showQualityMenu.value
-}
-
-function updateNeteaseQuality(value: NeteaseQualityLevel) {
-  neteaseQuality.value = setNeteaseQualityLevel(value)
-  showQualityMenu.value = false
-}
-
-function handleDocumentPointerDown(event: PointerEvent) {
-  if (!showQualityMenu.value) return
-  const target = event.target as Node | null
-  if (!target) return
-  if (qualityMenuRef.value?.contains(target)) return
-  showQualityMenu.value = false
-}
-
 async function toggleLike() {
   if (!currentTrack.value) return
   const liked = toggleFavoriteSong({
@@ -917,21 +654,15 @@ function handleProgressClick(event: MouseEvent) {
 
 onMounted(() => {
   void loadPlayerState()
-  document.addEventListener('pointerdown', handleDocumentPointerDown)
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
   if (timer) {
     clearInterval(timer)
     timer = null
-  }
-  if (fxDebounceTimer) {
-    window.clearTimeout(fxDebounceTimer)
-    fxDebounceTimer = null
   }
   if (volumeCommitTimer) {
     window.clearTimeout(volumeCommitTimer)
