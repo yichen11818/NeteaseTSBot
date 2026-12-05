@@ -170,7 +170,7 @@
                   type="range"
                   min="0"
                   max="100"
-                  :value="playerState.volume"
+                  :value="volumePercent"
                   @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
                   class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
                   aria-label="音量"
@@ -346,7 +346,11 @@ function markVolumeInteracting() {
     volumeInteractTimer = null
   }, 1200)
 }
-const volumePercent = computed(() => Math.min(100, Math.max(0, Math.round(playerState.value.volume))))
+const lastAudibleVolume = ref(100)
+const volumePercent = computed(() => {
+  if (playerState.value.isMuted) return 0
+  return Math.min(100, Math.max(0, Math.round(playerState.value.volume)))
+})
 const volumeThumbLeft = computed(() => `clamp(0px, calc(${volumePercent.value}% - 6px), calc(100% - 12px))`)
 const progressPercent = computed(() => {
   if (playerState.value.duration === 0) return 0
@@ -440,6 +444,9 @@ async function skipBackward() {
 
 function setVolume(volume: number) {
   const nextVolume = Math.min(100, Math.max(0, Math.round(volume)))
+  if (playerState.value.isMuted && nextVolume > 0) {
+    playerState.value.isMuted = false
+  }
   playerState.value.volume = nextVolume
   tweenVolumeTo(nextVolume)
   pendingVolume = nextVolume
@@ -514,8 +521,15 @@ async function toggleMute() {
     }
     volumeAuthoritativeUntil = Date.now() + 1000
     markVolumeInteracting()
-    const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
-    playerState.value.isMuted = !playerState.value.isMuted
+    const wasMuted = playerState.value.isMuted
+    if (!wasMuted) {
+      // Polling writes the server's 0 back into playerState.volume, so the level
+      // to restore has to live somewhere the poll cannot touch.
+      lastAudibleVolume.value = playerState.value.volume || 50
+    }
+    const newVolume = wasMuted ? lastAudibleVolume.value : 0
+    playerState.value.isMuted = !wasMuted
+    tweenVolumeTo(playerState.value.isMuted ? 0 : newVolume)
     await apiPut('/voice/volume', { volume_percent: newVolume })
   } catch (e: any) {
     error.value = String(e?.message ?? e)
