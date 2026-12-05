@@ -1054,3 +1054,47 @@ body[data-theme][data-tone="dark"] .bg-black {
 .theme-store-card:hover {
   transform: translateY(-1px);
 }
+
+/* ── 播放页皮肤：只影响全屏播放页的底色，与主题独立 ───────────── */
+.lyrics-skin-backdrop {
+  position: absolute;
+  inset: 0;
+  background-image: var(--player-skin-bg);
+  background-size: cover;
+  background-position: center;
+}
+
+/* The artwork stays as a soft glow on top of the skin. */
+body[data-player-skin]:not([data-player-skin="classic"]) .lyrics-artwork-glow {
+  opacity: 0.28 !important;
+  mix-blend-mode: soft-light;
+  filter: blur(120px) saturate(1.2) !important;
+}
+
+/* Dark skins need the text pass; bright skins keep the existing contrast. */
+body[data-player-skin="aurora"] .lyrics-skin-backdrop::after,
+body[data-player-skin="mesh"] .lyrics-skin-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.08) 0%, rgb(0 0 0 / 0.22) 60%, rgb(0 0 0 / 0.4) 100%);
+}
+
+body[data-player-skin="flow"] .lyrics-skin-backdrop::after,
+body[data-player-skin="sky"] .lyrics-skin-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.12) 0%, rgb(0 0 0 / 0.3) 60%, rgb(0 0 0 / 0.48) 100%);
+}
+
+/* The play button must stay white regardless of the console theme. */
+.lyrics-play-btn {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+.lyrics-glass {
+  background-color: rgb(12 16 28 / 0.32) !important;
+  border-color: rgb(255 255 255 / 0.22) !important;
+}

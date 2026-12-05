@@ -3,12 +3,14 @@ import './style.css'
 import { logger } from './utils/logger'
 import { loadAppBranding } from './appConfig'
 import { initializeTheme } from './theme'
+import { applyPlayerSkin, getInitialPlayerSkin } from './playerSkin'
 import StartupError from './components/StartupError.vue'
 import { currentServerId, loadServerCatalog, serverPageUrl, validateServerSelection, type ServerEntry } from './servers'
 
 // 初始化日志
 logger.info('TSBot Web application starting...')
 initializeTheme()
+applyPlayerSkin(getInitialPlayerSkin())
 
 async function start(servers: readonly ServerEntry[]): Promise<void> {
   validateServerSelection(servers)
