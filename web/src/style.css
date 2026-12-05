@@ -1098,3 +1098,58 @@ body[data-player-skin="sky"] .lyrics-skin-backdrop::after {
   background-color: rgb(12 16 28 / 0.32) !important;
   border-color: rgb(255 255 255 / 0.22) !important;
 }
+
+/* Colour spots of the playback canvas: blurred blobs that blend into a mesh. */
+.lyrics-colour-spot {
+  position: absolute;
+  width: 60%;
+  height: 60%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  filter: blur(60px) saturate(1.2);
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .lyrics-colour-spot {
+    filter: blur(110px) saturate(1.25);
+  }
+}
+
+
+/* The playback canvas keeps its own light chrome, independent of the console theme. */
+.lyrics-canvas .bg-white\/85,
+.lyrics-canvas .bg-white\/80,
+.lyrics-canvas .bg-white\/70 {
+  background-color: rgb(255 255 255 / 0.86) !important;
+}
+
+.lyrics-canvas .text-slate-900 { color: #0f172a !important; }
+.lyrics-canvas .text-slate-700 { color: #334155 !important; }
+.lyrics-canvas .text-slate-600 { color: #475569 !important; }
+.lyrics-canvas .text-slate-500 { color: #64748b !important; }
+.lyrics-canvas .text-slate-400 { color: #94a3b8 !important; }
+
+.lyrics-canvas .lyrics-play-btn {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+/* Lyrics list on the canvas sits on a light gradient, so force dark text. */
+.lyrics-canvas .lyrics-line,
+.lyrics-canvas .lyrics-line * {
+  color: #334155 !important;
+}
+
+
+/* Canvas pills: own background so the console theme cannot repaint them. */
+.canvas-pill {
+  background-color: rgb(255 255 255 / 0.88) !important;
+  color: #334155 !important;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.12);
+}
+
+.canvas-pill:hover {
+  background-color: #ffffff !important;
+}

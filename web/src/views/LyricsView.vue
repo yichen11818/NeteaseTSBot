@@ -162,9 +162,18 @@ onUnmounted(() => {
   }
 })
 // ── Playback page skins ──────────────────────────────────────────
-import { onPlayerSkinChange, getCurrentPlayerSkin } from '../playerSkin'
+import { onPlayerSkinChange, getCurrentPlayerSkin, playerSkinOption } from '../playerSkin'
+import GradientCanvas from '../components/GradientCanvas.vue'
 const playerSkin = ref(getCurrentPlayerSkin())
 const isCanvasSkin = computed(() => playerSkin.value !== 'classic')
+const activeSkin = computed(() => playerSkinOption(playerSkin.value))
+const tagsHidden = ref(false)
+const contrastBoost = ref(false)
+const bandGradient = computed(() => {
+  const stops = activeSkin.value.stops
+  if (!stops.length) return 'linear-gradient(90deg, #cbd5e1, #94a3b8)'
+  return `linear-gradient(90deg, ${stops.map((stop) => stop.hex).join(', ')})`
+})
 let stopSkinWatch: (() => void) | null = null
 onMounted(() => {
   stopSkinWatch = onPlayerSkinChange((id) => {
@@ -176,60 +185,70 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <div class="relative h-full w-full bg-[#f4f2ef] p-2 md:p-3" v-if="isCanvasSkin">
-    <!-- The gradient canvas: rounded like a printed swatch -->
+  <div
+    v-if="isCanvasSkin"
+    class="lyrics-canvas relative h-full w-full overflow-hidden p-3 md:p-5"
+    :style="{ backgroundColor: activeSkin.plate }"
+  >
     <div class="relative h-full w-full overflow-hidden rounded-[26px]">
-      <div class="lyrics-skin-backdrop" aria-hidden="true"></div>
-
-      <img
-        v-if="artwork"
-        referrerpolicy="no-referrer"
-        :src="artworkUrl(artwork)"
-        alt=""
-        aria-hidden="true"
-        class="lyrics-artwork-glow pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-25 blur-[120px]"
-      />
-
-      <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_8%,transparent_0%,rgb(0_0_0/0.12)_60%,rgb(0_0_0/0.38)_100%)]"></div>
-
-      <!-- Decorative colour rings, echoing the gradient builder -->
-      <span class="pointer-events-none absolute left-[18%] top-[16%] h-3 w-3 rounded-full border border-white/70 bg-white/20"></span>
-      <span class="pointer-events-none absolute right-[22%] top-[26%] h-3.5 w-3.5 rounded-full border border-white/70 bg-white/25"></span>
-      <span class="pointer-events-none absolute left-[26%] bottom-[30%] h-3 w-3 rounded-full border border-white/60 bg-white/20"></span>
-      <span class="pointer-events-none absolute right-[16%] bottom-[22%] h-3 w-3 rounded-full border border-white/60 bg-white/20"></span>
+      <GradientCanvas :stops="activeSkin.stops" :plate="activeSkin.plate" />
 
       <div class="relative z-10 flex h-full flex-col">
-        <header class="flex items-center justify-between px-5 py-4 md:px-8 md:py-5">
+        <div class="flex items-start justify-between px-4 pt-4 md:px-6">
+          <div class="flex flex-wrap gap-2">
+            <button
+              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
+              @click="tagsHidden = !tagsHidden"
+            >
+              {{ tagsHidden ? 'Show tags' : 'Hide tags' }}
+            </button>
+            <button
+              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
+              @click="contrastBoost = !contrastBoost"
+            >
+              Contrast
+            </button>
+            <RouterLink
+              to="/themes"
+              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
+            >
+              Frame
+            </RouterLink>
+          </div>
+
           <button
-            class="grid h-9 w-9 place-items-center rounded-full border border-white/30 bg-white/15 text-white backdrop-blur-md transition-colors hover:bg-white/25"
+            class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-700 shadow-sm backdrop-blur transition-colors "
             aria-label="返回"
             @click="goBack"
           >
             <ArrowLeft :size="16" />
           </button>
+        </div>
 
-          <div class="text-center">
-            <div class="text-[10px] uppercase tracking-[0.24em] text-white/60">Now playing</div>
-            <div class="mt-0.5 text-xs font-medium text-white/85">{{ album || '未知专辑' }}</div>
-          </div>
-
-          <button
-            class="grid h-9 w-9 place-items-center rounded-full border border-white/30 bg-white/15 backdrop-blur-md transition-colors hover:bg-white/25"
-            :class="isLiked ? 'text-white' : 'text-white/70'"
-            :aria-label="isLiked ? '取消喜欢' : '喜欢'"
-            @click="toggleLike"
+        <div
+          v-if="!tagsHidden"
+          class="pointer-events-none absolute right-5 top-[16%] hidden w-56 flex-col gap-7 md:flex"
+        >
+          <div
+            v-for="(stop, index) in activeSkin.stops"
+            :key="stop.hex"
+            class="flex items-center justify-end gap-2 rounded-full canvas-pill px-3 py-1.5 shadow-sm backdrop-blur"
+            :style="{ marginRight: `${(index % 2) * 22}px` }"
           >
-            <Heart :size="16" :fill="isLiked ? 'currentColor' : 'none'" />
-          </button>
-        </header>
+            <span class="h-3 w-3 rounded-full ring-1 ring-black/10" :style="{ backgroundColor: stop.hex }"></span>
+            <span class="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-600">{{ stop.name }}</span>
+            <span class="font-mono text-[10px] text-slate-400">{{ stop.hex.toUpperCase() }}</span>
+          </div>
+        </div>
 
-        <main class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center md:px-12">
+        <main class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
           <h1
-            class="max-w-4xl font-serif text-4xl leading-[1.1] tracking-tight text-white drop-shadow-[0_2px_28px_rgba(0,0,0,0.4)] md:text-6xl lg:text-7xl"
+            class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight text-slate-900 md:text-6xl lg:text-7xl"
+            :class="contrastBoost ? 'font-medium' : ''"
           >
             {{ title || '暂无播放' }}
           </h1>
-          <p class="mt-5 text-xs tracking-[0.18em] text-white/70 uppercase md:text-sm">
+          <p class="mt-4 text-[11px] uppercase tracking-[0.28em] text-slate-500">
             {{ artist || '选择一首歌开始' }}
           </p>
 
@@ -239,36 +258,34 @@ onUnmounted(() => {
               :track-id="trackId"
               :current-time="currentTime"
               :is-visible="true"
-              theme="apple-music"
-              class="selectable max-h-[34vh]"
+              theme="light"
+              class="selectable max-h-[28vh]"
             />
           </div>
         </main>
 
-        <footer class="px-4 pb-4 md:px-8 md:pb-6">
-          <div class="lyrics-glass mx-auto w-full max-w-3xl rounded-[24px] border px-4 py-3 backdrop-blur-xl">
-            <!-- Gradient band with a draggable handle, as in the builder -->
-            <div class="relative h-4 cursor-pointer" @click="seekTo">
-              <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/20"></div>
+        <footer class="px-4 pb-4 md:px-6 md:pb-5">
+          <div class="mx-auto w-full max-w-3xl">
+            <div class="relative h-5 cursor-pointer" @click="seekTo">
               <div
-                class="absolute left-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-gradient-to-r from-white/70 via-white to-white/70"
-                :style="{ width: `${progressPercent}%` }"
+                class="absolute inset-x-0 top-1/2 h-2.5 -translate-y-1/2 rounded-full"
+                :style="{ background: bandGradient }"
               ></div>
               <span
-                class="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-white/40 shadow-md"
+                class="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-transparent shadow"
                 :style="{ left: `${progressPercent}%` }"
               ></span>
             </div>
 
-            <div class="mt-0.5 flex items-center justify-between text-[10px] font-mono tabular-nums text-white/55">
+            <div class="mt-1 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
               <span>{{ formatTime(currentTime) }}</span>
               <span>{{ formatTime(duration) }}</span>
             </div>
 
-            <div class="mt-1 flex items-center justify-between">
+            <div class="mt-2 flex items-center justify-between">
               <button
-                class="grid h-8 w-8 place-items-center rounded-full text-white/70 transition-colors hover:bg-white/15 hover:text-white"
-                :class="isShuffled ? 'text-white' : ''"
+                class="grid h-8 w-8 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
+                :class="isShuffled ? 'text-slate-900' : ''"
                 aria-label="随机播放"
                 @click="toggleShuffle"
               >
@@ -277,7 +294,7 @@ onUnmounted(() => {
 
               <div class="flex items-center gap-3">
                 <button
-                  class="grid h-9 w-9 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+                  class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
                   aria-label="上一首"
                   @click="skipBackward"
                 >
@@ -285,7 +302,7 @@ onUnmounted(() => {
                 </button>
 
                 <button
-                  class="lyrics-play-btn grid h-12 w-12 place-items-center rounded-full shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-transform hover:scale-[1.03]"
+                  class="lyrics-play-btn grid h-12 w-12 place-items-center rounded-full shadow-[0_10px_30px_rgba(0,0,0,0.18)] transition-transform hover:scale-[1.03]"
                   :aria-label="isPlaying ? '暂停' : '播放'"
                   @click="togglePlayPause"
                 >
@@ -294,7 +311,7 @@ onUnmounted(() => {
                 </button>
 
                 <button
-                  class="grid h-9 w-9 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+                  class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
                   aria-label="下一首"
                   @click="skipForward"
                 >
@@ -303,8 +320,8 @@ onUnmounted(() => {
               </div>
 
               <button
-                class="grid h-8 w-8 place-items-center rounded-full text-white/70 transition-colors hover:bg-white/15 hover:text-white"
-                :class="repeatMode !== 'none' ? 'text-white' : ''"
+                class="grid h-8 w-8 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
+                :class="repeatMode !== 'none' ? 'text-slate-900' : ''"
                 aria-label="循环模式"
                 @click="toggleRepeat"
               >
@@ -317,6 +334,7 @@ onUnmounted(() => {
       </div>
     </div>
   </div>
+
   <div class="relative h-full w-full overflow-hidden bg-black" v-else>
     <!-- Dynamic fluid background (Simulated Color Extraction) -->
     <img

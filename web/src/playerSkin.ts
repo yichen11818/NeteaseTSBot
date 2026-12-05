@@ -1,12 +1,23 @@
 export type PlayerSkinId = 'classic' | 'flow' | 'sky' | 'aurora' | 'mesh'
 
+export interface PlayerSkinStop {
+  name: string
+  hex: string
+  /** Normalised position inside the canvas. */
+  x: number
+  y: number
+  /** Relative radius, 0..1 of the canvas diagonal. */
+  size: number
+}
+
 export interface PlayerSkin {
   id: PlayerSkinId
   name: string
   summary: string
-  /** CSS background used by the preview tile and the player itself. */
-  preview: string
-  /** Deep gradients need light text on the player bar. */
+  /** Four colour spots, exactly like the gradient builder. */
+  stops: PlayerSkinStop[]
+  /** Backdrop behind the canvas plate. */
+  plate: string
   lightText: boolean
 }
 
@@ -14,40 +25,61 @@ export const PLAYER_SKINS: PlayerSkin[] = [
   {
     id: 'classic',
     name: '经典',
-    summary: '默认的封面取色背景，不加额外渐变。',
-    preview: 'linear-gradient(160deg, #667eea 0%, #764ba2 100%)',
-    lightText: false,
+    summary: '保留原来的播放页：模糊封面与光斑。',
+    stops: [],
+    plate: '#000000',
+    lightText: true,
   },
   {
     id: 'flow',
     name: 'Flow',
-    summary: '柔和流动的乳光，像打了柔焦的封面。',
-    preview:
-      'radial-gradient(circle at 18% 28%, #eaf4fc 0%, transparent 55%), radial-gradient(circle at 78% 18%, #f09199 0%, transparent 50%), radial-gradient(circle at 62% 88%, #c4b5f7 0%, transparent 55%), linear-gradient(120deg, #fdfbff, #f4f6ff)',
+    summary: '乳光粉紫，Iridescent cloud 的四色分布。',
+    stops: [
+      { name: 'Moon white', hex: '#EAF4FC', x: 0.12, y: 0.22, size: 0.85 },
+      { name: 'Lapis', hex: '#1E50A2', x: 0.55, y: 0.1, size: 0.5 },
+      { name: 'Peach pink', hex: '#F09199', x: 0.38, y: 0.48, size: 0.95 },
+      { name: 'Ancient purple', hex: '#895B8A', x: 0.86, y: 0.78, size: 0.75 },
+    ],
+    plate: '#f6f2f4',
     lightText: false,
   },
   {
     id: 'sky',
     name: 'Sky',
-    summary: '天空渐变，从清晨蓝过渡到暮色紫。',
-    preview:
-      'linear-gradient(120deg, #dff6ff 0%, #bde6ff 35%, #9ec8f5 60%, #c4b5f7 100%)',
+    summary: '湖蓝到深靛，Lagoon 的四色分布。',
+    stops: [
+      { name: 'Mint', hex: '#EAFBF7', x: 0.1, y: 0.18, size: 0.8 },
+      { name: 'Aqua', hex: '#5CE3E6', x: 0.62, y: 0.22, size: 0.7 },
+      { name: 'Lagoon', hex: '#0F9CC2', x: 0.3, y: 0.7, size: 0.9 },
+      { name: 'Deep sea', hex: '#274A78', x: 0.88, y: 0.62, size: 0.65 },
+    ],
+    plate: '#eef7f9',
     lightText: false,
   },
   {
     id: 'aurora',
     name: 'Aurora',
-    summary: '极光配色，绿紫交叠的深色条。',
-    preview:
-      'linear-gradient(120deg, #0b5f51 0%, #22c79a 28%, #4c5be0 62%, #9678ce 100%)',
-    lightText: true,
+    summary: '兰粉与紫罗兰，Orchid 的四色分布。',
+    stops: [
+      { name: 'Blossom', hex: '#FBEFFB', x: 0.14, y: 0.2, size: 0.85 },
+      { name: 'Orchid', hex: '#E794C9', x: 0.48, y: 0.36, size: 0.8 },
+      { name: 'Violet', hex: '#9678CE', x: 0.72, y: 0.2, size: 0.6 },
+      { name: 'Indigo', hex: '#4A3894', x: 0.3, y: 0.82, size: 0.8 },
+    ],
+    plate: '#f7f1fa',
+    lightText: false,
   },
   {
     id: 'mesh',
     name: 'Mesh',
-    summary: '网格色块拼贴，暖冷对冲。',
-    preview:
-      'radial-gradient(circle at 15% 20%, #ffc24b 0%, transparent 45%), radial-gradient(circle at 85% 25%, #f4664d 0%, transparent 45%), radial-gradient(circle at 30% 85%, #6fd8f2 0%, transparent 50%), radial-gradient(circle at 80% 80%, #b387e8 0%, transparent 50%), linear-gradient(#fff6f0, #fff6f0)',
+    summary: '暖橙红与梅紫，Sunset 的四色分布。',
+    stops: [
+      { name: 'Cream', hex: '#FFE9C4', x: 0.16, y: 0.16, size: 0.8 },
+      { name: 'Amber', hex: '#FFAE3F', x: 0.55, y: 0.3, size: 0.7 },
+      { name: 'Coral', hex: '#F0574D', x: 0.8, y: 0.2, size: 0.55 },
+      { name: 'Plum', hex: '#5D2A66', x: 0.35, y: 0.85, size: 0.75 },
+    ],
+    plate: '#fdf3ec',
     lightText: false,
   },
 ]
@@ -80,10 +112,7 @@ export function getCurrentPlayerSkin(): PlayerSkinId {
 }
 
 export function applyPlayerSkin(id: PlayerSkinId): void {
-  const skin = playerSkinOption(id)
   document.body.dataset.playerSkin = id
-  document.body.style.setProperty('--player-skin-bg', skin.preview)
-  document.body.style.setProperty('--player-skin-light-text', skin.lightText ? '1' : '0')
   try {
     localStorage.setItem(SKIN_STORAGE_KEY, id)
   } catch {

@@ -164,10 +164,18 @@ onUnmounted(() => {
           :class="currentSkin === skin.id ? 'border-blue-500 ring-2 ring-blue-100' : 'border-gray-200'"
         >
           <div class="p-3">
-            <div
-              class="h-20 rounded-lg border border-black/5"
-              :style="{ backgroundImage: skin.preview, backgroundSize: 'cover' }"
-            />
+            <div class="relative h-20 overflow-hidden rounded-lg border border-black/5" :style="{ backgroundColor: skin.plate }">
+              <span
+                v-for="(stop, index) in skin.stops"
+                :key="index"
+                class="absolute h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full blur-xl"
+                :style="{ left: `${stop.x * 100}%`, top: `${stop.y * 100}%`, backgroundColor: stop.hex }"
+              />
+              <span
+                v-if="!skin.stops.length"
+                class="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-950"
+              />
+            </div>
           </div>
           <div class="flex items-start justify-between gap-3 border-t border-gray-100 px-4 py-3">
             <div class="min-w-0">
