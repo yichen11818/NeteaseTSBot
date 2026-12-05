@@ -1,28 +1,140 @@
-# TSBot · TeamSpeak 3 / 6 Music Bot
+<div align="center">
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Linux-informational)
-[![Release](https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot)](https://github.com/yichen11818/NeteaseTSBot/releases/latest)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![中文 README](https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-red)](README.md)
+<img src="web/public/favicon.svg" width="68" height="68" alt="TSBot Logo" />
 
-Listen together in your TeamSpeak channel. Search and queue **Netease Cloud Music, QQ Music, and Bilibili audio** through chat commands or a Web console.
+<h1>TSBot</h1>
 
-**NeteaseTSBot** supports **TeamSpeak 3 / 6**, with playback queues, lyrics, and prebuilt Docker images for self-hosting.
+<p><strong>TeamSpeak 3 / 6 Multi-Platform Music Bot</strong></p>
 
-**v1.2.0 update:** 16 WCAG-verified console themes with a theme-adaptive waveform logo, 5 fullscreen playback layouts (split, stage, lyric-sweep, vinyl, cassette) with custom GL/Canvas dynamic backdrops and album cover palette extraction, Chinese-localized Ambient Studio & matching floating Audio Effects drawer, aligned library grids, and an enriched offline demo. [Release notes](docs/releases/v1.2.0.md).
+<p>
+Listen together in your TeamSpeak channel via chat commands or a Web console.<br />
+Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, synchronized lyrics, fullscreen player layouts, and prebuilt Docker images.
+</p>
 
-**Multiple servers, one project:** one Web console can manage independent TeamSpeak bots, each with its own queue, volume, channel, music accounts, administrator and persistent data. Copy `servers.example.json` to `servers.json`, run `python scripts/multi_server.py --init-env`, then build and start the generated Compose project from source. Use the Web server selector to switch bots. See the [operations guide](HOWTOSTART.md#一个项目连接多个-teamspeak-服务器) for setup, migration and verification scope. The existing startup scripts remain single-server entry points. Generated services include health checks, restart-on-exit policies and log rotation. The shared Web gateway starts independently of instance health, so one unavailable instance cannot block the management entry point.
+<p>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/releases/latest">
+    <img src="https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot?style=flat-square&color=2563eb" alt="Release" />
+  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
+  </a>
+  <img src="https://img.shields.io/badge/platform-Linux-informational?style=flat-square" alt="Platform" />
+  <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
+    <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
+  </a>
+  <a href="CONTRIBUTING.md">
+    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
+  </a>
+  <a href="README.md">
+    <img src="https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-dc2626?style=flat-square" alt="中文 README" />
+  </a>
+</p>
 
-[Get started](#start-with-prebuilt-docker-images) · [API reference](docs/API.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/yichen11818/NeteaseTSBot/issues/new/choose) · [中文](README.md)
+<p>
+  <a href="https://yichen11818.github.io/NeteaseTSBot/">Live Demo</a> ·
+  <a href="#preview">Preview</a> ·
+  <a href="#quick-deploy">Quick Deploy</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#teamspeak-chat-commands">Chat Commands</a> ·
+  <a href="#multi-server-deployment">Multi-Server</a> ·
+  <a href="docs/API.md">API Docs</a> ·
+  <a href="#contributors-and-thanks">Contribute</a> ·
+  <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">Issues</a>
+</p>
 
-**[Try the live demo →](https://yichen11818.github.io/NeteaseTSBot/)** Explore simulated search, queues, and lyrics without installing anything. The demo does not play real audio. [Demo deployment guide](docs/DEMO.md).
+<p>
+  <b>v1.2.0 Released</b> (<a href="docs/releases/v1.2.0.md">Release Notes</a>) ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, and bilingual timed lyrics without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
+</p>
 
-![TSBot Web console](docs/1.png)
+</div>
 
-## Start with prebuilt Docker images
+---
 
-You need a Linux host, Docker Compose, and a reachable TeamSpeak 3 / 6 server. Existing installations should keep their environment file, database, and encryption key when upgrading.
+## Preview
+
+<div align="center">
+  <img src="docs/screenshots/v1.2/player-amll.png" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" />
+  <br />
+  <sub><b>Fullscreen Player · Lyric Sweep (AMLL Liquid Glass)</b> — Dynamic gradient flow backdrop and centered bilingual lyrics</sub>
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/v1.2/player-studio.png" alt="Ambient Studio Drawer" /><br />
+      <sub><b>Ambient Studio Drawer</b>: 4 dynamic backdrops, 24 presets, cover palette extraction, and live parameters</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/v1.2/player-vinyl.png" alt="Vinyl Player & Aurora Backdrop" /><br />
+      <sub><b>Vinyl Turntable · Aurora Backdrop</b>: spinning disc, tonearm, and high-contrast dark lyrics</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/v1.2/player-cassette.png" alt="Hi-Fi Cassette Deck & Clear Sky Backdrop" /><br />
+      <sub><b>Hi-Fi Cassette Deck · Clear Sky</b>: dual tape reels and 14-segment stereo L/R VU meter</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/v1.2/player-split-fx.png" alt="Split Layout & Audio Effects Popover" /><br />
+      <sub><b>Split Layout · Audio Effects</b>: blurred cover backdrop and frosted glass FX controls</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2/console-queue.png" alt="Web Console Queue (Light Theme)" /><br />
+      <sub><b>Queue View · Default Light</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2/console-themes-ember.png" alt="16 Console Themes (Ember)" /><br />
+      <sub><b>Theme Gallery · 16 Themes (Ember)</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2/console-themes-sunset.png" alt="Sunset Dark Theme & Audio Effects Popover" /><br />
+      <sub><b>Dark Theme + Audio FX (Sunset)</b></sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>📱 View Mobile Player Screenshot</summary>
+
+<div align="center">
+  <br />
+  <img src="docs/screenshots/v1.2/player-mobile.png" width="280" alt="TSBot Mobile Fullscreen Player" />
+  <br />
+  <sub><b>Mobile Fullscreen Player</b> — bottom-docked transport bar and centered demo pill</sub>
+</div>
+
+</details>
+
+## Key Highlights
+
+| Area | Overview |
+| --- | --- |
+| **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback and text chat control |
+| **3 Music Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
+| **Fullscreen Player** | **5 switchable layouts** (Split / Stage / Lyric Sweep / Vinyl / Cassette) + **4 dynamic GL/Canvas backdrops** + **24 presets** + **OKLab cover palette extraction** |
+| **16 Accessible Themes** | **8 light & 8 dark** WCAG-verified console themes, adaptive 4-bar waveform `BrandLogo`, docked sidebar, and full-width bottom player bar |
+| **Playback & Audio FX** | 4-mode cycling, wheel volume control with rolling readout, and matching frosted glass Audio Effects popover (with `audio_fx_admin_only` lock) |
+| **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
+| **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
+
+> Release history: [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
+
+<a id="start-with-prebuilt-docker-images"></a>
+
+## Quick Deploy
+
+You need a Linux host, Docker Compose, and a reachable TeamSpeak 3 / 6 server. Existing installations should keep their `tsbot.env`, database, and encryption key when upgrading.
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git
@@ -30,7 +142,7 @@ cd NeteaseTSBot
 cp tsbot.env.example tsbot.env
 ```
 
-Replace `TSBOT_COOKIE_KEY` in `tsbot.env` with your own random key (generate one with `openssl rand -hex 32`), then start:
+Replace `TSBOT_COOKIE_KEY` in `tsbot.env` with your own random key (`openssl rand -hex 32`), then start the prebuilt containers:
 
 ```bash
 docker compose -f docker-compose.prebuilt.yml up -d
@@ -39,127 +151,34 @@ docker compose -f docker-compose.prebuilt.yml ps
 
 1. Open `http://<server-address>:8080`.
 2. Read the initial password from `logs/initial-admin-password.txt` on the host, sign in as `admin`, and change the password.
-3. Set your TeamSpeak server, channel, and music sources in the Web system settings. Apply the configuration and check that the bot joins your channel.
-   First-time administrators enter the setup wizard after changing their password; it saves and applies configuration, then checks Voice, TeamSpeak, and the optional Netease API separately.
+3. First-time administrators enter the setup wizard after changing their password (it saves and applies configuration, then checks Voice, TeamSpeak, and the optional Netease API separately); configure your TeamSpeak server, channel, and music sources, then apply configuration and verify the bot joins your channel.
 4. Search and queue a track in the Web console, or send `help` to the bot in TeamSpeak.
 
-Netease features require your own `NeteaseCloudMusicApi` service. QQ Music and Bilibili adapters are built in. Some features require a platform login; playback depends on account permissions and platform restrictions.
+> Netease features require your own `NeteaseCloudMusicApi` service. QQ Music and Bilibili adapters are built in. Some playback and account features require a platform login and depend on account permissions and upstream restrictions.
 
-For troubleshooting, run `docker compose -f docker-compose.prebuilt.yml logs --tail=100 backend voice-service`. See [source installation](#quick-start-recommended) and [Docker options](#docker-deployment) for more detail.
-
-The **PCM prefetch limit (seconds)** setting is available under system settings → advanced → services and logs. It defaults to 5 seconds and accepts integers from 1 to 30. It bounds decoded audio held ahead of playback for every source; a full buffer makes the reader wait without discarding frames or limiting track duration. This limit controls the bounded reader channel itself, without an additional PCM queue; the decoder/process have their own overhead, so this is not a total process-memory limit.
-
-Save stages the change; Apply restarts Voice and interrupts active playback, following the existing Voice settings flow. `TSBOT_VOICE_PCM_BUFFER_SECONDS` seeds a new database setting or configures standalone Voice; existing persisted settings take precedence. Missing, non-integer or out-of-range standalone values fall back to 5 seconds. Unlimited buffering is not supported.
-
-## Help build TSBot
-
-Deployment reports, reproducible bug reports, documentation, translations, and code are welcome. See the [contribution guide and starter tasks](CONTRIBUTING.md); you can work on one component at a time. Issues and pull requests in English or Chinese are welcome.
-
-If TSBot helps you, consider starring the repository. To receive release notifications, choose **Watch → Custom → Releases** on GitHub.
+For troubleshooting, run `docker compose -f docker-compose.prebuilt.yml logs --tail=100 backend voice-service`. See [Source Installation](#quick-start-recommended), [Docker Deployment](#docker-deployment), and the [operations guide](HOWTOSTART.md).
 
 ## Features
 
-TSBot is a TeamSpeak based music bot; the `voice-service` primary client connection already supports TS6 (historical env var names remain `TSBOT_TS3_*`). It provides:
+### TeamSpeak / TS6 Support
 
-- **TeamSpeak voice playback** (connects to TeamSpeak servers and plays audio via `voice-service`; primary client connection supports TS3/TS6)
-- **Queue and playback control** (pause/resume/next/previous, volume, etc.); the volume bar supports dragging, arrow keys and the mouse wheel (about 2% per notch) and shows the percentage, and output effects are adjustable from the player popover or Settings → Output effects
-- **Four playback modes** (in-order, shuffle, list loop, single loop) selected from a menu in the player; in-order keeps the queue and stops at the end, list loop wraps, single loop repeats the current track
-- **Netease music search/playlists/likes/lyrics** (via external `NeteaseCloudMusicApi`)
-- **QQ Music search/playlists/lyrics/play URLs** (built into backend; login-required features can be configured from the web console)
-- **Bilibili video search and audio playback** (built-in adapter and local audio cache; available subtitles can be displayed on the lyrics page)
-- **Web console** (Vue 3 frontend for search/queue/lyrics/settings)
-- **External integration API** (`/external/*` for search, queue, status, and playback history; see [API documentation](docs/API.md))
+- The `voice-service` primary client connection path supports TeamSpeak login, channel join, text messaging, and audio playback against **TS3 / TS6** servers (historical env var names remain `TSBOT_TS3_*`).
+- Configure TeamSpeak connections in Web system settings. Legacy `TSBOT_TS3_*` environment values are imported once when the corresponding database settings do not yet exist.
+- An optional legacy `ServerQuery` fallback remains only for old-style `client_description` updates; it is not the TS6 HTTP(S) Query interface.
+- You can enable direct simulated-client profile bio updates inside Web system settings.
 
-<details>
-<summary>More screenshots</summary>
+### Web Console & Fullscreen Player
 
-![TSBot screenshot 2](docs/2.png)
-![TSBot screenshot 3](docs/3.png)
-![TSBot screenshot 4](docs/4.png)
-![TSBot screenshot 5](docs/5.png)
+- **Queue & Four Playback Modes**: Pause/resume/skip, drag-and-drop queue reordering, and queue search. The player bar cycles through four playback modes via a **single cycling button** (In-Order, Shuffle, List Loop, Single Loop); in-order playback keeps the queue and stops at the end (API still preserves `repeat_mode=none` for scripts).
+- **Precision Volume & Output Audio Effects**: The volume bar supports dragging, arrow keys, and the mouse wheel (about 2% per notch) with animated number transitions and an accurate `0%` muted readout. Both the console player bar and fullscreen player provide matching frosted glass **Audio Effects** popovers (bass, reverb, stereo pan, stereo width, L/R channel swap) plus `Settings → Output effects`; admins can enable `audio_fx_admin_only` to lock FX edits.
+- **Fullscreen Player & Ambient Studio**: Five switchable layouts (**Split**, **Stage**, **Lyric Sweep**, **Vinyl**, **Cassette**) paired with custom WebGL1/Canvas2D dynamic backdrops (**Flow**, **Clear Sky**, **Aurora**, **Soft Mist**) and **Classic** blurred cover art, 24 presets, and OKLab album cover palette extraction (automatically falling back to presets when cross-origin pixels are blocked). Lyrics support bilingual translations and click-to-seek.
+- **16 Themes & Unified Console Layout**: 8 light and 8 dark WCAG-verified themes (`Light`, `Dark`, `Moss`, `Midnight`, `Lotus`, `Ember`, `Indigo`, `Harbor`, `Sakura`, `Opal`, `Jade`, `Peach`, `Tide`, `Orchid`, `Sunset`, `Midnight Bloom`), filterable `All / Light / Dark` theme cards with 3-column miniature previews, adaptive 4-bar waveform `BrandLogo`, docked desktop sidebar (`≥ 768px`), full-width bottom player bar, and aligned "My Music" table grids.
 
-</details>
+### Music Sources
 
-## Why TSBot (Pain Points and Goals)
+#### Netease Cloud Music (Optional, via `NeteaseCloudMusicApi`)
 
-This project aims to solve the "dependency hell" and maintainability issues of older setups.
-
-A common old stack looked like this:
-
-- `TS3AudioBot`
-- `NeteaseCloudMusicApi`
-- `TS3AudioBot-NetEaseCloudmusic-plugin`
-
-In practice, this stack often suffers from:
-
-- **Heavy coupling**: the three pieces are tightly bound by versions, interfaces, and runtime assumptions, making deployment and troubleshooting expensive.
-- **Hard API replacement/updates**: Netease-related APIs change frequently, and replacing/upgrading API logic can cascade into bot core or plugin code.
-- **Critical plugin disappearance**: if `TS3AudioBot-NetEaseCloudmusic-plugin` becomes unavailable, the whole chain breaks and can no longer be maintained.
-
-TSBot redraws those boundaries:
-
-- **Voice and business logic are decoupled**: `voice-service` only handles "connect to TeamSpeak + play audio", exposing a stable gRPC control surface.
-- **Netease is a replaceable dependency**: backend talks to an external `NeteaseCloudMusicApi` service configured in Web system settings; future replacements/upgrades are largely isolated in backend adapters.
-- **Maintainable and evolvable architecture**: frontend/backend/voice-service can iterate independently, reducing single-point breakage.
-
-The project has 3 components:
-
-- **backend/**: Python/FastAPI backend (queue/search/Netease + QQ Music integration/voice control)
-- **voice-service/**: Rust voice service (TeamSpeak connection + audio playback, exposes gRPC to backend)
-- **web/**: Vue 3 + Vite frontend (web console/player UI)
-
-More docs:
-
-- `HOWTOSTART.md` (deployment/run guide)
-- `LOGGING.md` (unified logging system)
-- `web/README.md` (frontend details)
-
-## System Requirements
-
-- **Linux** (Ubuntu 20.04+ recommended)
-- **Python**: 3.8+
-- **Node.js**: 16+
-- **Rust**: 1.70+ (for `voice-service`)
-
-Music source dependency notes:
-
-- **NeteaseCloudMusicApi** (required only for Netease features; self-hosted HTTP service)
-- **QQ Music** (built into backend; user playlists and more stable song URLs usually require an admin QQ Music cookie)
-
-## Architecture Overview
-
-```text
-   [web (Vue3)]  <--HTTP-->  [backend (FastAPI)]  <--gRPC-->  [voice-service (Rust)]  -->  TeamSpeak (TS3/TS6)
-                                 |
-                                 | HTTP
-                                 v
-                        [NeteaseCloudMusicApi]
-```
-
-## TeamSpeak / TS6 Support
-
-- The `voice-service` primary client connection path already supports TeamSpeak login, channel join, text messaging, and audio playback against TS3/TS6 servers.
-- Configure TeamSpeak connections in Web system settings. Historical `TSBOT_TS3_*` environment values are imported once when the corresponding database settings do not yet exist.
-- The code still contains an optional legacy `ServerQuery` fallback used only for old-style `client_description` updates; it is not the TS6 HTTP(S) Query interface.
-
-## Netease Support (Optional, via `NeteaseCloudMusicApi`)
-
-### TeamSpeak playlist commands
-
-- `playlist <keywords>` searches Netease playlists and shows up to five results.
-- `select <number>` adds a result from your latest search; results are scoped to your TeamSpeak user and expire after five minutes.
-- `playlist id:<ID>` adds a Netease playlist directly, without searching first; for example, `playlist id:123456789`. The ID must be a positive integer. The Chinese alias is `歌单 id:<ID>`.
-- A bare numeric argument, such as `playlist 123456789`, remains a keyword search. Direct ID import preserves your previous search results for subsequent `select` commands.
-- Both import paths use the same queue behavior: available tracks are added, and playback starts if the player is idle. Playlist visibility and playable tracks depend on the music account and upstream permissions.
-
-This project does **not** directly call Netease official APIs. Instead, it forwards through your own `NeteaseCloudMusicApi` deployment.
-
-- **NPM**: https://www.npmjs.com/package/NeteaseCloudMusicApi
-- **Docs**: https://neteasecloudmusicapi.js.org/#/
-
-After deployment, set the Netease API URL in Web system settings (for example, `http://127.0.0.1:3000/` for a source installation on the same host).
-
-Common deployment options (choose one, exact args follow upstream docs):
+This project does **not** directly call Netease official APIs; instead, it forwards through your self-hosted `NeteaseCloudMusicApi` service ([NPM](https://www.npmjs.com/package/NeteaseCloudMusicApi) · [Docs](https://neteasecloudmusicapi.js.org/#/)). Set its URL in Web system settings (for example `http://127.0.0.1:3000/` when running on the same host as `backend`):
 
 ```bash
 # Option A: start directly with npx
@@ -169,73 +188,146 @@ npx NeteaseCloudMusicApi@latest
 # docker run -d --name ncm-api -p 3000:3000 binaryify/neteasecloudmusicapi
 ```
 
-It is recommended to deploy this service where **backend can reach it** (same host `127.0.0.1:3000` or an internal network address).
+#### QQ Music (Built-in)
 
-## QQ Music Support (Built-in)
+- Search, track details, playlists, lyrics, album/artist/MV metadata, and stream resolution are built directly into the backend.
+- Play URLs and user playlists usually require an admin QQ Music cookie, configurable via QR login in the Web console or `/admin/qqmusic/*`.
 
-QQ Music support is provided directly by the backend; you do not need to deploy a separate QQ Music API service.
+#### Bilibili Audio (Built-in)
 
-- Search, song details, playlists, lyrics, album/artist/MV information are already exposed by backend endpoints.
-- Play URLs, user playlists, and other login-required features usually need an admin QQ Music cookie.
-- Admins can scan a QR code in the web console, or call `/admin/qqmusic/*` APIs to store/confirm the cookie.
+- Built-in video search, rich metadata display (creator, category, description, likes/favorites/coins, source URL), audio download, and local caching (defaults to 72 hours / 2 GiB cap, configurable in music settings alongside max duration limits).
+- **Audio Tiers & Risk-Control Fallback**: Uses WBI signing with automatic search fallback on `v_voucher` challenges; picks the highest available stream tier (**Hi-Res > Dolby > 192K > 132K > 64K**) when an admin cookie is present, falling back cleanly to anonymous access.
+- **Multi-P, Collections & Favorites**: Queues by `BV` / `av` / URL (including `?p=N`) with per-part identities (`NP` badge and part picker), plus bulk import of UGC collections and favorite folders (up to 100 items per import).
+- **3-Step Subtitle Resolution**: Logged-in player API (`/x/player/wbi/v2`) → anonymous danmaku view API (`/x/v2/dm/view` for AI subtitles without login) → optional Playwright Chromium fallback (disabled by default; installing Chromium is not required for search, playback, or multi-P).
 
-## Quick Start (Recommended)
+### TeamSpeak Chat Commands
+
+Commands accept Chinese or English and an optional `!` prefix. The Netease playlist commands below were reimplemented with isolation, expiration, and queue-state tests based on [PR #10](https://github.com/yichen11818/NeteaseTSBot/pull/10) (thanks `@yume2017cn`). See [Bilibili chat commands](docs/chat-bilibili.md) and [optional user levels](docs/levels.md) for extensions.
+
+| Chinese | English | Behavior |
+| --- | --- | --- |
+| `歌单 <关键词>` | `playlist <keywords>` | Search Netease playlists and list up to 5 matches; scoped per TS user for 5 minutes. |
+| `歌单 id:<ID>` | `playlist id:<ID>` | Import a Netease playlist directly by positive integer ID (`playlist id:123456789`). |
+| `选择 <编号>` | `select <number>` | Queue playable tracks from your latest playlist search and start playing if idle. |
+| `播放` | `play` | With no arguments, start playing the first track in the queue. |
+| `播放 <ID或关键词>` | `play <ID or keywords>` | Search and immediately play a matching Netease track. |
+| `清空` | `clear` | Clear the queue, stop current playback, cancel loading tracks, and reset shuffle history. |
+| `随机` / `随机播放` | `random` / `shuffle` | Switch to shuffle mode; starts a random queued track if idle. |
+| `顺序` / `顺序播放` | `order` | Switch back to in-order playback. |
+| `合集 <合集或视频链接>` | — | Import a Bilibili UGC collection (strips TS `[URL]` wrappers, checks multi-P first) and play track 1. |
+| `收藏夹 <收藏夹链接或 media_id>` | — | Import a public Bilibili favorites folder (up to 100 items, skips oversized tracks) and play track 1. |
+
+> Send `help`, `?`, `帮助`, `菜单`, or `指令` for full in-channel help. A bare numeric argument (e.g. `playlist 123456789`) remains a keyword search — use `id:` for direct ID import. Direct ID imports preserve your previous search results for subsequent `select` commands.
+
+## Multi-Server Deployment
+
+Run **multiple independent TeamSpeak bots from one Compose project and one Web console**:
+
+- Each server runs its own `backend` and `voice-service` with isolated queues, volumes, channels, music accounts, admin credentials, and persistent data; switch instances from the Web top bar (keyboard navigable, mobile & dark-theme ready).
+- Generated configs include health checks, restart-on-exit policies, and log rotation; the shared Web gateway starts independently of instance health so one unavailable bot never blocks the management UI.
+- Existing single-server startup scripts remain untouched. Full setup, legacy migration, and verification scope are in the [multi-server operations guide](HOWTOSTART.md#一个项目连接多个-teamspeak-服务器).
+
+```bash
+cp servers.example.json servers.json
+python scripts/multi_server.py --init-env
+# Review generated env files & docker-compose.multi.json, then build and start from source
+```
+
+## Architecture & Design
+
+```text
+   [web (Vue3)]  <--HTTP-->  [backend (FastAPI)]  <--gRPC-->  [voice-service (Rust)]  -->  TeamSpeak (TS3/TS6)
+                                 |
+                                 ├── HTTP (optional) --> [NeteaseCloudMusicApi]
+                                 └── Built-in       --> QQ Music / Bilibili
+```
+
+| Component | Stack | Responsibility |
+| --- | --- | --- |
+| `backend/` | Python · FastAPI | Queues, auth/RBAC, Netease/QQ/Bilibili adapters, audio cache, and `/external/*` API |
+| `voice-service/` | Rust · gRPC | TeamSpeak TS3/TS6 client connection, audio decoding/streaming, and chat commands |
+| `web/` | Vue 3 · Vite | Web console, theme gallery, fullscreen player, setup wizard, and server selector |
+
+<details>
+<summary>Why TSBot: Solving dependency coupling in legacy TS3AudioBot stacks</summary>
+
+Traditional stacks (`TS3AudioBot` + `NeteaseCloudMusicApi` + `TS3AudioBot-NetEaseCloudmusic-plugin`) frequently suffered from:
+
+1. **Heavy coupling** across tightly bound runtime versions and interfaces.
+2. **Hard API updates** whenever upstream Netease endpoints changed.
+3. **Critical plugin disappearance** when third-party plugins went unmaintained.
+
+TSBot decouples **voice streaming** (`voice-service` over gRPC) from **music adapters** (`backend`, treating `NeteaseCloudMusicApi` as a replaceable HTTP dependency) and **Web UI** (`web/`), allowing each layer to evolve independently.
+
+</details>
+
+### Documentation
+
+| Document | Topic |
+| --- | --- |
+| [HOWTOSTART.md](HOWTOSTART.md) | Full operations & deployment guide (source, Docker, multi-server, debugging) |
+| [LOGGING.md](LOGGING.md) | Unified logging & `log-viewer.sh` / `unified-logger.sh` |
+| [docs/API.md](docs/API.md) | Backend & `/external/*` HTTP API reference |
+| [docs/DEMO.md](docs/DEMO.md) | Offline demo build & GitHub Pages deployment |
+| [docs/MUSIC_QUALITY.md](docs/MUSIC_QUALITY.md) | Quality tiers & fallback behavior across Netease, QQ, and Bilibili |
+| [docs/PLAYBACK_RECOVERY.md](docs/PLAYBACK_RECOVERY.md) | Playback recovery & cooldown behavior |
+| [docs/chat-bilibili.md](docs/chat-bilibili.md) | Bilibili chat playback, multi-P, collections, and favorites |
+| [docs/levels.md](docs/levels.md) | Optional TeamSpeak user levels & permissions (PR #19) |
+| [web/README.md](web/README.md) | Frontend architecture, dev proxy, and build scripts |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines & starter tasks |
+
+<a id="quick-start-recommended"></a>
+
+## Source Installation & Local Development
+
+### System Requirements
+
+- **Linux** (Ubuntu 20.04+ recommended)
+- **Python**: `3.8+`
+- **Node.js**: `18+` (`20+` recommended)
+- **Rust**: `1.70+` (for `voice-service`)
+- **Music source dependencies**: `NeteaseCloudMusicApi` (only for Netease), QQ Music (built in; user playlists/stable URLs usually require an admin cookie), Playwright Chromium (optional fallback for Bilibili AI subtitles, disabled by default; install one-click in Web console or run `pip install -r backend/requirements-optional.txt && python -m playwright install chromium`).
 
 ### 1) Configure Environment Variables
-
-Copy the template and edit:
 
 ```bash
 cp tsbot.env.example tsbot.env
 ```
 
-For a new installation, set `TSBOT_COOKIE_KEY` to your own random key. Keep the same key when upgrading so stored credentials remain readable.
-
-The backend generates an initial password for `admin`, writes it to `logs/initial-admin-password.txt`, and requires a password change on first login. Configure TeamSpeak, music sources, platform logins, and external API tokens in the Web system settings, then apply the configuration. Saving settings alone does not apply them to running services.
-
-If you lose the admin password, run this on the server from the project root (using the backend environment created below):
+For a new installation, set `TSBOT_COOKIE_KEY` to your own random key (keep the same key across upgrades so encrypted credentials stay readable). On first launch, `backend` writes a one-time `admin` password to `logs/initial-admin-password.txt` and requires changing it on login. If you lose the admin password, run from the project root:
 
 ```bash
 backend/.venv/bin/python -m backend.admin_cli reset-password
 ```
 
-The environment file retains startup settings for the database, listening addresses, Web proxy, and development ports. Old `TSBOT_TS3_*` and music-source environment values are imported only when their database settings do not exist. `TSBOT_ADMIN_TOKEN` is a legacy one-time initialization input, not an ongoing admin API credential.
+<details>
+<summary>Expand configuration flow, uploads directory, and PCM prefetch details</summary>
+
+- **Save vs. Apply & Voice auto-restart**: Saving stages changes in SQLite; Applying merges staged changes and updates running services. When TeamSpeak, Voice, or bot avatar settings change, `voice-service` disconnects cleanly, restarts with the updated config version, and reports back to the Web UI (without Docker socket or systemd permissions).
+- **PCM prefetch limit (seconds)**: Configured under `System settings → Advanced → Services & logs` (default `5` seconds, integer `1–30`). It bounds decoded audio held ahead of playback on the bounded reader channel for every source without truncating long tracks or limiting quality; applying restarts Voice and interrupts active playback. `TSBOT_VOICE_PCM_BUFFER_SECONDS` seeds a new DB setting or configures standalone Voice (missing/non-integer/out-of-range values fall back to `5` seconds; unlimited buffering is not supported). Because the decoder/process carry their own overhead, this is not a total process-memory limit.
+- **Consolidated settings & uploads**: TeamSpeak connection/channel/identity/bio live in one category; Voice host/runtime live in one category; Netease, QQ, and Bilibili cookies live under `System settings → Music membership login` (`/cookie` redirects there). Web UI icons and bot avatars are uploaded directly via the browser into `uploads/` next to the SQLite database (`data/uploads/` in Docker Compose).
+- **Read-only startup env vars**: `TSBOT_WEB_HOST`, `TSBOT_WEB_PORT`, Web proxy targets, allowed hosts, and dev ports control process launch and are displayed read-only in settings. `TSBOT_ADMIN_TOKEN` is a legacy one-time initialization input, not an ongoing admin API credential.
+
+</details>
 
 ### 2) Install Dependencies
 
-Backend (Python):
-
 ```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
+# Backend (Python)
+cd backend && python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-# Optional: Bilibili AI-subtitle fallback (disabled by default, can also be
-# installed from the console with one click)
-# pip install -r requirements-optional.txt
-# python -m playwright install chromium
+# Optional: Bilibili AI-subtitle fallback
+# pip install -r requirements-optional.txt && python -m playwright install chromium
 cd ..
-```
 
-Frontend (Node):
+# Frontend (Node)
+cd web && npm install && cd ..
 
-```bash
-cd web
-npm install
-cd ..
-```
-
-Voice service (Rust):
-
-```bash
-# Install Rust if not installed
-# https://rustup.rs/
-
-# Build voice-service
+# Voice service (Rust — install via https://rustup.rs/)
 make voice-build
 ```
 
-You can also use the convenience targets added to the repository:
+You can also use the convenience Makefile targets:
 
 ```bash
 make backend-setup
@@ -243,56 +335,38 @@ make web-build
 make all
 ```
 
-### 3) Foreground Startup (production-style)
+### 3) Run Options
 
-Run in 3 terminals:
+- **Foreground startup (production-style, 3 terminals)**:
 
-```bash
-./run-voicemake.sh
-```
+  ```bash
+  ./run-voicemake.sh
+  ./run-backend.sh
+  ./run-web.sh
+  ```
 
-```bash
-./run-backend.sh
-```
+  Reads root `tsbot.env` automatically; `run-web.sh` builds the bundle and runs `vite preview` on `TSBOT_WEB_PORT` (default `8080`).
 
-```bash
-./run-web.sh
-```
+- **One-command background startup (`nohup`, recommended for remote servers)**:
 
-These scripts automatically read root `tsbot.env`. `run-web.sh` now builds the frontend bundle first, then serves it with `vite preview` on `TSBOT_WEB_PORT` (default `8080`).
+  ```bash
+  chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
+  ./nohup-start.sh   # launches voice/backend/web and writes logs to logs/
+  ./nohup-status.sh  # inspect ports and log paths
+  ./nohup-stop.sh    # stop all processes
+  ```
 
-### 4) One-Command Startup (`nohup`, recommended for remote servers)
+- **Local development (reload / Vite dev server, 3 terminals)**:
 
-```bash
-chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
+  ```bash
+  ./run-voicemake.sh
+  backend/.venv/bin/uvicorn backend.main:app --reload --reload-exclude "backend/_generated/*" --host 127.0.0.1 --port 8009
+  npm --prefix web run dev
+  ```
 
-# Start (launches voice/backend/web and writes logs to logs/)
-./nohup-start.sh
+  Local development serves `http://127.0.0.1:5173` and proxies `/api` to the backend.
 
-# Check status (ports + log paths)
-./nohup-status.sh
-
-# Stop
-./nohup-stop.sh
-```
-
-### 5) Local Development Startup (with reload / dev server)
-
-Run in 3 terminals:
-
-```bash
-./run-voicemake.sh
-```
-
-```bash
-backend/.venv/bin/uvicorn backend.main:app --reload --reload-exclude "backend/_generated/*" --host 127.0.0.1 --port 8009
-```
-
-```bash
-npm --prefix web run dev
-```
-
-Local development uses `http://127.0.0.1:5173` by default and proxies `/api` to the backend.
+---
 
 <p align="center">
   <b>🌟 推荐项目 / Related Project</b><br><br>
@@ -303,58 +377,49 @@ Local development uses `http://127.0.0.1:5173` by default and proxies `/api` to 
 
 ## Docker Deployment
 
-The repository now includes:
+The repository includes `docker-compose.yml`, `docker-compose.prebuilt.yml`, `Dockerfile.backend`, `Dockerfile.voice-service`, and `Dockerfile.web`.
 
-- `docker-compose.yml`
-- `docker-compose.prebuilt.yml`
-- `Dockerfile.backend`
-- `Dockerfile.voice-service`
-- `Dockerfile.web`
-
-### 1) Prepare env file
+### 1) Prepare Env File
 
 ```bash
 cp tsbot.env.example tsbot.env
 ```
 
-If your `NeteaseCloudMusicApi` runs on the host machine, set its URL to `http://host.docker.internal:3000/` in Web system settings after startup.
+If `NeteaseCloudMusicApi` runs on the Docker host, set its URL to `http://host.docker.internal:3000/` in Web system settings after startup.
 
-### 2) Build and run
+### 2) Build & Run Locally
 
 ```bash
 docker compose up -d --build
 ```
 
-### 3) Inspect
+> The built-in `backend` image omits Playwright Chromium by default for smaller size and faster builds. Enable it at runtime via one-click install under Bilibili settings (`PLAYWRIGHT_BROWSERS_PATH`), or bake it in with `--build-arg INSTALL_PLAYWRIGHT=1`.
+
+### 3) Inspect & Stop
 
 ```bash
 docker compose ps
 docker compose logs -f backend
 docker compose logs -f web
-```
-
-### 4) Stop
-
-```bash
 docker compose down
 ```
 
-Compose starts 3 services by default:
+Compose runs 3 services by default:
 
-- `voice-service` (`50051` inside the container network only; see [local debugging](HOWTOSTART.md#docker-运行))
-- `backend` (`8009`)
-- `web` (`8080`, Nginx serves the production frontend bundle and reverse-proxies `/api/*` to backend)
+| Service | Default Port | Notes |
+| --- | --- | --- |
+| `voice-service` | `50051` (container network only) | Rust voice client; host debugging steps in [HOWTOSTART.md](HOWTOSTART.md#docker-运行) |
+| `backend` | `8009` | Python / FastAPI backend |
+| `web` | `8080` | Nginx serves built Web assets and proxies `/api/*` to `backend` |
 
-### 5) Use published images directly (Docker Hub / GHCR)
-
-If you do not want to build locally, you can consume the prebuilt images published by GitHub Actions. The repository also ships `docker-compose.prebuilt.yml`, which pulls the official Docker Hub images by default:
+### 4) Use Published Images Directly (Docker Hub / GHCR)
 
 ```bash
 # Docker Hub (default latest)
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# Pin a release tag, for example v0.4.0
-TSBOT_IMAGE_TAG=v0.4.0 docker compose -f docker-compose.prebuilt.yml up -d
+# Pin a release tag, for example v1.2.0
+TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
 
 # Switch to GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
@@ -362,7 +427,7 @@ TSBOT_IMAGE_NAMESPACE=yichen11818 \
 docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
-Image naming format (the Docker Hub namespace is `yumi118`; the current GitHub Packages / GHCR owner is `yichen11818`; forks can override via env vars):
+Image naming format (default Docker Hub namespace is `yumi118`; current GHCR owner is `yichen11818`; forks can override via env vars):
 
 - `docker.io/<namespace>/neteasetsbot-backend:<tag>`
 - `docker.io/<namespace>/neteasetsbot-web:<tag>`
@@ -371,88 +436,70 @@ Image naming format (the Docker Hub namespace is `yumi118`; the current GitHub P
 - `ghcr.io/<owner>/neteasetsbot-web:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-voice-service:<tag>`
 
-Notes:
+> Notes: GitHub **Packages** only lists GHCR images; seeing **3 separate repositories** (`backend`, `web`, `voice-service`) is expected; GitHub **Releases** also ships `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` (from v1.0.0, containing tracked sources, multi-server tools, compiled Voice binary, and Web assets — see [HOWTOSTART.md](HOWTOSTART.md)).
 
-- GitHub **Packages** only shows GHCR packages, so it stays empty if you only push to Docker Hub.
-- Seeing **3 image repositories** is expected because the project publishes `backend`, `web`, and `voice-service` separately.
-- GitHub **Releases** also includes `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt`; those are downloadable bundles, not container images. From v1.0.0, bundles include all tracked sources, multi-server deployment tools, the compiled Voice binary and Web assets. See the operations guide for usage.
+## Default Ports & Logging
 
-## Default Ports
+| Service | Default Address | Env Var / Notes |
+| --- | --- | --- |
+| `voice-service` gRPC | `127.0.0.1:50051` | `TSBOT_VOICE_GRPC_ADDR` |
+| `backend` (API & OpenAPI) | `127.0.0.1:8009` | `TSBOT_PORT` · Docs at `http://127.0.0.1:8009/docs` |
+| `web` (Production / Docker) | `127.0.0.1:8080` | `TSBOT_WEB_PORT` |
+| `web` (Local Dev Server) | `127.0.0.1:5173` | `VITE_DEV_PORT` |
 
-- **voice-service gRPC**: `127.0.0.1:50051`
-- **backend**: `127.0.0.1:8009` (`TSBOT_PORT`)
-- **web (production / Docker / run-web.sh)**: `127.0.0.1:8080` (`TSBOT_WEB_PORT`)
-- **web (local dev server)**: `127.0.0.1:5173` (`VITE_DEV_PORT`)
+Logs are written to `logs/backend.log`, `logs/voice.log`, and `logs/web.log` by default. See [LOGGING.md](LOGGING.md) (`scripts/log-viewer.sh` / `scripts/unified-logger.sh`).
 
-Backend OpenAPI docs:
+## External API Token
 
-- `http://127.0.0.1:8009/docs`
+Expose stable backend endpoints to external scripts, dashboards, or bots by configuring one or more tokens in the Web console's **External API** settings (`TSBOT_API_TOKEN` / `TSBOT_API_TOKENS`). Once enabled, `/external/*` accepts either header (see [docs/API.md](docs/API.md)):
+
+- `Authorization: Bearer <token>`
+- `x-api-token: <token>`
+
+Recommended `/external/*` endpoints:
+
+- `/external/status`: read current playback state and queue preview
+- `/external/search`: unified search across `netease` / `qqmusic` / `bilibili`
+- `/external/queue`: enqueue by track ID or search keywords
+- `/external/history`: read recently played tracks
+- `/external/history/{history_id}/replay`: re-queue or play a track from history
 
 ## Platform Login State (Netease / QQ Music / Bilibili)
 
-Use **System settings → Music membership login** to manage platform logins. Cookies are encrypted in the database. The old `/cookie` page redirects to this settings section.
+Manage platform authorizations centrally under **System settings → Music membership login** (the old `/cookie` URL redirects here). Admin credentials are encrypted in `tsbot.db` using `TSBOT_COOKIE_KEY`. Direct admin API clients authenticate through `/auth/login`, retain the admin session, and send the session CSRF token on state-changing requests.
 
-### Bilibili
-
-The built-in adapter supports video search and audio playback, with local audio caching. Administrator login is available through QR code or manual cookie entry. With a cookie, the player API returns AI subtitle tracks directly. The Chromium fallback is optional and off by default: it only renders the page when the player API returns no tracks, and can be installed from the same card. The backend Docker image no longer bundles Chromium; build with `--build-arg INSTALL_PLAYWRIGHT=1` to bake it in.
-
+<details>
+<summary>Expand Netease, QQ Music, and Bilibili credential details & admin endpoints</summary>
 
 ### Netease Cookie
 
-Personal account cookies are stored in the browser and scoped to each server in multi-server mode. The account page and liked songs use the same storage entry point. Legacy global cookies migrate once; existing scoped credentials take precedence, and reading, replacing or clearing an account retires stale global credentials so another server cannot inherit them.
-
-Liked songs can be searched by title, artist or album and sorted by original order, newest addition or name. The complete collection is fetched before showing the first 200 songs; scrolling reveals another 200. Search and sorting cover the entire fetched collection. Old paginated caches are reloaded; Refresh forces an update. Tracks without an upstream addition timestamp sort last, and detail or timestamp request failures are shown explicitly. Large collections may take longer on first load. The server selector supports keyboard navigation, narrow screens and dark mode.
-
-For `auto` quality, a `-460` risk-control response triggers one standard-quality attempt, then a legacy endpoint attempt at 320000 bps only if standard is also blocked. Explicit quality selections do not downgrade automatically; unrelated upstream errors retain accurate diagnostics. See [provider quality behavior](docs/MUSIC_QUALITY.md).
-
-Backend encrypts and stores the "admin Netease cookie" in database (`tsbot.db`) for:
-
-- getting more stable song URLs (avoid anonymous restrictions on some endpoints)
-- accessing features requiring login state (playlists, likes, etc.)
-
-The Web console handles administrator authentication through `/auth/login`. Direct API clients must retain the admin session and include the session CSRF token on state-changing requests. Admin APIs include:
-
-- `POST /admin/cookie`: store cookie
-- `GET /admin/status`: check if cookie exists
-- `GET /admin/account`: verify cookie validity
-
-The frontend also provides a setup UI (see `web/README.md`).
+- **Per-server browser isolation & liked songs**: Personal account cookies live in the browser and are scoped per server in multi-server mode (shared between Account and Liked Songs; legacy global cookies migrate once and retire on read/replace/clear). Liked songs support search by title, artist, or album and sorting by original order, newest addition, or title; 200 tracks render initially with incremental loading while search/sort cover the full fetched collection (missing addition timestamps sort last, explicit failure notices, Refresh forces reload).
+- **Risk-control quality fallback**: For `auto` quality, `-460` triggers a standard-quality retry and then a legacy `320000 bps` endpoint attempt only if needed; explicit quality choices do not auto-downgrade. See [docs/MUSIC_QUALITY.md](docs/MUSIC_QUALITY.md).
+- **Admin endpoints**: `POST /admin/cookie`, `GET /admin/status`, `GET /admin/account`, `GET /admin/qr/*` (also configurable via the Web setup UI; see `web/README.md`).
 
 ### QQ Music Cookie
 
-Backend also encrypts and stores the "admin QQ Music cookie" in database (`tsbot.db`) for:
+- Encrypts admin QQ Music cookies in `tsbot.db` for stable play URLs and user playlists.
+- Supports in-console QR login and `GET /admin/qqmusic/status`, `POST /admin/qqmusic/cookie`, `POST /admin/qqmusic/qr/confirm`.
 
-- getting more stable QQ Music play URLs
-- accessing login-required features such as user playlists and account info
+### Bilibili Cookie
 
-The Web console handles administrator authentication through `/auth/login`. Direct API clients must retain the admin session and include the session CSRF token on state-changing requests. Admin APIs include:
+- Supports QR login, manual cookie entry, and live validity checking. With a cookie, the player API returns AI subtitle tracks and member audio tiers directly.
+- Optional Chromium fallback stays disabled by default and can be downloaded from the same card when needed.
 
-- `GET /admin/qqmusic/status`: check if cookie exists
-- `POST /admin/qqmusic/cookie`: store cookie manually
-- `POST /admin/qqmusic/qr/confirm`: confirm QR login from the web UI and persist the cookie
-
-The web console includes a QQ Music QR login flow.
-
-## Logging
-
-Logs are written to `logs/` by default:
-
-- `logs/backend.log`
-- `logs/voice.log`
-- `logs/web.log`
-
-See `LOGGING.md` for details (`scripts/log-viewer.sh` / `scripts/unified-logger.sh`).
+</details>
 
 ## Project Structure
 
 ```text
 .
 ├── backend/         # FastAPI backend
-├── web/             # Vue3 frontend
+├── web/             # Vue 3 frontend
 ├── voice-service/   # Rust voice service (gRPC + TeamSpeak)
 ├── proto/           # gRPC proto definitions
-├── data/            # runtime data/config (e.g. config.json)
-├── logs/            # runtime logs (created by startup scripts)
+├── data/            # SQLite database and uploaded images (uploads/)
+├── logs/            # Runtime logs (created by startup scripts)
+├── docs/            # Documentation, release notes, and screenshots
 ├── HOWTOSTART.md
 ├── LOGGING.md
 └── tsbot.env.example
@@ -460,30 +507,24 @@ See `LOGGING.md` for details (`scripts/log-viewer.sh` / `scripts/unified-logger.
 
 ## FAQ
 
-- **Is the web port 5173 or 8080?**
-  - `5173` is the local Vite dev server (`npm --prefix web run dev` / `VITE_DEV_PORT`)
-  - `8080` is the production foreground and Docker default (`run-web.sh` / `nohup-start.sh` / `TSBOT_WEB_PORT`)
-
-- **Frontend request errors / cannot reach backend?**
-  - Recommended default is `VITE_API_BASE=/api`, which is reverse-proxied by dev server / preview / Docker Nginx to backend
-  - If you do not use same-origin proxying, set `VITE_API_BASE` explicitly or point `TSBOT_WEB_API_PROXY_TARGET` at the backend
-
-- **Seeing a Vite host security error when accessing via domain?**
-  - That is Vite host validation working as designed.
-  - Set `TSBOT_WEB_ALLOWED_HOSTS="dev.example.com,.example.com"` in `tsbot.env` and only whitelist the domains you really need.
-
-- **Backend cannot reach voice-service?**
-  - Check `TSBOT_VOICE_GRPC_ADDR` is `127.0.0.1:50051`
-  - Ensure `make voice-run` or `run-voicemake.sh` is running
-
+- **Is the Web port 5173 or 8080?**
+  `5173` is the local Vite dev server (`npm --prefix web run dev` / `VITE_DEV_PORT`); `8080` is the production foreground and Docker default (`run-web.sh` / `nohup-start.sh` / `TSBOT_WEB_PORT`).
+- **Frontend request errors or cannot reach backend?**
+  Use the default `VITE_API_BASE=/api`, proxied by Vite dev/preview or Docker Nginx to `backend`. Otherwise set `VITE_API_BASE` or `TSBOT_WEB_API_PROXY_TARGET`.
+- **Vite host security error when accessing via domain?**
+  Whitelist only required domains in `tsbot.env` via `TSBOT_WEB_ALLOWED_HOSTS="dev.example.com,.example.com"`.
+- **Backend cannot reach `voice-service`?**
+  Verify `TSBOT_VOICE_GRPC_ADDR` is `127.0.0.1:50051` and ensure `make voice-run` or `run-voicemake.sh` is running.
 - **Is TS6 fully supported?**
-  - The primary client connection supports TS6. Configure it in Web system settings; historical `TSBOT_TS3_*` environment values are imported once for migration.
-  - Legacy `TSBOT_TS3_SERVERQUERY_*` settings still map to the old ServerQuery fallback, not TS6 HTTP(S) Query.
+  Primary client connections support TS6 via Web system settings (`TSBOT_TS3_*` env vars remain for initial migration only). Legacy `TSBOT_TS3_SERVERQUERY_*` remains an old ServerQuery fallback, not TS6 HTTP(S) Query.
 
 ## Contributors and Thanks
 
-Thank you to everyone who has contributed code, documentation, proposals, bug reports, and testing in real deployments.
-The acknowledgments below are based on commit, pull request, and issue history. Unmerged proposals are appreciated too; follow the linked PRs for their implementation status.
+Deployment reports, reproducible bug reports, documentation, translations, and code are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and its starter tasks — you can work on one component at a time without mastering Python, Vue, and Rust all at once.
+
+If TSBot helps you, consider starring the repository; use GitHub **Watch → Custom → Releases** for release notifications.
+
+Thank you to everyone who has contributed code, docs, proposals, bug reports, and real-world verification (unmerged proposals are appreciated too; see linked PRs for status):
 
 ### Code and Maintenance
 
@@ -493,7 +534,7 @@ The acknowledgments below are based on commit, pull request, and issue history. 
 | [@BreadAira](https://github.com/BreadAira) | Fixes for Netease cookie parsing, Bilibili covers, shared audio files and Chromium in Docker deployments ([PR #9](https://github.com/yichen11818/NeteaseTSBot/pull/9), [Issue #8](https://github.com/yichen11818/NeteaseTSBot/issues/8)). |
 | [@Marius128](https://github.com/Marius128) | Optional TeamSpeak user levels, Bilibili chat playback commands, and accompanying documentation and tests ([PR #19](https://github.com/yichen11818/NeteaseTSBot/pull/19)). |
 | [@nitonitori](https://github.com/nitonitori) | Netease automatic quality fallback on risk-control errors, direct playlist ID imports, configurable playback recovery and cooldown, separate Netease and QQ Music quality defaults, configurable PCM prefetch with backpressure, and the backend Playwright image build fix ([PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22), [#23](https://github.com/yichen11818/NeteaseTSBot/pull/23), [#26](https://github.com/yichen11818/NeteaseTSBot/pull/26), [#27](https://github.com/yichen11818/NeteaseTSBot/pull/27), [#29](https://github.com/yichen11818/NeteaseTSBot/pull/29), [#31](https://github.com/yichen11818/NeteaseTSBot/pull/31), all merged). Thank you for the accompanying documentation, regression tests, and fixes addressing review findings. |
-| [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | Per-server personal Netease cookie isolation, legacy bitrate fallback after automatic quality risk-control failures, multi-server health checks, restart policies and log rotation, liked-song search/sorting/incremental display, and server selector improvements ([PR #32](https://github.com/yichen11818/NeteaseTSBot/pull/32), [#33](https://github.com/yichen11818/NeteaseTSBot/pull/33), [#34](https://github.com/yichen11818/NeteaseTSBot/pull/34), [#35](https://github.com/yichen11818/NeteaseTSBot/pull/35), all merged). Thank you for improving multi-server operation and maintenance. |
+| [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | Per-server personal Netease cookie isolation, legacy bitrate fallback after automatic quality risk-control failures, multi-server health checks, restart policies and log rotation, liked-song search/sorting/incremental display, server selector improvements, and volume bar styling with mouse-wheel volume control ([PR #32](https://github.com/yichen11818/NeteaseTSBot/pull/32), [#33](https://github.com/yichen11818/NeteaseTSBot/pull/33), [#34](https://github.com/yichen11818/NeteaseTSBot/pull/34), [#35](https://github.com/yichen11818/NeteaseTSBot/pull/35), [#40](https://github.com/yichen11818/NeteaseTSBot/pull/40), all merged). Thank you for improving multi-server operation and frontend UX. |
 
 ### Proposals, Reports, and Verification
 
@@ -511,4 +552,4 @@ Thanks also to everyone who tries, discusses, and shares the project. See [CONTR
 
 ## License
 
-See `LICENSE`.
+[MIT License](LICENSE)

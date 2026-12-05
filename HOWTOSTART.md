@@ -6,7 +6,7 @@ TSBot 是一个基于 TeamSpeak 的音乐机器人，包含 Python 后端、Vue 
 
 - **操作系统**: Linux（推荐 Ubuntu 20.04+）或 Windows 10/11（推荐 PowerShell 7+）
 - **Python**: 3.8+
-- **Node.js**: 16+
+- **Node.js**: 18+（推荐 20+）
 - **CMake**: 3.16+
 - **Rust**: 1.70+（推荐，默认语音服务实现）
 - **TeamSpeak 3 Client SDK**：仅旧版 C++ 语音服务路径需要；默认 Rust `voice-service` 不依赖它
@@ -252,8 +252,8 @@ docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml 
 # Docker Hub（默认 latest）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 固定版本，例如 v0.4.0
-TSBOT_IMAGE_TAG=v0.4.0 docker compose -f docker-compose.prebuilt.yml up -d
+# 固定版本，例如 v1.2.0
+TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 改用 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
