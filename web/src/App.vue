@@ -2,29 +2,30 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MusicPlayer from './components/MusicPlayer.vue'
+import BrandLogo from './components/BrandLogo.vue'
 import ServerSelector from './components/ServerSelector.vue'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
 import { DEMO_MODE } from './demoMode'
 import { PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { 
-  Home, 
-  Music,
-  Search, 
+  Bookmark,
+  Clock, 
+  Compass,
+  Github,
   Heart, 
   ListMusic, 
-  Clock, 
-  Settings,
-  Palette,
-  Github,
   Menu,
+  Palette,
+  Search, 
+  Settings,
   X
 } from 'lucide-vue-next'
 
 defineProps<{ servers: readonly ServerEntry[] }>()
 const selectedServer = currentServerId()
 const sidebarOpen = ref(false)
-const desktopQuery = window.matchMedia('(min-width: 1024px)')
+const desktopQuery = window.matchMedia('(min-width: 768px)')
 const isDesktop = ref(desktopQuery.matches)
 function syncDesktop(event: MediaQueryListEvent) { isDesktop.value = event.matches }
 onMounted(() => desktopQuery.addEventListener('change', syncDesktop))
@@ -49,7 +50,7 @@ function toggleSidebar() {
     </div>
     <RouterView v-if="isAuthRoute" />
     <template v-if="isLyricsRoute">
-      <div v-if="DEMO_MODE" class="pointer-events-none fixed top-3 right-4 z-50 rounded-full bg-black/50 px-3 py-1 text-xs text-white">在线体验 · 不播放真实音频</div>
+      <div v-if="DEMO_MODE" class="pointer-events-none fixed left-1/2 top-[18px] z-50 max-w-[calc(100vw-11.5rem)] -translate-x-1/2 truncate rounded-full bg-black/45 px-3 py-1 text-[11px] font-medium text-white/95 shadow-sm backdrop-blur-md sm:px-3.5 sm:text-xs md:top-5">在线体验 · 不播放真实音频</div>
       <div class="h-full relative z-0">
         <RouterView v-slot="{ Component, route: currentRoute }">
           <Transition name="route-shell" mode="out-in">
@@ -65,7 +66,7 @@ function toggleSidebar() {
       <!-- Mobile sidebar backdrop -->
       <div 
         v-if="sidebarOpen" 
-        class="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+        class="fixed inset-x-0 top-0 bottom-20 bg-black bg-opacity-50 z-[55] md:hidden"
         @click="toggleSidebar"
       ></div>
       
@@ -74,39 +75,37 @@ function toggleSidebar() {
         :inert="!isDesktop && !sidebarOpen"
         :aria-hidden="!isDesktop && !sidebarOpen"
         :class="[
-          'theme-sidebar-shell fixed top-0 left-0 h-full w-64 bg-white/95 backdrop-blur-sm border-r border-gray-200 z-50 transform transition-transform duration-300 ease-out shadow-[4px_0_24px_rgba(0,0,0,0.02)]',
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          'theme-sidebar-shell fixed top-0 bottom-20 left-0 w-56 lg:w-64 bg-white/95 backdrop-blur-sm border-r border-gray-200 z-[60] md:z-40 transform transition-transform duration-300 ease-out shadow-[4px_0_24px_rgba(0,0,0,0.02)]',
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         ]"
       >
         <div class="flex flex-col h-full">
           <!-- Logo/Brand -->
-          <div class="flex items-center justify-between px-6 py-5 border-b border-gray-100">
-            <div class="flex items-center gap-3">
-              <div class="w-8 h-8 bg-gradient-to-tr from-blue-600 to-indigo-500 rounded-lg flex items-center justify-center text-white shadow-md shadow-blue-200">
-                <Music :size="18" fill="currentColor" />
-              </div>
-              <h1 class="text-lg font-bold text-gray-900 tracking-tight">{{ appName }}</h1>
+          <div class="flex h-16 flex-shrink-0 items-center justify-between border-b border-gray-200 px-5">
+            <div class="flex min-w-0 items-center gap-3">
+              <BrandLogo :size="34" />
+              <h1 class="truncate text-[16px] font-bold text-gray-900 tracking-tight">{{ appName }}</h1>
             </div>
             <button 
               @click="toggleSidebar"
               aria-label="关闭导航"
-              class="lg:hidden p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+              class="md:hidden p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
             >
               <X :size="20" />
             </button>
           </div>
           
           <!-- Navigation -->
-          <nav class="flex-1 px-4 py-6 overflow-y-auto scrollbar-thin">
-            <div class="space-y-1.5">
-              <div class="px-3 text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 mt-1">发现</div>
+          <nav class="flex-1 px-3.5 py-5 overflow-y-auto scrollbar-thin">
+            <div class="space-y-1">
+              <div class="px-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2 mt-0.5">发现</div>
               
               <RouterLink 
                 to="/search" 
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <Search :size="20" />
+                <Search :size="19" />
                 <span>搜索</span>
               </RouterLink>
               
@@ -115,20 +114,20 @@ function toggleSidebar() {
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <ListMusic :size="20" />
+                <Compass :size="19" />
                 <span>歌单广场</span>
               </RouterLink>
             </div>
             
-            <div class="space-y-1.5 mt-8">
-              <div class="px-3 text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">我的音乐</div>
+            <div class="space-y-1 mt-7">
+              <div class="px-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">我的音乐</div>
               
               <RouterLink 
                 to="/queue" 
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <ListMusic :size="20" />
+                <ListMusic :size="19" />
                 <span>播放队列</span>
               </RouterLink>
               
@@ -137,7 +136,7 @@ function toggleSidebar() {
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <Heart :size="20" />
+                <Heart :size="19" />
                 <span>我喜欢的</span>
               </RouterLink>
 
@@ -146,7 +145,7 @@ function toggleSidebar() {
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <Heart :size="20" />
+                <Bookmark :size="19" />
                 <span>本地收藏</span>
               </RouterLink>
               
@@ -155,35 +154,23 @@ function toggleSidebar() {
                 class="nav-item"
                 active-class="nav-item-active"
               >
-                <Clock :size="20" />
+                <Clock :size="19" />
                 <span>最近播放</span>
               </RouterLink>
             </div>
           </nav>
-          
-          <!-- User/Settings Footer -->
-          <div class="theme-sidebar-footer p-4 border-t border-gray-100 bg-gray-50/50">
-            <RouterLink 
-              to="/settings"
-              class="nav-item"
-              active-class="nav-item-active"
-            >
-              <Settings :size="20" />
-              <span>设置</span>
-            </RouterLink>
-          </div>
         </div>
       </aside>
       
       <!-- Main content -->
-      <div class="lg:ml-64 flex flex-col h-[100dvh] pb-24">
+      <div class="md:ml-56 lg:ml-64 flex flex-col h-[100dvh] pb-20">
         <!-- Top bar -->
-        <header class="theme-topbar-shell relative z-40 bg-white border-b border-gray-200 px-4 md:px-6 py-3 md:py-4 flex-shrink-0 flex items-center justify-between">
+        <header class="theme-topbar-shell relative z-40 flex h-16 flex-shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 md:px-6">
           <div class="flex items-center gap-4">
             <button 
               @click="toggleSidebar"
               aria-label="打开导航"
-              class="lg:hidden p-2 text-gray-500 hover:text-gray-700 -ml-2"
+              class="md:hidden p-2 text-gray-500 hover:text-gray-700 -ml-2"
             >
               <Menu :size="20" />
             </button>
@@ -204,6 +191,7 @@ function toggleSidebar() {
             <RouterLink
               to="/themes"
               class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              active-class="theme-toolbar-btn-active"
               title="主题"
               aria-label="主题"
             >
@@ -212,7 +200,9 @@ function toggleSidebar() {
             <RouterLink
               to="/settings"
               class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              active-class="theme-toolbar-btn-active"
               title="设置"
+              aria-label="设置"
             >
               <Settings :size="20" />
             </RouterLink>

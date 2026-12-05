@@ -107,50 +107,54 @@ onUnmounted(() => {
 
 <template>
   <div class="h-full flex flex-col bg-gray-50">
-    <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 shadow-sm">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-4">
-          <h1 class="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2 whitespace-nowrap">
-            <Heart :size="28" class="text-red-500" fill="currentColor" />
-            我的喜欢
-          </h1>
-          <span class="text-sm text-gray-500 hidden md:inline-block border-l border-gray-200 pl-4 h-5 leading-5">
-            显示您在网易云音乐中收藏的歌曲
-          </span>
+    <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 transition-colors">
+      <div class="max-w-6xl mx-auto">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
+              <Heart :size="18" />
+            </div>
+            <div class="flex items-center gap-3 min-w-0">
+              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">我的喜欢</h1>
+              <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
+                显示您在网易云音乐中收藏的歌曲
+              </span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <LikesSortSelector :model-value="sortMode" @update:model-value="selectSort" />
+            <button
+              @click="() => load(true)"
+              aria-label="刷新"
+              :disabled="loading"
+              class="btn-secondary text-sm py-1.5 px-3"
+            >
+              <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
+              <span class="hidden sm:inline">刷新</span>
+            </button>
+          </div>
         </div>
-        <div class="flex items-center gap-2">
-          <LikesSortSelector :model-value="sortMode" @update:model-value="selectSort" />
-          <button
-            @click="() => load(true)"
-            aria-label="刷新"
-            :disabled="loading"
-            class="btn-secondary text-sm py-1.5 px-3"
-          >
-            <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-            <span class="hidden sm:inline">刷新</span>
-          </button>
-        </div>
-      </div>
 
-      <div class="relative mt-3">
-        <Search :size="18" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          aria-label="搜索我的喜欢"
-          placeholder="在我喜欢中搜索..."
-          class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-red-300 focus:ring-2 focus:ring-red-100 rounded-lg text-sm transition-all duration-200 outline-none"
-        />
+        <div class="relative mt-3">
+          <Search :size="17" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            aria-label="搜索我的喜欢"
+            placeholder="在我喜欢中搜索..."
+            class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-lg text-sm transition-all duration-200 outline-none"
+          />
+        </div>
       </div>
     </div>
 
     <div
-      class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin"
+      class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin"
       @scroll.passive="handleScroll"
     >
       <div v-if="loading && (!likes || !likes.songs)" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
-          <div class="animate-spin rounded-full h-8 w-8 border-2 border-red-500 border-t-transparent"></div>
+          <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
           <div class="text-sm text-gray-500 font-medium">加载收藏中...</div>
         </div>
       </div>
@@ -167,114 +171,120 @@ onUnmounted(() => {
       </div>
 
       <div v-else-if="likes && (!likes.songs || likes.songs.length === 0)" class="empty-state">
-        <div class="w-20 h-20 bg-red-50 rounded-2xl flex items-center justify-center mb-6 text-red-500 shadow-sm">
-          <Heart :size="40" fill="currentColor" />
+        <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-5 text-blue-600 border border-blue-200">
+          <Heart :size="30" />
         </div>
-        <div class="text-gray-900 text-xl font-bold mb-2">暂无收藏歌曲</div>
-        <div class="text-gray-500">去搜索页面发现更多音乐吧</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">暂无收藏歌曲</div>
+        <div class="text-sm text-gray-500">去搜索页面发现更多音乐吧</div>
       </div>
 
       <div v-else-if="likes?.songs && visibleSongs.length === 0" class="empty-state">
-        <div class="w-20 h-20 bg-gray-50 rounded-2xl flex items-center justify-center mb-6 text-gray-300 shadow-sm">
-          <Search :size="40" />
+        <div class="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mb-5 text-gray-400">
+          <Search :size="30" />
         </div>
-        <div class="text-gray-900 text-xl font-bold mb-2">没有找到匹配的收藏歌曲</div>
-        <div class="text-gray-500">换个关键词试试</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">没有找到匹配的收藏歌曲</div>
+        <div class="text-sm text-gray-500">换个关键词试试</div>
       </div>
 
       <div v-else-if="likes?.songs" class="max-w-6xl mx-auto space-y-4 fade-in">
-        <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <table class="w-full text-left border-collapse">
-            <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
-              <tr>
-                <th class="px-3 md:px-6 py-4 font-medium w-16">#</th>
-                <th class="px-3 md:px-6 py-4 font-medium">标题</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden md:table-cell">歌手</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden lg:table-cell">专辑</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24 text-right">时长</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24"></th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50">
-              <tr
-                v-for="(song, index) in visibleSongs"
-                :key="song.id"
-                class="group hover:bg-red-50/30 transition-colors duration-200"
-              >
-                <td class="hidden md:table-cell px-3 md:px-6 py-3 md:py-4 text-sm text-gray-400 text-center font-medium group-hover:text-red-600 w-10 md:w-16">
-                  {{ Number(index) + 1 }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4">
-                  <div class="flex items-center gap-3 md:gap-4">
-                    <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm">
-                      <img
-                        v-if="song.al?.picUrl"
-                        :src="song.al.picUrl + '?param=100y100'"
-                        :alt="song.name"
-                        class="w-full h-full object-cover"
-                      />
-                      <div v-else class="w-full h-full bg-gradient-to-br from-red-400 to-pink-500 flex items-center justify-center">
-                        <Music :size="16" class="text-white/50" />
-                      </div>
-                      <div
-                        class="absolute inset-0 bg-black/10 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
-                        @click="playTrack(song)"
-                      >
-                        <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
-                      </div>
-                    </div>
+        <div class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
+            <span class="text-center">#</span>
+            <span>标题</span>
+            <span>歌手</span>
+            <span>专辑</span>
+            <span class="text-right">时长</span>
+            <span class="text-right">操作</span>
+          </div>
 
-                    <div class="min-w-0">
-                      <div class="font-semibold text-gray-900 line-clamp-1 text-sm group-hover:text-red-600 transition-colors">{{ song.name }}</div>
-                      <div class="text-xs text-gray-500 md:hidden line-clamp-1 mt-0.5">
-                        {{ (song.ar || []).map((a: any) => a.name).join(', ') }}
-                      </div>
-                    </div>
+          <div class="divide-y divide-gray-100">
+            <div
+              v-for="(song, index) in visibleSongs"
+              :key="song.id"
+              class="grid music-grid-std group px-4 py-2.5 music-list-row"
+            >
+              <div class="music-list-index hidden lg:block text-center text-xs text-gray-400 font-mono tabular-nums font-medium">
+                {{ Number(index) + 1 }}
+              </div>
+
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm">
+                  <img
+                    v-if="song.al?.picUrl"
+                    referrerpolicy="no-referrer"
+                    :src="song.al.picUrl + '?param=100y100'"
+                    :alt="song.name"
+                    class="w-full h-full object-cover"
+                  />
+                  <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                    <Music :size="16" class="opacity-80" />
                   </div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-600 hidden md:table-cell">
-                  <div class="truncate max-w-[150px]">{{ (song.ar || []).map((a: any) => a.name).join(', ') }}</div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-500 hidden lg:table-cell">
-                  <div class="truncate max-w-[150px]">{{ song.al?.name }}</div>
-                </td>
-                <td class="hidden sm:table-cell px-3 md:px-6 py-3 md:py-4 text-right text-sm text-gray-400 font-mono tabular-nums">
-                  {{ formatDuration(song.dt) }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right">
-                  <div class="flex items-center justify-end gap-2 md:opacity-0 group-hover:opacity-100 transition-all duration-200 md:transform md:translate-x-2 group-hover:translate-x-0">
-                    <button
-                      @click="addToQueue(song)"
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="添加到队列"
-                    >
-                      <Plus :size="18" />
-                    </button>
-
-                    <button
-                      @click="playTrack(song)"
-                      class="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                      title="立即播放"
-                    >
-                      <Play :size="18" />
-                    </button>
-
-                    <button
-                      @click="toggleLocalFavorite(song)"
-                      :class="isLocalFavorite(song) ? 'text-red-500 bg-red-50' : 'text-gray-400 hover:text-red-600 hover:bg-red-50'"
-                      class="p-2 rounded-lg transition-colors"
-                      :title="isLocalFavorite(song) ? '取消本地收藏' : '本地收藏'"
-                    >
-                      <Heart :size="18" :fill="isLocalFavorite(song) ? 'currentColor' : 'none'" />
-                    </button>
+                  <div
+                    class="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                    @click="playTrack(song)"
+                  >
+                    <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="music-list-title font-semibold text-gray-900 truncate text-sm transition-colors" :title="song.name">
+                    {{ song.name }}
+                  </div>
+                  <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
+                    {{ (song.ar || []).map((a: any) => a.name).join(', ') }}
+                  </div>
+                </div>
+              </div>
+
+              <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="(song.ar || []).map((a: any) => a.name).join(', ')">
+                {{ (song.ar || []).map((a: any) => a.name).join(', ') }}
+              </div>
+
+              <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="song.al?.name">
+                {{ song.al?.name || '—' }}
+              </div>
+
+              <div class="hidden lg:block text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+                {{ formatDuration(song.dt) }}
+              </div>
+
+              <div class="flex items-center justify-end gap-1">
+                <button
+                  type="button"
+                  @click="addToQueue(song)"
+                  class="music-list-action"
+                  title="添加到队列"
+                >
+                  <Plus :size="16" />
+                </button>
+
+                <button
+                  type="button"
+                  @click="playTrack(song)"
+                  class="music-list-action"
+                  title="立即播放"
+                >
+                  <Play :size="16" />
+                </button>
+
+                <button
+                  type="button"
+                  @click="toggleLocalFavorite(song)"
+                  :class="[
+                    'music-list-action',
+                    isLocalFavorite(song) ? 'music-list-action--liked' : ''
+                  ]"
+                  :title="isLocalFavorite(song) ? '取消本地收藏' : '本地收藏'"
+                >
+                  <Heart :size="16" :fill="isLocalFavorite(song) ? 'currentColor' : 'none'" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="flex items-center justify-center py-6">
+        <div class="flex items-center justify-center py-4">
           <div v-if="hasMore" class="flex items-center gap-2 text-xs text-gray-400">
             <RefreshCw :size="14" :class="{ 'animate-spin': loadingMore }" />
             <span>{{ loadingMore ? '正在加载更多...' : '继续下拉加载更多' }}</span>

@@ -1,57 +1,67 @@
 <template>
   <div class="h-full flex flex-col bg-gray-50">
     <!-- Header -->
-    <div class="bg-white/80 backdrop-blur-md border-b border-gray-200 px-4 md:px-6 py-3 md:py-4 sticky top-0 z-20 shadow-sm transition-all duration-300">
-      <div class="flex items-center justify-between mb-4">
-        <h1 class="text-xl md:text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <ListMusic :size="24" class="text-blue-600 md:w-7 md:h-7" />
-          播放队列
-        </h1>
-        <div class="flex items-center gap-2">
-          <button 
-            @click="loadTracks"
-            class="btn-secondary text-sm py-1.5 px-3"
-            :disabled="loading"
-          >
-            <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-            <span class="hidden sm:inline">刷新</span>
-          </button>
-          <button
-            @click="clearAllTracks"
-            class="text-sm py-1.5 px-3 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-            :disabled="loading || !tracks.length"
-          >
-            <Trash2 :size="16" />
-            <span class="hidden sm:inline">全部删除</span>
-          </button>
-          <button class="btn-primary text-sm py-1.5 px-3 shadow-sm">
-            <Plus :size="16" />
-            <span class="hidden sm:inline">添加歌曲</span>
-          </button>
+    <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 transition-colors">
+      <div class="max-w-6xl mx-auto">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
+              <ListMusic :size="18" />
+            </div>
+            <div class="flex items-center gap-3 min-w-0">
+              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">播放队列</h1>
+              <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 whitespace-nowrap">
+                拖拽排序并管理当前频道待播曲目
+              </span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              @click="loadTracks"
+              class="btn-secondary text-sm py-1.5 px-3"
+              :disabled="loading"
+            >
+              <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
+              <span class="hidden sm:inline">刷新</span>
+            </button>
+            <button
+              @click="clearAllTracks"
+              class="text-sm py-1.5 px-3 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+              :disabled="loading || !tracks.length"
+            >
+              <Trash2 :size="16" />
+              <span class="hidden sm:inline">全部删除</span>
+            </button>
+            <button class="btn-primary text-sm py-1.5 px-3 shadow-sm">
+              <Plus :size="16" />
+              <span class="hidden sm:inline">添加歌曲</span>
+            </button>
+          </div>
         </div>
-      </div>
-      
-      <!-- Search bar -->
-      <div class="relative">
-        <Search :size="18" class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="在队列中搜索..."
-          class="w-full pl-10 pr-4 py-2 bg-gray-100 border-transparent focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-lg text-sm transition-all duration-200 outline-none"
-        />
+
+        <!-- Search bar -->
+        <div class="relative mt-3">
+          <Search :size="17" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            aria-label="在队列中搜索"
+            placeholder="在队列中搜索..."
+            class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-lg text-sm transition-all duration-200 outline-none"
+          />
+        </div>
       </div>
     </div>
 
     <!-- Content -->
-    <div class="flex-1 overflow-hidden flex flex-col">
+    <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
       <!-- Loading state -->
-      <div v-if="loading && !tracks.length" class="flex items-center justify-center flex-1">
+      <div v-if="loading && !tracks.length" class="flex items-center justify-center h-64">
         <LoadingSpinner text="加载队列中..." />
       </div>
-      
+
       <!-- Error state -->
-      <div v-else-if="error" class="p-6">
+      <div v-else-if="error" class="max-w-lg mx-auto my-8">
         <div class="bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
           <AlertCircle :size="20" />
           <div>
@@ -60,7 +70,7 @@
           </div>
         </div>
       </div>
-      
+
       <!-- Empty state -->
       <EmptyState
         v-else-if="!tracks.length"
@@ -68,27 +78,37 @@
         title="播放列表为空"
         description="添加一些歌曲开始播放吧"
       />
-      
-      <!-- Playlist content -->
-      <div v-else class="flex-1 flex flex-col min-h-0">
+
+      <!-- Empty search result -->
+      <EmptyState
+        v-else-if="!filteredTracks.length"
+        :icon="Search"
+        title="没有找到匹配的歌曲"
+        description="换个关键词试试"
+      />
+
+      <!-- Playlist card -->
+      <div v-else class="music-list-card max-w-6xl mx-auto bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden fade-in">
         <!-- Controls bar -->
-        <div class="bg-gray-50 border-b border-gray-200 px-4 md:px-6 py-2 flex items-center justify-between text-xs text-gray-500">
-          <div class="flex items-center gap-4">
-            <button 
+        <div class="border-b border-gray-100 px-4 py-2.5 flex items-center justify-between text-xs text-gray-500">
+          <div class="flex items-center gap-3">
+            <button
+              type="button"
               @click="selectAll"
               class="hover:text-blue-600 transition-colors font-medium"
             >
               {{ selectedTracks.size === filteredTracks.length ? '取消全选' : '全选' }}
             </button>
-            <span>
+            <span class="border-l border-gray-200 pl-3">
               共 {{ filteredTracks.length }} 首歌曲
             </span>
           </div>
-          
+
           <div v-if="selectedTracks.size > 0" class="flex items-center gap-3 animate-fade-in">
             <span class="font-medium text-gray-700">已选择 {{ selectedTracks.size }} 首</span>
-            <button 
-              @click.stop="deleteSelected" 
+            <button
+              type="button"
+              @click.stop="deleteSelected"
               class="text-red-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition-colors flex items-center gap-1"
             >
               <Trash2 :size="14" />
@@ -96,118 +116,143 @@
             </button>
           </div>
         </div>
-        
-        <!-- Track list -->
-        <div class="flex-1 overflow-y-auto scrollbar-thin px-2 md:px-6 pb-24 pt-2">
-          <VueDraggable
-            v-model="displayOrder"
-            :disabled="savingOrder"
-            @start="onDragStart"
-            @end="onDragEnd"
-            class="space-y-1"
-            handle=".drag-handle"
+
+        <!-- Column Header -->
+        <div class="music-list-head hidden lg:grid music-grid-queue px-4 py-2.5 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
+          <span class="text-center">#</span>
+          <span>标题</span>
+          <span>歌手</span>
+          <span>专辑</span>
+          <span class="text-right">时长</span>
+          <span class="text-right">操作</span>
+        </div>
+
+        <!-- Track rows -->
+        <VueDraggable
+          v-model="displayOrder"
+          :disabled="savingOrder"
+          @start="onDragStart"
+          @end="onDragEnd"
+          class="divide-y divide-gray-100"
+          handle=".drag-handle"
+        >
+          <div
+            v-for="track in filteredTracks"
+            :key="track.id"
+            :class="[
+              'grid music-grid-queue group px-4 py-2.5 cursor-pointer music-list-row',
+              currentPlayingId === track.id ? 'music-list-row-active' : '',
+              selectedTracks.has(track.id) ? 'music-list-row-selected' : ''
+            ]"
+            @click="toggleTrackSelection(track.id)"
           >
-            <div
-              v-for="(track, index) in filteredTracks"
-              :key="track.id"
-              :class="[
-                'flex items-center gap-2 md:gap-3 p-2 rounded-lg transition-all duration-200 border border-transparent group',
-                currentPlayingId === track.id ? 'bg-blue-50/80 border-blue-100 shadow-sm' : 'hover:bg-white hover:border-gray-200 hover:shadow-sm',
-                selectedTracks.has(track.id) ? 'bg-blue-50 border-blue-200' : ''
-              ]"
-              @click="toggleTrackSelection(track.id)"
-            >
-              <!-- Drag handle & index -->
-              <div class="flex items-center gap-2 w-8 md:w-10 flex-shrink-0 justify-center">
-                <div class="drag-handle cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 p-1">
-                  <GripVertical :size="16" />
-                </div>
+            <!-- Drag handle & checkbox -->
+            <div class="flex items-center justify-center gap-1.5" @click.stop>
+              <div class="drag-handle cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 p-0.5">
+                <GripVertical :size="15" />
               </div>
-              
-              <!-- Checkbox -->
-              <div class="flex-shrink-0" @click.stop>
-                <input
-                  type="checkbox"
-                  :checked="selectedTracks.has(track.id)"
-                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
-                  @change="toggleTrackSelection(track.id)"
-                />
-              </div>
-              
-              <!-- Album art -->
-              <div class="w-10 h-10 rounded-md flex-shrink-0 overflow-hidden relative shadow-sm group/cover">
-                <img 
-                  v-if="track.artwork" 
+              <input
+                type="checkbox"
+                :checked="selectedTracks.has(track.id)"
+                :aria-label="`选择 ${track.title}`"
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                @change="toggleTrackSelection(track.id)"
+              />
+            </div>
+
+            <!-- Title & artwork -->
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-lg flex-shrink-0 overflow-hidden relative shadow-sm group/cover">
+                <img
+                  v-if="track.artwork"
                   referrerpolicy="no-referrer"
                   :src="artworkUrl(track.artwork)"
                   :alt="track.title"
                   class="w-full h-full object-cover"
                 />
-                <div v-else class="w-full h-full bg-gradient-to-br from-blue-400 to-indigo-400 flex items-center justify-center">
-                   <Music :size="16" class="text-white/50" />
+                <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                  <Music :size="16" class="opacity-80" />
                 </div>
-                
+
                 <!-- Play Overlay -->
-                 <div 
-                  class="absolute inset-0 bg-black/20 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                <div
+                  class="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
                   @click.stop="playTrack(track)"
                 >
                   <Play v-if="currentPlayingId !== track.id" :size="16" class="text-white drop-shadow-md" fill="currentColor" />
                   <div v-else class="flex gap-0.5 items-end h-3">
-                     <div class="w-1 bg-white animate-music-bar-1"></div>
-                     <div class="w-1 bg-white animate-music-bar-2"></div>
-                     <div class="w-1 bg-white animate-music-bar-3"></div>
+                    <div class="w-1 bg-white animate-music-bar-1"></div>
+                    <div class="w-1 bg-white animate-music-bar-2"></div>
+                    <div class="w-1 bg-white animate-music-bar-3"></div>
                   </div>
                 </div>
               </div>
-              
-              <!-- Track info -->
-              <div class="flex-1 min-w-0 flex flex-col justify-center">
-                <div class="flex items-center gap-2">
-                  <div 
-                    :class="[
-                      'font-medium truncate text-sm',
-                      currentPlayingId === track.id ? 'text-blue-600' : 'text-gray-900'
-                    ]"
-                  >
-                    {{ track.title }}
-                  </div>
-                </div>
-                <div class="text-xs text-gray-500 truncate flex items-center gap-1">
-                   <span>{{ track.artist }}</span>
-                   <span v-if="track.album" class="w-0.5 h-0.5 bg-gray-400 rounded-full hidden sm:block"></span>
-                   <span v-if="track.album" class="truncate opacity-80 hidden sm:block">{{ track.album }}</span>
-                </div>
-              </div>
-              
-              <!-- Duration -->
-              <div class="hidden md:flex items-center text-xs text-gray-400 font-mono w-12 justify-end">
-                {{ formatDuration(track.duration) }}
-              </div>
-              
-              <!-- Actions -->
-              <div class="flex items-center gap-1 md:opacity-0 group-hover:opacity-100 transition-opacity">
-                <button
-                  @click.stop="toggleLike(track)"
+
+              <div class="min-w-0 flex-1">
+                <div
                   :class="[
-                    'p-1.5 rounded-lg transition-colors',
-                    track.isLiked ? 'text-red-500 bg-red-50' : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                    'music-list-title font-semibold truncate text-sm transition-colors',
+                    currentPlayingId === track.id ? 'text-blue-600' : 'text-gray-900'
                   ]"
+                  :title="track.title"
                 >
-                  <Heart :size="16" :fill="track.isLiked ? 'currentColor' : 'none'" />
-                </button>
-                
-                <button
-                  @click.stop="removeTrack(track.id)"
-                  class="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                  title="从队列移除"
-                >
-                  <Trash2 :size="16" />
-                </button>
+                  {{ track.title }}
+                </div>
+                <div class="text-xs text-gray-500 truncate lg:hidden mt-0.5">
+                  {{ track.artist }}
+                </div>
               </div>
             </div>
-          </VueDraggable>
-        </div>
+
+            <!-- Artist -->
+            <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="track.artist">
+              {{ track.artist }}
+            </div>
+
+            <!-- Album -->
+            <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="track.album">
+              {{ track.album || '—' }}
+            </div>
+
+            <!-- Duration -->
+            <div class="hidden lg:block text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+              {{ formatDuration(track.duration) }}
+            </div>
+
+            <!-- Actions -->
+            <div class="flex items-center justify-end gap-1" @click.stop>
+              <button
+                type="button"
+                @click.stop="playTrack(track)"
+                class="music-list-action"
+                title="立即播放"
+              >
+                <Play :size="16" />
+              </button>
+
+              <button
+                type="button"
+                @click.stop="toggleLike(track)"
+                :class="[
+                  'music-list-action',
+                  track.isLiked ? 'music-list-action--liked' : ''
+                ]"
+                :title="track.isLiked ? '取消本地收藏' : '本地收藏'"
+              >
+                <Heart :size="16" :fill="track.isLiked ? 'currentColor' : 'none'" />
+              </button>
+
+              <button
+                type="button"
+                @click.stop="removeTrack(track.id)"
+                class="music-list-action music-list-action--danger"
+                title="从队列移除"
+              >
+                <Trash2 :size="16" />
+              </button>
+            </div>
+          </div>
+        </VueDraggable>
       </div>
     </div>
   </div>

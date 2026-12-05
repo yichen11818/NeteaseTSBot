@@ -1184,8 +1184,8 @@ onMounted(() => {
                         :alt="getSongTitle(song)"
                         class="w-full h-full object-cover"
                       />
-                      <div v-else class="w-full h-full bg-gradient-to-br from-blue-100 to-indigo-100 flex items-center justify-center">
-                        <Music :size="16" class="text-blue-400" />
+                      <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                        <Music :size="16" />
                       </div>
                       <div 
                         class="absolute inset-0 bg-black/10 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"

@@ -3,6 +3,7 @@ import { artworkUrl } from '../utils/artwork'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  Bookmark,
   Heart,
   Music,
   ListMusic,
@@ -23,7 +24,6 @@ import {
   removeFavoritePlaylist,
   removeFavoriteSong,
   toggleFavoritePlaylist,
-  toggleFavoriteSong,
   type FavoritePlaylist,
   type FavoriteSong,
 } from '../utils/favorites'
@@ -164,44 +164,56 @@ function togglePlaylist(pl: FavoritePlaylist) {
   refresh()
 }
 
-function toggleSong(s: FavoriteSong) {
-  toggleFavoriteSong(s)
-  refresh()
-}
-
 onMounted(refresh)
 </script>
 
 <template>
   <div class="h-full flex flex-col bg-gray-50">
-    <div class="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between sticky top-0 z-20 shadow-sm">
-      <div class="flex items-center gap-3">
-        <Heart :size="26" class="text-pink-600" fill="currentColor" />
-        <h1 class="text-2xl font-bold text-gray-900 tracking-tight">本地收藏</h1>
-      </div>
+    <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 transition-colors">
+      <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
+            <Bookmark :size="18" />
+          </div>
+          <div class="flex items-center gap-3 min-w-0">
+            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">本地收藏</h1>
+            <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
+              仅保存在当前浏览器本地的歌曲与歌单
+            </span>
+          </div>
+        </div>
 
-      <div class="flex items-center gap-2">
-        <button
-          class="btn-secondary text-sm py-1.5 px-3"
-          :class="activeTab === 'songs' ? 'bg-pink-50 text-pink-700 border-pink-200' : ''"
-          @click="activeTab = 'songs'"
-        >
-          <Music :size="16" />
-          <span class="hidden sm:inline">歌曲</span>
-        </button>
+        <div class="theme-filter-group inline-flex shrink-0 rounded-xl p-1" role="tablist" aria-label="本地收藏分类">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'songs'"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap"
+            :class="activeTab === 'songs' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+            @click="activeTab = 'songs'"
+          >
+            <Music :size="14" />
+            <span>歌曲</span>
+            <span class="opacity-60">{{ sortedSongs.length }}</span>
+          </button>
 
-        <button
-          class="btn-secondary text-sm py-1.5 px-3"
-          :class="activeTab === 'playlists' ? 'bg-pink-50 text-pink-700 border-pink-200' : ''"
-          @click="activeTab = 'playlists'"
-        >
-          <ListMusic :size="16" />
-          <span class="hidden sm:inline">歌单</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'playlists'"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap"
+            :class="activeTab === 'playlists' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+            @click="activeTab = 'playlists'"
+          >
+            <ListMusic :size="14" />
+            <span>歌单</span>
+            <span class="opacity-60">{{ sortedPlaylists.length }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
+    <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
       <template v-if="activeTab === 'songs'">
         <EmptyState
           v-if="sortedSongs.length === 0"
@@ -210,117 +222,116 @@ onMounted(refresh)
           description="你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地"
         />
 
-        <div v-else class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden max-w-6xl mx-auto">
-          <table class="w-full text-left border-collapse">
-            <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
-              <tr>
-                <th class="px-3 md:px-6 py-4 font-medium w-16">#</th>
-                <th class="px-3 md:px-6 py-4 font-medium">标题</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden md:table-cell">歌手</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden lg:table-cell">专辑</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24 text-right">时长</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-32"></th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50">
-              <tr
-                v-for="(song, index) in sortedSongs"
-                :key="getFavoriteSongKey(song) || song.id"
-                class="group hover:bg-pink-50/30 transition-colors duration-200"
-              >
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-400 text-center font-medium group-hover:text-pink-600 w-10 md:w-16">
-                  {{ index + 1 }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4">
-                  <div class="flex items-center gap-3 md:gap-4">
-                    <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 shadow-sm bg-gray-100">
-                      <img
-                        v-if="getSongArtwork(song)"
-                        referrerpolicy="no-referrer"
-                        :src="artworkUrl(getSongArtwork(song))"
-                        :alt="song.name"
-                        class="w-full h-full object-cover"
-                      />
-                      <div v-else class="w-full h-full bg-gradient-to-br from-pink-200 to-rose-200 flex items-center justify-center">
-                        <Music :size="16" class="text-pink-500" />
-                      </div>
-                    </div>
-                    <div class="min-w-0">
-                      <div class="font-semibold text-gray-900 line-clamp-1 text-sm group-hover:text-pink-700 transition-colors">{{ song.name }}</div>
-                      <div class="text-xs text-gray-500 md:hidden line-clamp-1 mt-0.5">
-                        {{ getSongArtists(song) || '未知作者' }}
-                      </div>
-                      <div class="mt-1 hidden md:flex items-center gap-2 text-[11px] text-gray-400">
-                        <span class="rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-500">
-                          {{ getSongSourceLabel(song) }}
-                        </span>
-                        <span v-if="isBilibiliSong(song) && getSongWebpageUrl(song)" class="truncate">
-                          可跳转原视频
-                        </span>
-                      </div>
-                    </div>
+        <div v-else class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden max-w-6xl mx-auto fade-in">
+          <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
+            <span class="text-center">#</span>
+            <span>标题</span>
+            <span>歌手</span>
+            <span>专辑</span>
+            <span class="text-right">时长</span>
+            <span class="text-right">操作</span>
+          </div>
+
+          <div class="divide-y divide-gray-100">
+            <div
+              v-for="(song, index) in sortedSongs"
+              :key="getFavoriteSongKey(song) || song.id"
+              class="grid music-grid-std group px-4 py-2.5 music-list-row"
+            >
+              <div class="music-list-index hidden lg:block text-center text-xs text-gray-400 font-mono tabular-nums font-medium">
+                {{ index + 1 }}
+              </div>
+
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm bg-gray-100">
+                  <img
+                    v-if="getSongArtwork(song)"
+                    referrerpolicy="no-referrer"
+                    :src="artworkUrl(getSongArtwork(song))"
+                    :alt="song.name"
+                    class="w-full h-full object-cover"
+                  />
+                  <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                    <Music :size="16" class="opacity-80" />
                   </div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-600 hidden md:table-cell">
-                  <div class="truncate max-w-[150px]">{{ getSongArtists(song) }}</div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-500 hidden lg:table-cell">
-                  <div class="truncate max-w-[150px]">{{ getSongAlbum(song) }}</div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right text-sm text-gray-400 font-mono tabular-nums">
-                  {{ formatDuration(song.dt) }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right">
-                  <div class="flex items-center justify-end gap-2 md:opacity-0 group-hover:opacity-100 transition-all duration-200">
-                    <a
-                      v-if="isBilibiliSong(song) && getSongWebpageUrl(song)"
-                      :href="getSongWebpageUrl(song)"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      class="p-2 text-gray-400 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition-colors"
-                      title="打开原视频"
-                    >
-                      <ExternalLink :size="18" />
-                    </a>
-
-                    <button
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="添加到队列"
-                      @click="addToQueue(song)"
-                    >
-                      <Plus :size="18" />
-                    </button>
-
-                    <button
-                      class="p-2 text-gray-400 hover:text-pink-600 hover:bg-pink-50 rounded-lg transition-colors"
-                      title="立即播放"
-                      @click="playSong(song)"
-                    >
-                      <Play :size="18" />
-                    </button>
-
-                    <button
-                      class="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-                      title="取消收藏"
-                      @click="unfavSong(song)"
-                    >
-                      <Trash2 :size="18" />
-                    </button>
-
-                    <button
-                      class="p-2 text-pink-600 bg-pink-50 rounded-lg transition-colors"
-                      title="已收藏"
-                      @click="toggleSong(song)"
-                    >
-                      <Heart :size="18" fill="currentColor" />
-                    </button>
+                  <div
+                    class="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                    @click="playSong(song)"
+                  >
+                    <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="music-list-title font-semibold text-gray-900 truncate text-sm transition-colors" :title="song.name">
+                      {{ song.name }}
+                    </span>
+                    <span class="shrink-0 whitespace-nowrap rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500">
+                      {{ getSongSourceLabel(song) }}
+                    </span>
+                  </div>
+                  <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
+                    {{ getSongArtists(song) || '未知作者' }}
+                  </div>
+                </div>
+              </div>
+
+              <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="getSongArtists(song)">
+                {{ getSongArtists(song) || '未知作者' }}
+              </div>
+
+              <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="getSongAlbum(song)">
+                {{ getSongAlbum(song) || '—' }}
+              </div>
+
+              <div class="hidden lg:block text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+                {{ formatDuration(song.dt) }}
+              </div>
+
+              <div class="flex items-center justify-end gap-1">
+                <a
+                  v-if="isBilibiliSong(song) && getSongWebpageUrl(song)"
+                  :href="getSongWebpageUrl(song)"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  class="music-list-action"
+                  title="打开原视频"
+                >
+                  <ExternalLink :size="16" />
+                </a>
+
+                <button
+                  type="button"
+                  class="music-list-action"
+                  title="添加到队列"
+                  @click="addToQueue(song)"
+                >
+                  <Plus :size="16" />
+                </button>
+
+                <button
+                  type="button"
+                  class="music-list-action"
+                  title="立即播放"
+                  @click="playSong(song)"
+                >
+                  <Play :size="16" />
+                </button>
+
+                <button
+                  type="button"
+                  class="music-list-action music-list-action--danger"
+                  title="取消收藏"
+                  @click="unfavSong(song)"
+                >
+                  <Trash2 :size="16" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-</template>
+      </template>
 
       <template v-else>
         <EmptyState
@@ -330,7 +341,7 @@ onMounted(refresh)
           description="你可以在歌单广场或歌单详情页点击心形收藏到本地"
         />
 
-        <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6 max-w-[1600px] mx-auto">
+        <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6 max-w-6xl mx-auto">
           <div
             v-for="pl in sortedPlaylists"
             :key="pl.id"
@@ -342,17 +353,18 @@ onMounted(refresh)
             >
               <img
                 v-if="pl.coverImgUrl || pl.picUrl"
+                referrerpolicy="no-referrer"
                 :src="(pl.coverImgUrl || pl.picUrl) + '?param=300y300'"
                 :alt="pl.name"
                 class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
               />
-              <div v-else class="w-full h-full bg-gradient-to-br from-pink-200 to-rose-200 flex items-center justify-center">
-                <ListMusic :size="24" class="text-pink-600" />
+              <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                <ListMusic :size="24" class="opacity-85" />
               </div>
             </div>
 
             <div class="min-w-0">
-              <h3 class="font-bold text-gray-900 text-sm line-clamp-2 leading-snug group-hover:text-pink-700 transition-colors mb-1" :title="pl.name">
+              <h3 class="font-bold text-gray-900 text-sm line-clamp-2 leading-snug group-hover:text-blue-600 transition-colors mb-1" :title="pl.name">
                 {{ pl.name }}
               </h3>
               <p class="text-xs text-gray-500 truncate">{{ pl.creator?.nickname }}</p>
@@ -373,7 +385,7 @@ onMounted(refresh)
                 <Trash2 :size="14" />
               </button>
               <button
-                class="btn-secondary text-xs py-1 px-2 bg-pink-50 text-pink-700 border-pink-200"
+                class="btn-secondary text-xs py-1 px-2 text-red-500"
                 title="已收藏"
                 @click="togglePlaylist(pl)"
               >

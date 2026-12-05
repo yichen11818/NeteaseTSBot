@@ -1,34 +1,34 @@
 <template>
-  <div class="theme-player-shell select-none fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
+  <div class="theme-player-shell select-none fixed bottom-0 left-0 right-0 min-h-[5rem] bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
     <!-- Progress Bar (Floating on top or integrated) -->
     <div 
-      class="absolute top-0 left-0 right-0 h-1 bg-transparent group cursor-pointer"
+      class="absolute -top-px left-0 right-0 h-[3px] bg-transparent group cursor-pointer"
       @click="handleProgressClick"
     >
-      <div class="absolute inset-0 bg-gray-200/50 group-hover:h-2 transition-all duration-200"></div>
+      <div class="theme-progress-track absolute inset-0 bg-gray-200/50 group-hover:h-1.5 transition-all duration-200"></div>
       <div 
-        class="absolute top-0 left-0 h-full bg-blue-600 group-hover:h-2 transition-all duration-200"
+        class="absolute top-0 left-0 h-full bg-blue-600 group-hover:h-1.5 transition-all duration-200"
         :style="{ width: `${progressPercent}%` }"
       >
         <div class="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border border-gray-200 rounded-full shadow-md opacity-0 group-hover:opacity-100 transition-opacity transform translate-x-1/2 scale-0 group-hover:scale-100"></div>
       </div>
     </div>
 
-    <div class="max-w-screen-2xl mx-auto px-4 sm:px-6 py-3">
+    <div class="w-full px-4 sm:px-5 lg:px-6">
       <!-- Error display -->
       <div v-if="error" class="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 px-4 py-2 bg-red-500 text-white rounded-lg text-sm shadow-lg animate-fade-in-up">
         {{ error }}
       </div>
       
-      <div v-if="recovery.pending" role="status" aria-live="polite" class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <div v-if="recovery.pending" role="status" aria-live="polite" class="mt-2 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
         <span>{{ pendingRecoveryMessage }}</span>
         <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">停止并取消重试</button>
       </div>
 
       <!-- Main player content -->
-      <div class="flex items-center justify-between gap-2 sm:gap-4 h-14">
+      <div class="flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
         <!-- Track info -->
-        <div class="flex items-center gap-3 min-w-0 flex-1 sm:w-[30%] sm:flex-none">
+        <div class="flex items-center gap-3 min-w-0 flex-1 sm:basis-0">
           <button
             @click="openLyrics"
             class="relative w-10 h-10 sm:w-12 sm:h-12 rounded-lg flex-shrink-0 overflow-hidden group shadow-sm ring-1 ring-black/5"
@@ -41,8 +41,8 @@
               :alt="currentTrack.title"
               class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
             />
-            <div v-else class="w-full h-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center">
-              <div class="text-white/50">🎵</div>
+            <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+              <Music :size="18" class="opacity-85" />
             </div>
             
             <!-- Hover overlay -->
@@ -63,7 +63,7 @@
           <button 
             @click="toggleLike"
             :class="[
-              'p-2 rounded-full transition-all duration-200 hidden sm:block',
+              'p-2 rounded-full transition-all duration-200 hidden sm:block shrink-0',
               isLiked 
                 ? 'text-red-500 hover:bg-red-50' 
                 : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
@@ -75,12 +75,12 @@
         </div>
         
         <!-- Player controls (Center) -->
-        <div class="flex flex-col items-center justify-center gap-1 flex-none sm:flex-1 max-w-xl">
-          <div class="flex items-center gap-2 sm:gap-3">
+        <div class="flex flex-col items-center justify-center gap-1 shrink-0">
+          <div class="flex items-center gap-1.5 sm:gap-2.5">
             <button
               @click="cyclePlaybackMode"
               :class="[
-                'inline-flex items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
+                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2 transition-all duration-200 sm:px-2.5',
                 playbackMode === 'list'
                   ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
                   : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
@@ -97,13 +97,13 @@
               aria-label="上一首"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
-              <SkipBack :size="20" class="sm:w-[22px] sm:h-[22px]" fill="currentColor" />
+              <SkipBack :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
             </button>
             
             <button 
               @click="togglePlayPause"
               :aria-label="playerState.isPlaying ? '暂停' : '播放'"
-              class="p-2 sm:p-3 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12"
+              class="theme-player-play-btn p-2 sm:p-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11"
             >
               <Play v-if="!playerState.isPlaying" :size="18" class="sm:w-5 sm:h-5 ml-0.5" fill="currentColor" />
               <Pause v-else :size="18" class="sm:w-5 sm:h-5" fill="currentColor" />
@@ -114,56 +114,40 @@
               aria-label="下一首"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
-              <SkipForward :size="20" class="sm:w-[22px] sm:h-[22px]" fill="currentColor" />
+              <SkipForward :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
             </button>
           </div>
-          
-          <!-- Time info (Mobile hidden, shown on Desktop below controls if needed, but here we keep it simple) -->
         </div>
         
         <!-- Volume and additional controls (Right) -->
-        <div class="flex items-center gap-3 justify-end w-auto sm:w-[30%] min-w-0 relative">
-          <span class="text-xs text-gray-400 font-mono hidden lg:block w-20 text-right">
+        <div class="flex items-center gap-2 xl:gap-3 justify-end flex-none sm:flex-1 sm:basis-0 min-w-0 relative">
+          <span class="text-xs text-gray-400 font-mono hidden lg:inline-block whitespace-nowrap tabular-nums shrink-0">
             {{ formattedCurrentTime }} / {{ formattedDuration }}
           </span>
-
-          <div
-            v-if="showFxPanel"
-            class="theme-floating-panel absolute bottom-full right-4 mb-3 w-[23rem] max-h-[min(70vh,540px)] overflow-y-auto overscroll-contain rounded-2xl border border-gray-200 bg-white shadow-xl"
-          >
-            <button
-              class="absolute right-3 top-3 z-10 rounded-full p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-              aria-label="关闭音效面板"
-              @click="showFxPanel = false"
-            >
-              <X :size="16" />
-            </button>
-            <AudioEffectsCard compact />
-          </div>
-<div class="flex items-center gap-2 group/volume hidden sm:flex">
+          <div class="items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
               aria-label="静音切换"
               class="p-1.5 text-gray-500 hover:text-gray-800 transition-colors"
             >
-              <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="20" />
-              <Volume2 v-else :size="20" />
+              <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="19" />
+              <Volume2 v-else :size="19" />
             </button>
 
             <div class="hidden md:flex items-center gap-2">
               <div
-                class="volume-track relative h-4 w-24 cursor-pointer rounded-full transition-shadow"
+                class="volume-track relative h-4 w-20 xl:w-24 cursor-pointer rounded-full transition-shadow"
                 @wheel.prevent="adjustVolumeByWheel"
                 @mouseleave="resetVolumeWheel"
               >
-                <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-gradient-to-r from-sky-400 via-violet-500 to-pink-500">
+                <div class="theme-volume-fill absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full">
                   <div
-                    class="absolute inset-y-0 right-0 bg-gray-200"
+                    class="theme-volume-unfilled absolute inset-y-0 right-0"
                     :style="{ left: `${volumePercent}%` }"
                   ></div>
                 </div>
                 <span
-                  class="pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-slate-700 shadow"
+                  class="theme-volume-thumb pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-y-1/2 rounded-full shadow"
                   :style="{ left: volumeThumbLeft }"
                 ></span>
                 <input
@@ -179,8 +163,8 @@
                 />
               </div>
               <span
-                class="w-9 text-right font-mono text-xs tabular-nums transition-opacity duration-200"
-                :class="volumeInteracting ? 'text-gray-700 opacity-100' : 'text-gray-500 opacity-50'"
+                class="hidden lg:inline-block w-9 text-right font-mono text-xs tabular-nums transition-opacity duration-200"
+                :class="volumeInteracting ? 'text-gray-700 opacity-100' : 'text-gray-500 opacity-60'"
               >
                 {{ displayVolume }}%
               </span>
@@ -189,7 +173,7 @@
           
           <button
             v-if="canUseEffects"
-            class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-4 ml-1"
+            class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-3 ml-0.5 shrink-0"
             :class="showFxPanel ? 'text-blue-600' : ''"
             title="输出音效"
             @click="showFxPanel = !showFxPanel"
@@ -202,6 +186,26 @@
       </div>
     </div>
   </div>
+
+  <div
+    v-if="showFxPanel"
+    class="fixed inset-0 z-40"
+    aria-hidden="true"
+    @click="showFxPanel = false"
+  />
+  <Transition name="studio-drawer">
+    <div
+      v-if="showFxPanel"
+      class="studio-drawer-scroll fixed bottom-24 right-3 z-50 max-h-[min(74vh,540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl sm:right-5"
+    >
+      <AudioEffectsCard
+        compact
+        closable
+        surface="console"
+        @close="showFxPanel = false"
+      />
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -219,11 +223,10 @@ import {
   Repeat1,
   Shuffle,
   ListMusic,
+  Music,
   Heart,
   MoreHorizontal,
   Maximize2,
-  SlidersHorizontal,
-  X,
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
@@ -600,6 +603,7 @@ async function toggleLike() {
       name: currentTrack.value.album,
       picUrl: currentTrack.value.artwork,
     },
+    dt: playerState.value.duration > 0 ? Math.round(playerState.value.duration * 1000) : undefined,
   })
   isLiked.value = liked
 }
