@@ -139,8 +139,7 @@
 
             <div class="hidden md:flex items-center gap-2">
               <div
-                class="relative h-4 w-24 cursor-pointer rounded-full transition-shadow"
-                :class="volumeFocused ? 'ring-2 ring-sky-400 ring-offset-2 ring-offset-white dark:ring-offset-gray-900' : ''"
+                class="volume-track relative h-4 w-24 cursor-pointer rounded-full transition-shadow"
                 @wheel.prevent="adjustVolumeByWheel"
                 @mouseleave="resetVolumeWheel"
               >
@@ -167,12 +166,10 @@
                 />
               </div>
               <span
-                class="w-9 origin-right text-right font-mono text-xs tabular-nums transition-all duration-200 ease-out"
-                :class="volumeInteracting
-                  ? 'scale-110 font-semibold text-sky-600 opacity-100'
-                  : 'scale-100 text-gray-500 opacity-60'"
+                class="w-9 text-right font-mono text-xs tabular-nums transition-opacity duration-200"
+                :class="volumeInteracting ? 'text-gray-700 opacity-100' : 'text-gray-500 opacity-50'"
               >
-                {{ volumePercent }}%
+                {{ displayVolume }}%
               </span>
             </div>
           </div>
@@ -442,6 +439,24 @@ const formattedCurrentTime = computed(() => formatTime(playerState.value.current
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
 const volumeFocused = ref(false)
 const volumeInteracting = ref(false)
+const displayVolume = ref(Math.round(playerState.value.volume))
+let volumeTweenFrame = 0
+
+/** Roll the readout toward the target; only user adjustments animate. */
+function tweenVolumeTo(target: number) {
+  const start = displayVolume.value
+  if (start === target) return
+  cancelAnimationFrame(volumeTweenFrame)
+  const began = performance.now()
+  const distance = target - start
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - began) / 160)
+    const eased = 1 - Math.pow(1 - progress, 3)
+    displayVolume.value = Math.round(start + distance * eased)
+    if (progress < 1) volumeTweenFrame = requestAnimationFrame(step)
+  }
+  volumeTweenFrame = requestAnimationFrame(step)
+}
 let volumeInteractTimer: number | null = null
 
 function markVolumeInteracting() {
@@ -639,6 +654,7 @@ async function skipBackward() {
 function setVolume(volume: number) {
   const nextVolume = Math.min(100, Math.max(0, Math.round(volume)))
   playerState.value.volume = nextVolume
+  tweenVolumeTo(nextVolume)
   pendingVolume = nextVolume
   volumeAuthoritativeUntil = Date.now() + 1000
   markVolumeInteracting()
@@ -822,6 +838,8 @@ async function loadPlayerState() {
       authoritativeUntil: volumeAuthoritativeUntil,
     })) {
       playerState.value.volume = Number(state.volume_percent ?? 100)
+      cancelAnimationFrame(volumeTweenFrame)
+      displayVolume.value = Math.round(playerState.value.volume)
     }
     playerState.value.currentTime = Number(state.current_time ?? 0)
     playerState.value.duration = Number(state.duration ?? 0)
@@ -923,6 +941,7 @@ onUnmounted(() => {
     window.clearTimeout(volumeInteractTimer)
     volumeInteractTimer = null
   }
+  cancelAnimationFrame(volumeTweenFrame)
 })
 </script>
 

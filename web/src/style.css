@@ -822,3 +822,9 @@ pre {
   -webkit-user-select: text;
   user-select: text;
 }
+
+
+/* Keyboard focus only: a pointer click on the invisible range should not ring. */
+.volume-track:has(input:focus-visible) {
+  box-shadow: 0 0 0 2px rgb(56 189 248 / 0.45);
+}
