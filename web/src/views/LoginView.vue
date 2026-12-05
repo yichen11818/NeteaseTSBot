@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LockKeyhole, LogIn, Music } from 'lucide-vue-next'
+import { LockKeyhole, LogIn } from 'lucide-vue-next'
+import BrandLogo from '../components/BrandLogo.vue'
 import { login } from '../auth'
 import { appConfig } from '../appConfig'
 
@@ -34,9 +35,7 @@ async function submit() {
   <main class="theme-auth-shell min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4 py-10">
     <section class="theme-auth-panel w-full max-w-sm bg-white border border-gray-200 rounded-lg shadow-sm p-7">
       <div class="flex items-center gap-3 mb-7">
-        <div class="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center">
-          <Music :size="21" />
-        </div>
+        <BrandLogo :size="42" />
         <div>
           <h1 class="text-xl font-bold text-gray-900">{{ appConfig.name }}</h1>
           <p class="text-sm text-gray-500">管理员登录</p>

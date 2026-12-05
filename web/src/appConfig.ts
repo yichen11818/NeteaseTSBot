@@ -74,6 +74,7 @@ export function applyAppBranding(): void {
       link.setAttribute('rel', 'icon')
       return link
     })
+    iconLink.removeAttribute('type')
     iconLink.setAttribute('href', appConfig.iconHref)
 
     const shortcutIcon = ensureMeta('link[rel="shortcut icon"]', () => {
@@ -83,7 +84,16 @@ export function applyAppBranding(): void {
     })
     shortcutIcon.setAttribute('href', appConfig.iconHref)
   } else {
-    document.head.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]').forEach((node) => node.remove())
+    const baseUrl = readString('BASE_URL', '/')
+    const defaultIcon = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}favicon.svg`
+    const iconLink = ensureMeta('link[rel="icon"]', () => {
+      const link = document.createElement('link')
+      link.setAttribute('rel', 'icon')
+      return link
+    })
+    iconLink.setAttribute('type', 'image/svg+xml')
+    iconLink.setAttribute('href', defaultIcon)
+    document.head.querySelectorAll('link[rel="shortcut icon"]').forEach((node) => node.remove())
   }
 
   if (appConfig.publicUrl) {
