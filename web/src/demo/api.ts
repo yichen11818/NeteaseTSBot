@@ -1,31 +1,149 @@
+import snapshot from './snapshot.json'
+
 // All demo changes live in this tab's memory. This module never makes network requests.
-const cover = `${import.meta.env.BASE_URL}demo-cover.svg`
-const catalogue = [
-  { id: 101, name: '一起听见 · Together', artist: 'TSBot Sessions', album: 'Channel One', duration: 186 },
-  { id: 102, name: '深夜频道 · Night Channel', artist: 'Demo Ensemble', album: 'Channel One', duration: 214 },
-  { id: 103, name: '周末电台 · Weekend Radio', artist: 'TSBot Sessions', album: 'Open Frequency', duration: 172 },
-  { id: 104, name: '等你上线 · Back Online', artist: 'Demo Ensemble', album: 'Open Frequency', duration: 203 },
-]
-type Song = typeof catalogue[number]
-type Track = { id: number; title: string; artist: string; album: string; artwork: string; duration: number; track_id: string }
-function track(song: Song, id: number, source = 'netease'): Track {
-  return { id, title: song.name, artist: song.artist, album: song.album, artwork: cover, duration: song.duration, track_id: `${source}:${song.id}` }
+const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
+
+interface SnapshotLyricLine {
+  time: number
+  text: string
+  trans?: string
 }
-function neteaseSong(song: Song) {
-  return { id: song.id, name: song.name, ar: [{ name: song.artist }], al: { name: song.album, picUrl: cover }, dt: song.duration * 1000 }
+
+interface SnapshotSong {
+  id: number
+  name: string
+  artists: string[]
+  album: string
+  cover: string
+  durationSec: number
 }
-const initialQueue = () => catalogue.slice(0, 3).map((song, i) => track(song, i + 1))
+
+interface SnapshotPlaylist {
+  id: number
+  name: string
+  cover: string
+  creator: string
+  description: string
+  trackCount: number
+  playCount: number
+  tags: string[]
+  trackIds: number[]
+}
+
+interface SnapshotQqSong {
+  id: number
+  mid: string
+  name: string
+  artists: string[]
+  album: string
+  cover: string
+  durationSec: number
+}
+
+interface SnapshotBiliVideo {
+  video_id: string
+  title: string
+  artist: string
+  album: string
+  cover: string
+  duration_ms: number
+  description: string
+}
+
+interface DemoSnapshot {
+  capturedAt: string
+  hotKeywords: string[]
+  defaultKeyword: string
+  categories: string[]
+  playlists: SnapshotPlaylist[]
+  songs: SnapshotSong[]
+  initialQueueSongIds: number[]
+  lyricsBySongId: Record<string, SnapshotLyricLine[]>
+  qqSongs: SnapshotQqSong[]
+  bilibiliVideos: SnapshotBiliVideo[]
+}
+
+const data = snapshot as DemoSnapshot
+
+type Track = {
+  id: number
+  title: string
+  artist: string
+  album: string
+  artwork: string
+  duration: number
+  track_id: string
+}
+
+const songById = new Map<number, SnapshotSong>(data.songs.map((s) => [s.id, s]))
+
+function toQueueTrack(song: SnapshotSong, queueId: number, source = 'netease', rawId?: string): Track {
+  return {
+    id: queueId,
+    title: song.name,
+    artist: song.artists.join(' / '),
+    album: song.album,
+    artwork: song.cover || fallbackCover,
+    duration: song.durationSec,
+    track_id: `${source}:${rawId ?? song.id}`,
+  }
+}
+
+function toNeteaseSong(song: SnapshotSong) {
+  return {
+    id: song.id,
+    name: song.name,
+    ar: song.artists.map((name) => ({ name })),
+    al: {
+      name: song.album,
+      picUrl: song.cover || fallbackCover,
+    },
+    dt: song.durationSec * 1000,
+  }
+}
+
+function toQqSongPayload(item: SnapshotQqSong) {
+  return {
+    id: item.id,
+    mid: item.mid,
+    name: item.name,
+    ar: item.artists.map((name) => ({ name })),
+    singer: item.artists.map((name) => ({ name })),
+    al: { name: item.album, picUrl: item.cover || fallbackCover },
+    album: { name: item.album },
+    interval: item.durationSec,
+    dt: item.durationSec * 1000,
+    artwork: item.cover || fallbackCover,
+  }
+}
+
+function initialQueue(): Track[] {
+  const picks = data.initialQueueSongIds
+    .map((id) => songById.get(id))
+    .filter((s): s is SnapshotSong => Boolean(s))
+  const list = picks.length ? picks : data.songs.slice(0, 6)
+  return list.map((song, idx) => toQueueTrack(song, idx + 1))
+}
+
+function initialHistory(): Track[] {
+  const queued = new Set(data.initialQueueSongIds)
+  const extra = data.songs.filter((s) => !queued.has(s.id)).slice(0, 3)
+  const source = extra.length ? extra : data.songs.slice(1, 4)
+  return source.map((song, idx) => toQueueTrack(song, idx + 1))
+}
+
 let queue = initialQueue()
-let nextId = 4
-let currentId: number | null = 1
+let nextId = queue.length + 1
+let currentId: number | null = queue[0]?.id ?? null
 let playing = false
 let position = 24
 let updatedAt = Date.now()
 let volume = 65
 let shuffled = false
 let repeat = 'all'
-let history = [track(catalogue[3], 1)]
+let history = initialHistory()
 let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
+
 const initialSettings = () => ({
   'web.app_name': 'TSBot 在线体验',
   'backend.voice_grpc_addr': 'voice-service:50051',
@@ -40,57 +158,162 @@ const initialSettings = () => ({
 })
 let settings: Record<string, string | number> = initialSettings()
 let applyPending = false
+
 const labels: Record<string, string> = {
-  'web.app_name': '界面名称', 'backend.voice_grpc_addr': 'Voice gRPC 地址',
-  'backend.netease_api_base': '网易云 API 地址', 'voice.ts3_host': 'TeamSpeak 服务器',
-  'voice.ts3_port': 'TeamSpeak 端口', 'voice.ts3_nickname': '机器人昵称',
-  'voice.ts3_channel_id': '频道 ID', 'voice.ts3_channel_path': '频道路径',
-  'backend.netease_default_quality': '默认请求音质', 'backend.qqmusic_default_quality': '默认请求音质',
+  'web.app_name': '界面名称',
+  'backend.voice_grpc_addr': 'Voice gRPC 地址',
+  'backend.netease_api_base': '网易云 API 地址',
+  'voice.ts3_host': 'TeamSpeak 服务器',
+  'voice.ts3_port': 'TeamSpeak 端口',
+  'voice.ts3_nickname': '机器人昵称',
+  'voice.ts3_channel_id': '频道 ID',
+  'voice.ts3_channel_path': '频道路径',
+  'backend.netease_default_quality': '默认请求音质',
+  'backend.qqmusic_default_quality': '默认请求音质',
 }
 
 const qualityOptions: Record<string, string[]> = {
-  'backend.netease_default_quality': ['auto', 'standard', 'higher', 'exhigh', 'lossless', 'hires', 'jyeffect', 'sky', 'dolby', 'jymaster'],
+  'backend.netease_default_quality': [
+    'auto',
+    'standard',
+    'higher',
+    'exhigh',
+    'lossless',
+    'hires',
+    'jyeffect',
+    'sky',
+    'dolby',
+    'jymaster',
+  ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
 }
 
 export function resetDemo() {
-  queue = initialQueue(); nextId = 4; currentId = 1; playing = false; position = 24
-  updatedAt = Date.now(); volume = 65; shuffled = false; repeat = 'all'
-  history = [track(catalogue[3], 1)]
+  queue = initialQueue()
+  nextId = queue.length + 1
+  currentId = queue[0]?.id ?? null
+  playing = false
+  position = 24
+  updatedAt = Date.now()
+  volume = 65
+  shuffled = false
+  repeat = 'all'
+  history = initialHistory()
   fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
-  settings = initialSettings(); applyPending = false
+  settings = initialSettings()
+  applyPending = false
 }
+
 function choose(id: number | null) {
-  currentId = id; position = 0; updatedAt = Date.now(); playing = id !== null
-  const selected = queue.find(item => item.id === id)
-  if (selected) history = [{ ...selected, id: Date.now() }, ...history].slice(0, 30)
+  currentId = id
+  position = 0
+  updatedAt = Date.now()
+  playing = id !== null
+  const selected = queue.find((item) => item.id === id)
+  if (selected) {
+    history = [{ ...selected, id: Date.now() }, ...history].slice(0, 30)
+  }
 }
+
 function updateClock() {
   if (playing) position += (Date.now() - updatedAt) / 1000
   updatedAt = Date.now()
-  const selected = queue.find(item => item.id === currentId)
-  if (selected && position >= selected.duration) {
+  const selected = queue.find((item) => item.id === currentId)
+  if (selected && selected.duration > 0 && position >= selected.duration) {
     if (repeat === 'one') position %= selected.duration
     else advance(1)
   }
 }
+
 function advance(direction: number) {
-  const index = queue.findIndex(item => item.id === currentId)
+  const index = queue.findIndex((item) => item.id === currentId)
   let next = index + direction
-  if (shuffled && queue.length > 1) next = (index + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
-  if (repeat === 'all' && queue.length) next = (next + queue.length) % queue.length
+  if (shuffled && queue.length > 1) {
+    next = (index + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
+  }
+  if (repeat === 'all' && queue.length) {
+    next = (next + queue.length) % queue.length
+  }
   choose(queue[next]?.id ?? null)
 }
+
 function payload() {
-  return { fields: Object.entries(settings).map(([key, value]) => ({
-    key, value, label: labels[key], group: key.includes('netease_') ? 'music_netease' : key.includes('qqmusic_') ? 'music_qqmusic' : key.startsWith('voice.') ? 'teamspeak' : key.startsWith('web.') ? 'web' : 'backend',
-    type: qualityOptions[key] ? 'select' : typeof value === 'number' ? 'integer' : key.endsWith('_base') ? 'url' : 'string',
-    sensitive: false, configured: true, restart: key.startsWith('voice.') ? 'voice' : 'none',
-    minimum: key.endsWith('_port') ? 1 : null, maximum: key.endsWith('_port') ? 65535 : null, options: qualityOptions[key] ?? [], help: qualityOptions[key] ? '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。' : '',
-  })), assets: [], bootstrap: { demo: true }, apply_pending: applyPending }
+  return {
+    fields: Object.entries(settings).map(([key, value]) => ({
+      key,
+      value,
+      label: labels[key],
+      group: key.includes('netease_')
+        ? 'music_netease'
+        : key.includes('qqmusic_')
+          ? 'music_qqmusic'
+          : key.startsWith('voice.')
+            ? 'teamspeak'
+            : key.startsWith('web.')
+              ? 'web'
+              : 'backend',
+      type: qualityOptions[key]
+        ? 'select'
+        : typeof value === 'number'
+          ? 'integer'
+          : key.endsWith('_base')
+            ? 'url'
+            : 'string',
+      sensitive: false,
+      configured: true,
+      restart: key.startsWith('voice.') ? 'voice' : 'none',
+      minimum: key.endsWith('_port') ? 1 : null,
+      maximum: key.endsWith('_port') ? 65535 : null,
+      options: qualityOptions[key] ?? [],
+      help: qualityOptions[key] ? '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。' : '',
+    })),
+    assets: [],
+    bootstrap: { demo: true },
+    apply_pending: applyPending,
+  }
 }
+
 function check(id: string, label: string, detail: string) {
   return { id, label, status: 'success', detail, action: '', group: 'backend', required: true }
+}
+
+function formatLrcTag(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = (seconds - mins * 60).toFixed(2).padStart(5, '0')
+  return `${String(mins).padStart(2, '0')}:${secs}`
+}
+
+function resolveLyricsForItem(itemId: number): SnapshotLyricLine[] {
+  const queued = queue.find((item) => item.id === itemId)
+  if (queued) {
+    const neteaseMatch = /^netease:(\d+)$/.exec(queued.track_id)
+    if (neteaseMatch) {
+      const lines = data.lyricsBySongId[neteaseMatch[1]]
+      if (lines?.length) return lines
+    }
+    return [{ time: 0, text: `${queued.title} · 暂无离线演示歌词` }]
+  }
+  const bySong = data.lyricsBySongId[String(itemId)]
+  if (bySong?.length) return bySong
+  return [{ time: 0, text: '欢迎来到 TSBot 在线体验' }]
+}
+
+function toPlaylistPayload(pl: SnapshotPlaylist) {
+  const tracks = pl.trackIds
+    .map((id) => songById.get(id))
+    .filter((s): s is SnapshotSong => Boolean(s))
+  return {
+    id: pl.id,
+    name: pl.name,
+    coverImgUrl: pl.cover || fallbackCover,
+    picUrl: pl.cover || fallbackCover,
+    creator: { nickname: pl.creator },
+    description: pl.description,
+    trackCount: pl.trackCount || tracks.length,
+    playCount: pl.playCount,
+    tags: pl.tags,
+    tracks: tracks.map(toNeteaseSong),
+  }
 }
 
 export function demoRequest(path: string, init: RequestInit = {}): unknown {
@@ -98,99 +321,276 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   const route = url.pathname
   const method = init.method || 'GET'
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : {}
-  const auth = { initialized: true, authenticated: true, must_change_password: false, username: 'demo', csrf_token: '' }
+  const auth = {
+    initialized: true,
+    authenticated: true,
+    must_change_password: false,
+    username: 'demo',
+    csrf_token: '',
+  }
   updateClock()
   let result: unknown
+
   if (method === 'GET' && route === '/auth/status') result = auth
-  else if (method === 'GET' && route === '/config/public') result = { app_name: settings['web.app_name'], app_icon: '', log_level: 'WARN', music_quality: {
-    netease: { default: settings['backend.netease_default_quality'], options: qualityOptions['backend.netease_default_quality'] },
-    qqmusic: { default: settings['backend.qqmusic_default_quality'], options: qualityOptions['backend.qqmusic_default_quality'] },
-  } }
-  else if (method === 'GET' && route === '/voice/status') {
-    const selected = queue.find(item => item.id === currentId)
-    result = { state: selected ? playing ? 'playing' : 'paused' : 'idle', track_id: selected?.id,
-      now_playing_title: selected?.title || '', now_playing_artist: selected?.artist || '', now_playing_album: selected?.album || '',
-      artwork_url: selected?.artwork || '', current_time: position, duration: selected?.duration || 0,
-      volume_percent: volume, is_shuffled: shuffled, repeat_mode: repeat,
-      voice_connected: true, teamspeak_connected: true, voice_config_revision: 'demo' }
+  else if (method === 'GET' && route === '/config/public') {
+    result = {
+      app_name: settings['web.app_name'],
+      app_icon: '',
+      log_level: 'WARN',
+      music_quality: {
+        netease: {
+          default: settings['backend.netease_default_quality'],
+          options: qualityOptions['backend.netease_default_quality'],
+        },
+        qqmusic: {
+          default: settings['backend.qqmusic_default_quality'],
+          options: qualityOptions['backend.qqmusic_default_quality'],
+        },
+      },
+    }
+  } else if (method === 'GET' && route === '/voice/status') {
+    const selected = queue.find((item) => item.id === currentId)
+    result = {
+      state: selected ? (playing ? 'playing' : 'paused') : 'idle',
+      track_id: selected?.id,
+      now_playing_title: selected?.title || '',
+      now_playing_artist: selected?.artist || '',
+      now_playing_album: selected?.album || '',
+      artwork_url: selected?.artwork || '',
+      current_time: position,
+      duration: selected?.duration || 0,
+      volume_percent: volume,
+      is_shuffled: shuffled,
+      repeat_mode: repeat,
+      voice_connected: true,
+      teamspeak_connected: true,
+      voice_config_revision: 'demo',
+    }
   } else if (route === '/queue' && method === 'GET') result = queue
-  else if (route === '/queue' && method === 'DELETE') { queue = []; choose(null); result = { ok: true } }
-  else if (route === '/queue/reorder' && method === 'POST') {
+  else if (route === '/queue' && method === 'DELETE') {
+    queue = []
+    choose(null)
+    result = { ok: true }
+  } else if (route === '/queue/reorder' && method === 'POST') {
     const ids = body.track_ids as number[]
-    if (!Array.isArray(ids) || ids.length !== queue.length || new Set(ids).size !== queue.length || ids.some(id => !queue.some(item => item.id === id))) throw new Error('队列顺序无效')
-    queue = ids.map(id => queue.find(item => item.id === id)!); result = { ok: true }
+    if (
+      !Array.isArray(ids) ||
+      ids.length !== queue.length ||
+      new Set(ids).size !== queue.length ||
+      ids.some((id) => !queue.some((item) => item.id === id))
+    ) {
+      throw new Error('队列顺序无效')
+    }
+    queue = ids.map((id) => queue.find((item) => item.id === id)!)
+    result = { ok: true }
   } else if (/^\/queue\/\d+\/play$/.test(route) && method === 'POST') {
     const id = Number(route.split('/')[2])
-    if (!queue.some(item => item.id === id)) throw new Error('队列项目不存在')
-    choose(id); result = { ok: true }
+    if (!queue.some((item) => item.id === id)) throw new Error('队列项目不存在')
+    choose(id)
+    result = { ok: true }
   } else if (/^\/queue\/\d+$/.test(route) && method === 'DELETE') {
-    const id = Number(route.split('/')[2]); queue = queue.filter(item => item.id !== id)
+    const id = Number(route.split('/')[2])
+    queue = queue.filter((item) => item.id !== id)
     if (currentId === id) choose(queue[0]?.id ?? null)
     result = { ok: true }
   } else if (/^\/queue\/(netease|qqmusic|bilibili)$/.test(route) && method === 'POST') {
     const source = route.split('/')[2]
-    const song = catalogue.find(item => String(item.id) === String(body.track_id || body.song_id || body.song_mid || '').replace('demo', '') || `BVdemo${item.id}` === body.video_id) || catalogue[0]
-    const item = track(song, nextId++, source); queue.push(item)
+    let item: Track
+    if (source === 'bilibili') {
+      const bv = String(body.video_id || '')
+      const vid =
+        data.bilibiliVideos.find((v) => v.video_id === bv) ??
+        data.bilibiliVideos[0]
+      item = vid
+        ? {
+            id: nextId++,
+            title: vid.title,
+            artist: vid.artist,
+            album: vid.album,
+            artwork: vid.cover || fallbackCover,
+            duration: Math.max(1, Math.round(vid.duration_ms / 1000)),
+            track_id: `bilibili:${vid.video_id}`,
+          }
+        : toQueueTrack(data.songs[0], nextId++, source)
+    } else if (source === 'qqmusic' && data.qqSongs.length) {
+      const mid = String(body.song_mid || body.track_id || '')
+      const qSong =
+        data.qqSongs.find((s) => s.mid === mid || String(s.id) === mid) ??
+        data.qqSongs[0]
+      item = {
+        id: nextId++,
+        title: qSong.name,
+        artist: qSong.artists.join(' / '),
+        album: qSong.album,
+        artwork: qSong.cover || fallbackCover,
+        duration: qSong.durationSec,
+        track_id: `qqmusic:${qSong.mid}`,
+      }
+    } else {
+      const rawKey = String(body.track_id || body.song_id || body.song_mid || body.id || '')
+      const song = songById.get(Number(rawKey)) || data.songs[0]
+      item = toQueueTrack(song, nextId++, source)
+    }
+    queue.push(item)
     if (body.play_now) choose(item.id)
     result = { ok: true, id: item.id, source_url: '' }
   } else if (route.startsWith('/voice/') && method !== 'GET') {
-    if (route === '/voice/play') { if (currentId === null) choose(queue[0]?.id ?? null); else playing = true }
-    else if (route === '/voice/pause') playing = false
+    if (route === '/voice/play') {
+      if (currentId === null) choose(queue[0]?.id ?? null)
+      else playing = true
+    } else if (route === '/voice/pause') playing = false
     else if (route === '/voice/stop') choose(null)
     else if (route === '/voice/next') advance(1)
     else if (route === '/voice/previous') advance(-1)
-    else if (route === '/voice/seek') position = Math.min(Math.max(0, Number(body.time) || 0), queue.find(item => item.id === currentId)?.duration || 0)
-    else if (route === '/voice/volume') volume = Math.min(100, Math.max(0, Number(body.volume_percent) || 0))
-    else if (route === '/voice/shuffle') shuffled = !!body.enabled
-    else if (route === '/voice/repeat') repeat = ['none', 'once', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
-    else if (route === '/voice/fx') fx = { ...fx, ...body }
+    else if (route === '/voice/seek') {
+      const maxDur = queue.find((item) => item.id === currentId)?.duration || 0
+      position = Math.min(Math.max(0, Number(body.time) || 0), maxDur)
+    } else if (route === '/voice/volume') {
+      volume = Math.min(100, Math.max(0, Number(body.volume_percent) || 0))
+    } else if (route === '/voice/shuffle') shuffled = !!body.enabled
+    else if (route === '/voice/repeat') {
+      repeat = ['none', 'once', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
+    } else if (route === '/voice/fx') fx = { ...fx, ...body }
     else throw new Error('演示模式不支持此操作')
     result = { ok: true }
   } else if (route === '/voice/fx' && method === 'GET') result = fx
   else if (route === '/search' && method === 'GET') {
-    const keyword = (url.searchParams.get('keywords') || '').toLowerCase()
-    const songs = catalogue.filter(song => `${song.name} ${song.artist} ${song.album}`.toLowerCase().includes(keyword))
-    result = { raw: { result: { songs: songs.map(neteaseSong), songCount: songs.length } } }
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const songs = data.songs.filter((song) =>
+      `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword),
+    )
+    result = { raw: { result: { songs: songs.map(toNeteaseSong), songCount: songs.length } } }
   } else if (route === '/qqmusic/search/songs' && method === 'GET') {
-    const keyword = (url.searchParams.get('keywords') || '').toLowerCase()
-    result = { songs: catalogue.filter(song => `${song.name} ${song.artist}`.toLowerCase().includes(keyword)).map(song => ({ ...neteaseSong(song), mid: `demo${song.id}`, singer: [{ name: song.artist }], album: { name: song.album }, interval: song.duration })) }
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    if (data.qqSongs.length) {
+      const songs = data.qqSongs
+        .filter((s) => `${s.name} ${s.artists.join(' ')} ${s.album}`.toLowerCase().includes(keyword))
+        .map(toQqSongPayload)
+      result = { songs }
+    } else {
+      const songs = data.songs
+        .filter((song) => `${song.name} ${song.artists.join(' ')}`.toLowerCase().includes(keyword))
+        .map((song) => ({
+          ...toNeteaseSong(song),
+          mid: `demo${song.id}`,
+          singer: song.artists.map((name) => ({ name })),
+          album: { name: song.album },
+          interval: song.durationSec,
+        }))
+      result = { songs }
+    }
   } else if (route === '/bilibili/search/videos' && method === 'GET') {
-    const keyword = (url.searchParams.get('keywords') || '').toLowerCase()
-    result = { items: catalogue.filter(song => `${song.name} ${song.artist}`.toLowerCase().includes(keyword)).map(song => ({ video_id: `BVdemo${song.id}`, title: song.name, artist: song.artist, album: song.album, artwork_url: cover, duration_ms: song.duration * 1000, description: '交互演示数据，不对应真实平台视频。' })), has_more: false }
-  } else if (route === '/netease/search/hot') result = { result: { hots: catalogue.map(song => ({ first: song.name })) } }
-  else if (route === '/netease/search/default') result = { data: { showKeyword: '一起听见' } }
-  else if (route === '/netease/search/suggest') result = { result: { allMatch: catalogue.map(song => ({ keyword: song.name })) } }
-  else if (route === '/netease/playlist/categories') result = { sub: [{ name: '全部' }, { name: '轻音乐' }] }
-  else if (/^\/netease\/playlist\/\d+\/detail$/.test(route)) {
-    result = { playlist: { id: Number(route.split('/')[3]), name: '一起听歌 · TSBot Sessions', coverImgUrl: cover, creator: { nickname: 'TSBot' }, description: '示例歌单，可尝试添加到队列。演示不会播放真实音频。', tracks: catalogue.map(neteaseSong), trackCount: catalogue.length, playCount: 1280, tags: ['轻音乐'] } }
-  } else if (['/netease/playlist/top', '/netease/playlist/highquality', '/netease/recommend/playlists'].includes(route)) {
-    const playlists = [1, 2, 3].map(id => ({ id, name: ['一起听歌', '深夜频道', '周末电台'][id - 1], coverImgUrl: cover, picUrl: cover, trackCount: 4, playCount: 1280, creator: { nickname: 'TSBot' } }))
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const items = data.bilibiliVideos
+      .filter((v) =>
+        `${v.title} ${v.artist} ${v.album} ${v.description}`.toLowerCase().includes(keyword),
+      )
+      .map((v) => ({
+        video_id: v.video_id,
+        title: v.title,
+        artist: v.artist,
+        album: v.album,
+        artwork_url: v.cover || fallbackCover,
+        duration_ms: v.duration_ms,
+        description: v.description || '交互演示数据，来自公开快照。',
+      }))
+    result = { items, has_more: false }
+  } else if (route === '/netease/search/hot') {
+    result = { result: { hots: data.hotKeywords.map((first) => ({ first })) } }
+  } else if (route === '/netease/search/default') {
+    result = { data: { showKeyword: data.defaultKeyword } }
+  } else if (route === '/netease/search/suggest') {
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const matches = data.songs
+      .filter((s) => s.name.toLowerCase().includes(keyword))
+      .slice(0, 6)
+      .map((s) => ({ keyword: s.name }))
+    result = { result: { allMatch: matches } }
+  } else if (route === '/netease/playlist/categories') {
+    result = { sub: [{ name: '全部' }, ...data.categories.map((name) => ({ name }))] }
+  } else if (/^\/netease\/playlist\/\d+\/detail$/.test(route)) {
+    const pid = Number(route.split('/')[3])
+    const found = data.playlists.find((p) => p.id === pid) ?? data.playlists[0]
+    result = { playlist: toPlaylistPayload(found) }
+  } else if (
+    ['/netease/playlist/top', '/netease/playlist/highquality', '/netease/recommend/playlists'].includes(route)
+  ) {
+    const cat = (url.searchParams.get('cat') || '').trim()
+    const filtered =
+      cat && cat !== '全部'
+        ? data.playlists.filter((p) => p.tags.includes(cat) || p.name.includes(cat))
+        : data.playlists
+    const playlists = (filtered.length ? filtered : data.playlists).map(toPlaylistPayload)
     result = { playlists, result: playlists }
-  } else if (route === '/netease/likes') result = { songs: catalogue.map(neteaseSong), has_more: false, offset: 0, limit: 200 }
-  else if (route.startsWith('/lyrics/')) result = { lyrics: [
-    { time: 0, text: '欢迎来到 TSBot 在线体验' }, { time: 8000, text: '把喜欢的旋律加入队列' },
-    { time: 16000, text: '和频道里的朋友一起听见' }, { time: 26000, text: '这里展示歌词同步，不播放真实音频' },
-    { time: 40000, text: '部署后连接你的 TeamSpeak 频道' },
-  ] }
-  else if (route === '/history' && method === 'GET') result = history.map(item => ({ ...item, played_at: new Date(Date.now() - 3600000).toISOString() }))
-  else if (/^\/history\/\d+\/replay$/.test(route) && method === 'POST') {
-    const source = history.find(item => item.id === Number(route.split('/')[2]))
+  } else if (route === '/netease/likes') {
+    result = {
+      songs: data.songs.slice(0, 12).map(toNeteaseSong),
+      has_more: false,
+      offset: 0,
+      limit: 200,
+    }
+  } else if (/^\/lyrics\/\d+$/.test(route)) {
+    const itemId = Number(route.split('/')[2])
+    result = { lyrics: resolveLyricsForItem(itemId) }
+  } else if (/^\/netease\/song\/\d+\/lyric$/.test(route)) {
+    const songId = route.split('/')[3]
+    const lines = data.lyricsBySongId[songId] ?? []
+    const lrc = lines.map((ln) => `[${formatLrcTag(ln.time)}]${ln.text}`).join('\n')
+    const tlyric = lines
+      .filter((ln) => Boolean(ln.trans))
+      .map((ln) => `[${formatLrcTag(ln.time)}]${ln.trans}`)
+      .join('\n')
+    result = { lrc: { lyric: lrc }, tlyric: { lyric: tlyric } }
+  } else if (/^\/qqmusic\/song\/[^/]+\/lyric$/.test(route)) {
+    const songMid = route.split('/')[3]
+    const rawId = songMid.replace(/^demo/, '')
+    const lines = data.lyricsBySongId[rawId] ?? [{ time: 0, text: '欢迎来到 TSBot 在线体验' }]
+    result = {
+      lyric: {
+        lyric: lines.map((ln) => ({ time: formatLrcTag(ln.time), lyric: ln.text })),
+      },
+    }
+  } else if (route === '/history' && method === 'GET') {
+    result = history.map((item, idx) => ({
+      ...item,
+      played_at: new Date(Date.now() - (idx + 1) * 3600_000).toISOString(),
+    }))
+  } else if (/^\/history\/\d+\/replay$/.test(route) && method === 'POST') {
+    const source = history.find((item) => item.id === Number(route.split('/')[2]))
     if (!source) throw new Error('历史记录不存在')
-    const item = { ...source, id: nextId++ }; queue.push(item)
+    const item = { ...source, id: nextId++ }
+    queue.push(item)
     if (url.searchParams.get('play_now') === 'true') choose(item.id)
     result = { ok: true, id: item.id }
   } else if (route === '/admin/settings' && method === 'GET') result = payload()
   else if (route === '/admin/settings' && method === 'PUT') {
     const values = body.values || {}
-    if (Object.keys(values).some(key => !Object.prototype.hasOwnProperty.call(settings, key))) throw new Error('演示模式不接收密码或平台凭据')
-    settings = { ...settings, ...values }; applyPending = !body.apply
+    if (Object.keys(values).some((key) => !Object.prototype.hasOwnProperty.call(settings, key))) {
+      throw new Error('演示模式不接收密码或平台凭据')
+    }
+    settings = { ...settings, ...values }
+    applyPending = !body.apply
     result = { ...payload(), ok: true, voice_restart_requested: false }
-  } else if (route === '/admin/diagnostics' && method === 'GET') result = { demo: true, ready: true, checks: [
-    check('backend', '后端服务', '模拟后端就绪'), check('voice', 'Voice 服务', '模拟语音服务就绪'),
-    check('teamspeak', 'TeamSpeak 连接', '模拟机器人已连接；未连接真实服务器'), check('netease', '网易云 API', '模拟音乐接口就绪'),
-  ] }
-  else if (['/admin/status', '/admin/qqmusic/status', '/admin/bilibili/status', '/qqmusic/login/status'].includes(route) && method === 'GET') result = { admin_cookie_set: true, logged_in: true, playwright_available: true, demo: true }
-  else throw new Error('演示模式不连接真实账号或服务。请部署后使用此功能。')
+  } else if (route === '/admin/diagnostics' && method === 'GET') {
+    result = {
+      demo: true,
+      ready: true,
+      checks: [
+        check('backend', '后端服务', '模拟后端就绪'),
+        check('voice', 'Voice 服务', '模拟语音服务就绪'),
+        check('teamspeak', 'TeamSpeak 连接', '模拟机器人已连接；未连接真实服务器'),
+        check('netease', '网易云 API', '模拟音乐接口就绪'),
+      ],
+    }
+  } else if (
+    ['/admin/status', '/admin/qqmusic/status', '/admin/bilibili/status', '/qqmusic/login/status'].includes(route) &&
+    method === 'GET'
+  ) {
+    result = { admin_cookie_set: true, logged_in: true, playwright_available: true, demo: true }
+  } else {
+    throw new Error('演示模式不连接真实账号或服务。请部署后使用此功能。')
+  }
+
   // Match JSON transport semantics; callers must not mutate the shared demo state.
   return JSON.parse(JSON.stringify(result))
 }

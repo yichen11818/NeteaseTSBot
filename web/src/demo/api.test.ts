@@ -1,26 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoRequest, resetDemo } from './api'
+import snapshot from './snapshot.json'
 
 const get = (path: string): any => demoRequest(path)
-const send = (path: string, body: unknown = {}, method = 'POST'): any => demoRequest(path, { method, body: JSON.stringify(body) })
+const send = (path: string, body: unknown = {}, method = 'POST'): any =>
+  demoRequest(path, { method, body: JSON.stringify(body) })
 
-beforeEach(() => { vi.useRealTimers(); resetDemo() })
+beforeEach(() => {
+  vi.useRealTimers()
+  resetDemo()
+})
 
 describe('offline demo behavior', () => {
-  it('searches sample tracks and updates the queue without a network request', () => {
-    const fetch = vi.fn(() => { throw new Error('network forbidden') })
+  it('searches real snapshot tracks and updates the queue without a network request', () => {
+    const fetch = vi.fn(() => {
+      throw new Error('network forbidden')
+    })
     vi.stubGlobal('fetch', fetch)
     try {
-      const songs = get('/search?keywords=Weekend').raw.result.songs
-      expect(songs).toHaveLength(1)
-      const added = send('/queue/netease', { track_id: String(songs[0].id), play_now: true })
-      expect(get('/voice/status').now_playing_title).toBe(songs[0].name)
+      const target = snapshot.songs[snapshot.songs.length - 1]
+      const songs = get(`/search?keywords=${encodeURIComponent(target.name)}`).raw.result.songs
+      const exact = songs.find((item: any) => item.id === target.id)
+      expect(exact).toBeDefined()
+
+      const initialLen = get('/queue').length
+      const added = send('/queue/netease', { track_id: String(target.id), play_now: true })
+      expect(get('/voice/status').now_playing_title).toBe(target.name)
       expect(get('/voice/status').track_id).toBe(added.id)
-      expect(get('/queue').find((item: any) => item.id === added.id).duration).toBe(172)
-      expect(get('/voice/status').duration).toBe(172)
-      expect(get('/queue')).toHaveLength(4)
+      expect(get('/queue').find((item: any) => item.id === added.id).duration).toBe(target.durationSec)
+      expect(get('/voice/status').duration).toBe(target.durationSec)
+      expect(get('/queue')).toHaveLength(initialLen + 1)
       expect(fetch).not.toHaveBeenCalled()
-    } finally { vi.unstubAllGlobals() }
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps playback position paused and resumes the simulated clock', () => {
@@ -38,14 +51,35 @@ describe('offline demo behavior', () => {
   })
 
   it('handles reordering, removing the current item and clearing the queue', () => {
-    send('/queue/reorder', { track_ids: [3, 2, 1] })
-    expect(get('/queue').map((item: any) => item.id)).toEqual([3, 2, 1])
-    expect(() => send('/queue/reorder', { track_ids: [1, 1, 2] })).toThrow('无效')
+    const ids = get('/queue').map((item: any) => item.id) as number[]
+    const reversed = [...ids].reverse()
+    send('/queue/reorder', { track_ids: reversed })
+    expect(get('/queue').map((item: any) => item.id)).toEqual(reversed)
+    expect(() => send('/queue/reorder', { track_ids: [ids[0], ids[0], ids[1]] })).toThrow('无效')
     send('/queue/1', {}, 'DELETE')
-    expect(get('/voice/status').track_id).toBe(3)
+    expect(get('/voice/status').track_id).toBe(reversed[0])
     send('/queue', {}, 'DELETE')
     expect(get('/queue')).toEqual([])
     expect(get('/voice/status').state).toBe('idle')
+  })
+
+  it('serves real timed lyrics in seconds for queued tracks and switches with queue changes', () => {
+    const status = get('/voice/status')
+    const firstLyrics = get(`/lyrics/${status.track_id}`).lyrics as Array<{ time: number; text: string }>
+    expect(firstLyrics.length).toBeGreaterThanOrEqual(8)
+    for (let i = 1; i < firstLyrics.length; i++) {
+      expect(firstLyrics[i].time).toBeGreaterThanOrEqual(firstLyrics[i - 1].time)
+    }
+    expect(Math.max(...firstLyrics.map((ln) => ln.time))).toBeLessThanOrEqual(status.duration + 15)
+
+    send('/queue/2/play')
+    const nextStatus = get('/voice/status')
+    const secondLyrics = get(`/lyrics/${nextStatus.track_id}`).lyrics as Array<{ time: number; text: string }>
+    expect(secondLyrics.length).toBeGreaterThanOrEqual(8)
+    expect(secondLyrics).not.toEqual(firstLyrics)
+
+    expect(get('/netease/playlist/top').playlists.length).toBeGreaterThanOrEqual(4)
+    expect(get('/netease/search/hot').result.hots.length).toBeGreaterThanOrEqual(5)
   })
 
   it('returns independent response data and resets changed state', () => {
