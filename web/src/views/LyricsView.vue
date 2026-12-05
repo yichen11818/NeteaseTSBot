@@ -189,7 +189,7 @@ onUnmounted(() => {
     :style="{ backgroundColor: activeSkin.plate }"
   >
     <div class="relative h-full w-full overflow-hidden rounded-[26px]">
-      <GradientCanvas :stops="activeSkin.stops" :plate="activeSkin.plate" />
+      <GradientCanvas :stops="activeSkin.stops" :mode="activeSkin.mode" :plate="activeSkin.plate" />
 
       <div class="relative z-10 flex h-full flex-col">
         <div class="flex items-center justify-between px-4 pt-4 md:px-6">

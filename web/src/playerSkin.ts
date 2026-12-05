@@ -10,12 +10,16 @@ export interface PlayerSkinStop {
   size: number
 }
 
+export type SkinMode = 'flow' | 'sky' | 'aurora' | 'mesh'
+
 export interface PlayerSkin {
   id: PlayerSkinId
   name: string
   summary: string
   /** Four colour spots, exactly like the gradient builder. */
   stops: PlayerSkinStop[]
+  /** Renderer used for this skin. */
+  mode: SkinMode
   /** Backdrop behind the canvas plate. */
   plate: string
   lightText: boolean
@@ -27,6 +31,7 @@ export const PLAYER_SKINS: PlayerSkin[] = [
     name: '经典',
     summary: '保留原来的播放页：模糊封面与光斑。',
     stops: [],
+    mode: 'flow',
     plate: '#000000',
     lightText: true,
   },
@@ -40,6 +45,7 @@ export const PLAYER_SKINS: PlayerSkin[] = [
       { name: 'Peach pink', hex: '#F09199', x: 0.38, y: 0.48, size: 0.95 },
       { name: 'Ancient purple', hex: '#895B8A', x: 0.86, y: 0.78, size: 0.75 },
     ],
+    mode: 'flow',
     plate: '#f6f2f4',
     lightText: false,
   },
@@ -53,6 +59,7 @@ export const PLAYER_SKINS: PlayerSkin[] = [
       { name: 'Lagoon', hex: '#0F9CC2', x: 0.3, y: 0.7, size: 0.9 },
       { name: 'Deep sea', hex: '#274A78', x: 0.88, y: 0.62, size: 0.65 },
     ],
+    mode: 'sky',
     plate: '#eef7f9',
     lightText: false,
   },
@@ -61,12 +68,13 @@ export const PLAYER_SKINS: PlayerSkin[] = [
     name: 'Aurora',
     summary: '兰粉与紫罗兰，Orchid 的四色分布。',
     stops: [
-      { name: 'Blossom', hex: '#FBEFFB', x: 0.14, y: 0.2, size: 0.85 },
-      { name: 'Orchid', hex: '#E794C9', x: 0.48, y: 0.36, size: 0.8 },
-      { name: 'Violet', hex: '#9678CE', x: 0.72, y: 0.2, size: 0.6 },
-      { name: 'Indigo', hex: '#4A3894', x: 0.3, y: 0.82, size: 0.8 },
+      { name: 'Frost', hex: '#DFFBFF', x: 0.14, y: 0.2, size: 0.85 },
+      { name: 'Aurora', hex: '#5CE3E6', x: 0.48, y: 0.36, size: 0.8 },
+      { name: 'Deep sea', hex: '#274A78', x: 0.72, y: 0.2, size: 0.6 },
+      { name: 'Violet', hex: '#4A3894', x: 0.3, y: 0.82, size: 0.8 },
     ],
-    plate: '#f7f1fa',
+    mode: 'aurora',
+    plate: '#161b34',
     lightText: false,
   },
   {
@@ -79,6 +87,7 @@ export const PLAYER_SKINS: PlayerSkin[] = [
       { name: 'Coral', hex: '#F0574D', x: 0.8, y: 0.2, size: 0.55 },
       { name: 'Plum', hex: '#5D2A66', x: 0.35, y: 0.85, size: 0.75 },
     ],
+    mode: 'mesh',
     plate: '#fdf3ec',
     lightText: false,
   },
