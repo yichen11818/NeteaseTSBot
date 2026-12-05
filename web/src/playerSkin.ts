@@ -75,7 +75,7 @@ export const PLAYER_SKINS: PlayerSkin[] = [
     ],
     mode: 'aurora',
     plate: '#161b34',
-    lightText: false,
+    lightText: true,
   },
   {
     id: 'mesh',

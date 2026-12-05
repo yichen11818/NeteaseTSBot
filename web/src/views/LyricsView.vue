@@ -204,10 +204,16 @@ onUnmounted(() => {
         </div>
 
         <main class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
-          <h1 class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight text-slate-900 md:text-6xl lg:text-7xl">
+          <h1
+            class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight md:text-6xl lg:text-7xl"
+            :class="activeSkin.lightText ? 'text-white drop-shadow-[0_2px_24px_rgba(0,0,0,0.35)]' : 'text-slate-900'"
+          >
             {{ title || '暂无播放' }}
           </h1>
-          <p class="mt-4 text-[11px] uppercase tracking-[0.28em] text-slate-500">
+          <p
+            class="mt-4 text-[11px] uppercase tracking-[0.28em]"
+            :class="activeSkin.lightText ? 'text-white/70' : 'text-slate-500'"
+          >
             {{ artist || '选择一首歌开始' }}
           </p>
 
@@ -217,7 +223,7 @@ onUnmounted(() => {
               :track-id="trackId"
               :current-time="currentTime"
               :is-visible="true"
-              theme="light"
+              :theme="activeSkin.lightText ? 'dark' : 'light'"
               class="selectable max-h-[28vh]"
             />
           </div>
@@ -236,7 +242,10 @@ onUnmounted(() => {
               ></span>
             </div>
 
-            <div class="mt-1 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+            <div
+              class="mt-1 flex items-center justify-between text-[10px] font-mono tabular-nums"
+              :class="activeSkin.lightText ? 'text-white/60' : 'text-slate-500'"
+            >
               <span>{{ formatTime(currentTime) }}</span>
               <span>{{ formatTime(duration) }}</span>
             </div>
