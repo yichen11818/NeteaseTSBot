@@ -10,7 +10,7 @@ Listen together in your TeamSpeak channel. Search and queue **Netease Cloud Musi
 
 **NeteaseTSBot** supports **TeamSpeak 3 / 6**, with playback queues, lyrics, and prebuilt Docker images for self-hosting.
 
-**v1.0.0 major update:** independent multi-server playback from one project and Web console, plus playback recovery, per-provider quality, TS6 levels and security fixes. [Full release notes and linked issues](docs/releases/v1.0.0.md).
+**v1.2.0 update:** 16 WCAG-verified console themes with a theme-adaptive waveform logo, 5 fullscreen playback layouts (split, stage, lyric-sweep, vinyl, cassette) with custom GL/Canvas dynamic backdrops and album cover palette extraction, Chinese-localized Ambient Studio & matching floating Audio Effects drawer, aligned library grids, and an enriched offline demo. [Release notes](docs/releases/v1.2.0.md).
 
 **Multiple servers, one project:** one Web console can manage independent TeamSpeak bots, each with its own queue, volume, channel, music accounts, administrator and persistent data. Copy `servers.example.json` to `servers.json`, run `python scripts/multi_server.py --init-env`, then build and start the generated Compose project from source. Use the Web server selector to switch bots. See the [operations guide](HOWTOSTART.md#一个项目连接多个-teamspeak-服务器) for setup, migration and verification scope. The existing startup scripts remain single-server entry points. Generated services include health checks, restart-on-exit policies and log rotation. The shared Web gateway starts independently of instance health, so one unavailable instance cannot block the management entry point.
 

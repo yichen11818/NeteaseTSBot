@@ -10,7 +10,7 @@
 
 **NeteaseTSBot** 支持 **TeamSpeak 3 / 6**，提供播放队列、歌词和 Docker 预构建镜像，可自行部署。
 
-**v1.1.0 更新：** B 站深度适配——WBI 签名、Hi-Res/杜比音质、AI 字幕、分 P 选择、合集与收藏夹批量导入（Web + 聊天）；播放模式调整为顺序 / 随机 / 列表循环 / 单曲循环四种。[完整更新说明](docs/releases/v1.1.0.md)。
+**v1.2.0 更新：** 新增 16 套高对比度控制台主题与自适应声波 Logo、5 套全景播放页布局（含逐字流体 / 黑胶 / 磁带）与动态背景、全中文化「氛围工坊」及毛玻璃「输出音效」悬浮窗，同时统一对齐「我的音乐」列表与在线演示。[完整更新说明](docs/releases/v1.2.0.md)。
 
 [快速部署](#先把机器人跑起来) · [聊天指令](#teamspeak-聊天指令) · [API 文档](docs/API.md) · [参与贡献](CONTRIBUTING.md) · [反馈问题](https://github.com/yichen11818/NeteaseTSBot/issues/new/choose)
 
