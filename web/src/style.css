@@ -929,156 +929,121 @@ pre {
   background: transparent;
 }
 
-/* ── 苔原（浅色 + 青绿强调） ─────────────────────────────── */
-body.theme-forest {
-  --forest-accent: #0f9d76;
-  --forest-accent-strong: #0b7d5d;
-  --forest-accent-soft: #e8f7f1;
-  --forest-accent-line: #a7e8d2;
+/* ── 主题：由 theme.ts 写入的 --t-* 变量驱动 ───────────────── */
+body[data-theme] .app-shell,
+body[data-theme] .bg-gray-50,
+body[data-theme] .bg-slate-50 {
+  background-color: var(--t-page) !important;
 }
 
-body.theme-forest .bg-gray-50,
-body.theme-forest .bg-slate-50 {
-  background-color: #f4f8f5 !important;
+body[data-theme] .bg-white,
+body[data-theme] [class*="bg-white/"] {
+  background-color: var(--t-panel) !important;
 }
 
-body.theme-forest .bg-blue-600,
-body.theme-forest .bg-blue-500 {
-  background-color: var(--forest-accent) !important;
+body[data-theme] .bg-gray-100,
+body[data-theme] .bg-gray-200,
+body[data-theme] .hover\:bg-gray-100:hover,
+body[data-theme] .hover\:bg-gray-50:hover {
+  background-color: var(--t-subtle) !important;
 }
 
-body.theme-forest .hover\:bg-blue-700:hover {
-  background-color: var(--forest-accent-strong) !important;
+body[data-theme] .theme-sidebar-shell,
+body[data-theme] .theme-player-shell,
+body[data-theme] .theme-settings-panel,
+body[data-theme] .theme-floating-panel,
+body[data-theme] .theme-topbar-shell {
+  background-color: var(--t-panel) !important;
+  border-color: var(--t-border) !important;
 }
 
-body.theme-forest .bg-blue-50 {
-  background-color: var(--forest-accent-soft) !important;
+body[data-theme] .text-gray-900,
+body[data-theme] .text-gray-800,
+body[data-theme] .text-gray-700 {
+  color: var(--t-text) !important;
 }
 
-body.theme-forest .text-blue-600 { color: var(--forest-accent) !important; }
-body.theme-forest .text-blue-700 { color: var(--forest-accent-strong) !important; }
-body.theme-forest .hover\:text-blue-600:hover { color: var(--forest-accent) !important; }
-
-body.theme-forest .border-blue-200,
-body.theme-forest .border-blue-500 {
-  border-color: var(--forest-accent-line) !important;
+body[data-theme] .text-gray-600,
+body[data-theme] .text-gray-500,
+body[data-theme] .text-gray-400 {
+  color: var(--t-muted) !important;
 }
 
-body.theme-forest .border-blue-500 { border-color: var(--forest-accent) !important; }
-
-body.theme-forest .ring-blue-100 { --tw-ring-color: var(--forest-accent-soft) !important; }
-body.theme-forest .ring-blue-400 { --tw-ring-color: #34d399 !important; }
-body.theme-forest .focus\:border-blue-400:focus { border-color: var(--forest-accent) !important; }
-
-body.theme-forest .fx-range::-webkit-slider-thumb,
-body.theme-forest .fx-switch:checked { background: var(--forest-accent); }
-
-/* ── 午夜（深蓝紫 + 品红强调） ───────────────────────────── */
-body.theme-midnight {
-  --midnight-page: #0f1024;
-  --midnight-panel: #1b1c36;
-  --midnight-subtle: #23244a;
-  --midnight-border: #2e3060;
-  --midnight-text: #e9e9f7;
-  --midnight-muted: #a3a4c6;
-  --midnight-accent: #a855f7;
-  --midnight-accent-strong: #c084fc;
-  --midnight-accent-soft: #2c1b4d;
+body[data-theme] .border-gray-100,
+body[data-theme] .border-gray-200 {
+  border-color: var(--t-border) !important;
 }
 
-body.theme-midnight {
-  background-color: var(--midnight-page);
-  color: var(--midnight-text);
+body[data-theme] .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--t-border) !important;
 }
 
-body.theme-midnight .app-shell,
-body.theme-midnight .bg-gray-50,
-body.theme-midnight .bg-slate-50 {
-  background-color: var(--midnight-page) !important;
+body[data-theme] .bg-blue-600,
+body[data-theme] .bg-blue-500 {
+  background-color: var(--t-accent) !important;
 }
 
-body.theme-midnight .bg-white,
-body.theme-midnight [class*="bg-white/"] {
-  background-color: var(--midnight-panel) !important;
+body[data-theme] .hover\:bg-blue-700:hover,
+body[data-theme] .hover\:bg-blue-600:hover {
+  background-color: var(--t-accentStrong) !important;
 }
 
-body.theme-midnight .theme-sidebar-shell,
-body.theme-midnight .theme-player-shell,
-body.theme-midnight .theme-settings-panel,
-body.theme-midnight .theme-floating-panel {
-  background-color: var(--midnight-panel) !important;
-  border-color: var(--midnight-border) !important;
+body[data-theme] .bg-blue-50,
+body[data-theme] .bg-blue-100 {
+  background-color: var(--t-accent-soft) !important;
 }
 
-body.theme-midnight .bg-gray-100,
-body.theme-midnight .bg-gray-200,
-body.theme-midnight .hover\:bg-gray-100:hover {
-  background-color: var(--midnight-subtle) !important;
+body[data-theme] .text-blue-600,
+body[data-theme] .text-blue-700,
+body[data-theme] .hover\:text-blue-600:hover {
+  color: var(--t-accent) !important;
 }
 
-body.theme-midnight .text-gray-900,
-body.theme-midnight .text-gray-800,
-body.theme-midnight .text-gray-700 {
-  color: var(--midnight-text) !important;
+body[data-theme] .border-blue-200,
+body[data-theme] .border-blue-500 {
+  border-color: var(--t-accent-line) !important;
 }
 
-body.theme-midnight .text-gray-600,
-body.theme-midnight .text-gray-500,
-body.theme-midnight .text-gray-400 {
-  color: var(--midnight-muted) !important;
+body[data-theme] .border-blue-500 {
+  border-color: var(--t-accent) !important;
 }
 
-body.theme-midnight .border-gray-100,
-body.theme-midnight .border-gray-200 {
-  border-color: var(--midnight-border) !important;
+body[data-theme] .ring-blue-100 { --tw-ring-color: var(--t-accent-soft) !important; }
+body[data-theme] .ring-blue-400 { --tw-ring-color: var(--t-accent) !important; }
+body[data-theme] .focus\:border-blue-400:focus { border-color: var(--t-accent) !important; }
+
+body[data-theme] .fx-range::-webkit-slider-thumb,
+body[data-theme] .fx-range::-moz-range-thumb,
+body[data-theme] .fx-switch:checked {
+  background: var(--t-accent);
 }
 
-body.theme-midnight .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: var(--midnight-border) !important;
+body[data-theme] .fx-range { background: var(--t-border); }
+body[data-theme] .fx-switch { background: var(--t-border); }
+
+body[data-theme] .theme-sidebar-shell a,
+body[data-theme] .theme-sidebar-shell button {
+  color: var(--t-muted);
 }
 
-body.theme-midnight .bg-blue-600,
-body.theme-midnight .bg-blue-500 {
-  background-color: var(--midnight-accent) !important;
-}
-
-body.theme-midnight .hover\:bg-blue-700:hover {
-  background-color: var(--midnight-accent-strong) !important;
-}
-
-body.theme-midnight .bg-blue-50 {
-  background-color: var(--midnight-accent-soft) !important;
-}
-
-body.theme-midnight .text-blue-600 { color: var(--midnight-accent-strong) !important; }
-body.theme-midnight .text-blue-700 { color: var(--midnight-accent-strong) !important; }
-
-body.theme-midnight .border-blue-200,
-body.theme-midnight .border-blue-500 {
-  border-color: var(--midnight-accent) !important;
-}
-
-body.theme-midnight .ring-blue-100 { --tw-ring-color: var(--midnight-accent-soft) !important; }
-body.theme-midnight .ring-blue-400 { --tw-ring-color: var(--midnight-accent) !important; }
-
-body.theme-midnight .fx-range { background: var(--midnight-border); }
-body.theme-midnight .fx-range::-webkit-slider-thumb,
-body.theme-midnight .fx-switch:checked { background: var(--midnight-accent); }
-body.theme-midnight .fx-switch { background: var(--midnight-border); }
-
-body.theme-midnight input,
-body.theme-midnight select,
-body.theme-midnight textarea {
-  background-color: var(--midnight-subtle) !important;
-  color: var(--midnight-text) !important;
-  border-color: var(--midnight-border) !important;
-}
-
-body.theme-midnight .shadow-sm,
-body.theme-midnight .shadow,
-body.theme-midnight .shadow-xl,
-body.theme-midnight .shadow-2xl {
+/* Dark palettes need the shadow and form-control passes. */
+body[data-theme][data-tone="dark"] .shadow-sm,
+body[data-theme][data-tone="dark"] .shadow,
+body[data-theme][data-tone="dark"] .shadow-xl,
+body[data-theme][data-tone="dark"] .shadow-2xl {
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.45) !important;
+}
+
+body[data-theme][data-tone="dark"] input,
+body[data-theme][data-tone="dark"] select,
+body[data-theme][data-tone="dark"] textarea {
+  background-color: var(--t-subtle) !important;
+  color: var(--t-text) !important;
+  border-color: var(--t-border) !important;
+}
+
+body[data-theme][data-tone="dark"] .bg-black {
+  background-color: var(--t-page) !important;
 }
 
 /* ── 主题商店卡片 ────────────────────────────────────────── */

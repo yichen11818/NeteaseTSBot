@@ -9,6 +9,7 @@ import QueueView from './views/QueueView.vue'
 import HistoryView from './views/HistoryView.vue'
 import LyricsView from './views/LyricsView.vue'
 import SettingsView from './views/SettingsView.vue'
+import ThemesView from './views/ThemesView.vue'
 import LoginView from './views/LoginView.vue'
 import ChangePasswordView from './views/ChangePasswordView.vue'
 import { refreshAuth } from './auth'
@@ -30,6 +31,7 @@ export const router = createRouter({
     { path: '/settings', component: SettingsView, meta: { requiresAuth: true } },
     { path: '/setup', redirect: { path: '/settings', query: { group: 'teamspeak' } } },
     { path: '/cookie', redirect: { path: '/settings', query: { group: 'authorization' } } },
+    { path: '/themes', component: ThemesView },
     { path: '/lyrics', component: LyricsView },
   ],
 })

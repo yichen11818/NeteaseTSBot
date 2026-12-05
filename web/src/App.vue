@@ -5,7 +5,6 @@ import MusicPlayer from './components/MusicPlayer.vue'
 import ServerSelector from './components/ServerSelector.vue'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
-import ThemePicker from './components/ThemePicker.vue'
 import { DEMO_MODE } from './demoMode'
 import { PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { 
@@ -16,6 +15,7 @@ import {
   ListMusic, 
   Clock, 
   Settings,
+  Palette,
   Github,
   Menu,
   X
@@ -201,7 +201,14 @@ function toggleSidebar() {
             >
               <Github :size="20" />
             </a>
-            <ThemePicker />
+            <RouterLink
+              to="/themes"
+              class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              title="主题"
+              aria-label="主题"
+            >
+              <Palette :size="20" />
+            </RouterLink>
             <RouterLink
               to="/settings"
               class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
