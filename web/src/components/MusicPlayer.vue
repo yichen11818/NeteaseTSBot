@@ -139,7 +139,8 @@
 
             <div class="hidden md:flex items-center gap-2">
               <div
-                class="relative h-4 w-24 cursor-pointer"
+                class="relative h-4 w-24 cursor-pointer rounded-full transition-shadow"
+                :class="volumeFocused ? 'ring-2 ring-sky-400 ring-offset-2 ring-offset-white dark:ring-offset-gray-900' : ''"
                 @wheel.prevent="adjustVolumeByWheel"
                 @mouseleave="resetVolumeWheel"
               >
@@ -161,6 +162,8 @@
                   @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
                   class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
                   aria-label="音量"
+                  @focus="volumeFocused = true"
+                  @blur="volumeFocused = false"
                 />
               </div>
               <span class="w-9 text-right font-mono text-xs tabular-nums text-gray-500">
@@ -432,6 +435,7 @@ let volumeAuthoritativeUntil = 0
 // Computed properties
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
+const volumeFocused = ref(false)
 const volumePercent = computed(() => Math.min(100, Math.max(0, Math.round(playerState.value.volume))))
 const volumeThumbLeft = computed(() => `clamp(0px, calc(${volumePercent.value}% - 6px), calc(100% - 12px))`)
 const progressPercent = computed(() => {
@@ -655,11 +659,12 @@ async function commitVolume() {
 
 function adjustVolumeByWheel(event: WheelEvent) {
   const lineHeight = 40
+  const pageHeight = typeof window === "undefined" ? 800 : window.innerHeight
   const distance =
     event.deltaMode === WheelEvent.DOM_DELTA_LINE
       ? event.deltaY * lineHeight
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? event.deltaY * 40
+        ? event.deltaY * pageHeight
         : event.deltaY
 
   volumeWheelRemainder += distance
@@ -680,6 +685,12 @@ async function toggleMute() {
       window.clearTimeout(volumeCommitTimer)
       volumeCommitTimer = null
       pendingVolume = null
+    }
+    // A volume PUT already on the wire would otherwise land after the mute and
+    // undo it; wait for it, bounded so a hung request cannot block the button.
+    const deadline = Date.now() + 1000
+    while (volumeRequestInFlight && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
     }
     volumeAuthoritativeUntil = Date.now() + 1000
     const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
