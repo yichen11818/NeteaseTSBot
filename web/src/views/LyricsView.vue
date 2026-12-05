@@ -167,8 +167,6 @@ import GradientCanvas from '../components/GradientCanvas.vue'
 const playerSkin = ref(getCurrentPlayerSkin())
 const isCanvasSkin = computed(() => playerSkin.value !== 'classic')
 const activeSkin = computed(() => playerSkinOption(playerSkin.value))
-const tagsHidden = ref(false)
-const contrastBoost = ref(false)
 const bandGradient = computed(() => {
   const stops = activeSkin.value.stops
   if (!stops.length) return 'linear-gradient(90deg, #cbd5e1, #94a3b8)'
@@ -194,30 +192,10 @@ onUnmounted(() => {
       <GradientCanvas :stops="activeSkin.stops" :plate="activeSkin.plate" />
 
       <div class="relative z-10 flex h-full flex-col">
-        <div class="flex items-start justify-between px-4 pt-4 md:px-6">
-          <div class="flex flex-wrap gap-2">
-            <button
-              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
-              @click="tagsHidden = !tagsHidden"
-            >
-              {{ tagsHidden ? 'Show tags' : 'Hide tags' }}
-            </button>
-            <button
-              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
-              @click="contrastBoost = !contrastBoost"
-            >
-              Contrast
-            </button>
-            <RouterLink
-              to="/themes"
-              class="rounded-full canvas-pill px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-colors "
-            >
-              Frame
-            </RouterLink>
-          </div>
-
+        <div class="flex items-center justify-between px-4 pt-4 md:px-6">
+          <span class="h-9 w-9"></span>
           <button
-            class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-700 shadow-sm backdrop-blur transition-colors "
+            class="grid h-9 w-9 place-items-center rounded-full canvas-pill shadow-sm backdrop-blur transition-colors"
             aria-label="返回"
             @click="goBack"
           >
@@ -225,27 +203,8 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div
-          v-if="!tagsHidden"
-          class="pointer-events-none absolute right-5 top-[16%] hidden w-56 flex-col gap-7 md:flex"
-        >
-          <div
-            v-for="(stop, index) in activeSkin.stops"
-            :key="stop.hex"
-            class="flex items-center justify-end gap-2 rounded-full canvas-pill px-3 py-1.5 shadow-sm backdrop-blur"
-            :style="{ marginRight: `${(index % 2) * 22}px` }"
-          >
-            <span class="h-3 w-3 rounded-full ring-1 ring-black/10" :style="{ backgroundColor: stop.hex }"></span>
-            <span class="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-600">{{ stop.name }}</span>
-            <span class="font-mono text-[10px] text-slate-400">{{ stop.hex.toUpperCase() }}</span>
-          </div>
-        </div>
-
         <main class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
-          <h1
-            class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight text-slate-900 md:text-6xl lg:text-7xl"
-            :class="contrastBoost ? 'font-medium' : ''"
-          >
+          <h1 class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight text-slate-900 md:text-6xl lg:text-7xl">
             {{ title || '暂无播放' }}
           </h1>
           <p class="mt-4 text-[11px] uppercase tracking-[0.28em] text-slate-500">
