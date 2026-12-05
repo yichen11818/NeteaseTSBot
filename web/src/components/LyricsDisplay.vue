@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { apiGet } from '../api'
 
-interface LyricLine {
+export interface LyricLine {
   time: number
   text: string
+  trans?: string
 }
 
 const props = defineProps<{
@@ -12,23 +13,33 @@ const props = defineProps<{
   currentTime: number
   isVisible: boolean
   showHeader?: boolean
-  theme?: 'light' | 'dark' | 'apple-music'
+  theme?: 'light' | 'dark' | 'apple-music' | 'canvas-light' | 'amll-light' | 'amll-dark'
+  align?: 'center' | 'left'
+}>()
+
+const emit = defineEmits<{
+  seek: [time: number]
 }>()
 
 const showHeader = computed(() => props.showHeader !== false)
 const theme = computed(() => props.theme || 'light')
+const isAmll = computed(() => theme.value === 'amll-light' || theme.value === 'amll-dark')
+const isDarkSurface = computed(
+  () => theme.value === 'dark' || theme.value === 'apple-music' || theme.value === 'amll-dark',
+)
+const isLeftAligned = computed(() => props.align === 'left' || isAmll.value)
 
 const lyrics = ref<LyricLine[]>([])
 const loading = ref(false)
 const error = ref('')
 const lyricsContainer = ref<HTMLElement>()
 const isUserScrolling = ref(false)
-const scrollTimeout = ref<number | null>(null)
+let scrollTimeout: number | null = null
+let programmaticScrollUntil = 0
 
-// Find current lyric line
+// Find current lyric line (props.currentTime is in seconds).
 const currentLineIndex = computed(() => {
   if (!lyrics.value.length) return -1
-  
   let index = -1
   for (let i = 0; i < lyrics.value.length; i++) {
     if (lyrics.value[i].time <= props.currentTime) {
@@ -40,36 +51,55 @@ const currentLineIndex = computed(() => {
   return index
 })
 
-// Load lyrics for current track
+function lineSweepProgress(index: number): number {
+  if (index < currentLineIndex.value) return 1
+  if (index > currentLineIndex.value || currentLineIndex.value < 0) return 0
+  const line = lyrics.value[index]
+  if (!line) return 0
+  const nextLine = lyrics.value[index + 1]
+  const span = nextLine ? Math.max(0.8, nextLine.time - line.time) : 6
+  return Math.max(0, Math.min(1, (props.currentTime - line.time) / span))
+}
+
+function parseTimeToSeconds(timeStr: string): number {
+  if (!timeStr) return 0
+  const parts = timeStr.split(':')
+  if (parts.length !== 2) return 0
+  const minutes = parseInt(parts[0], 10) || 0
+  const seconds = parseFloat(parts[1]) || 0
+  return minutes * 60 + seconds
+}
+
 async function loadLyrics(trackId: number | string) {
   if (!trackId) return
-  
   loading.value = true
   error.value = ''
-  
+
   try {
-    let response: any
-    
-    // Detect platform based on trackId format
-    if (typeof trackId === 'string' && (trackId.startsWith('qqmusic:') || trackId.includes('qqmusic'))) {
-      // QQ Music track
+    if (typeof trackId === 'string' && trackId.includes('qqmusic')) {
       const songMid = trackId.replace('qqmusic:', '')
       const qqResponse = await apiGet<{ lyric: any }>(`/qqmusic/song/${songMid}/lyric?parse=true`)
-      
-      // Convert QQ Music lyric format to our format
-      if (qqResponse.lyric && qqResponse.lyric.lyric) {
-        lyrics.value = qqResponse.lyric.lyric.map((line: any) => ({
-          time: parseTimeToMs(line.time),
-          text: line.lyric || ''
-        })).filter((line: LyricLine) => line.text.trim())
+      if (qqResponse.lyric && Array.isArray(qqResponse.lyric.lyric)) {
+        lyrics.value = qqResponse.lyric.lyric
+          .map((line: any) => ({
+            time: typeof line.time === 'number' ? line.time : parseTimeToSeconds(String(line.time || '')),
+            text: String(line.lyric || ''),
+          }))
+          .filter((line: LyricLine) => line.text.trim())
       } else {
         lyrics.value = []
       }
     } else {
-      // Netease track (legacy format)
       const numericId = typeof trackId === 'string' ? trackId.replace('netease:', '') : trackId
-      response = await apiGet<{ lyrics: LyricLine[] }>(`/lyrics/${numericId}`)
-      lyrics.value = response.lyrics || []
+      const response = await apiGet<{ lyrics: LyricLine[] }>(`/lyrics/${numericId}`)
+      lyrics.value = Array.isArray(response?.lyrics) ? response.lyrics : []
+    }
+    loading.value = false
+    await nextTick()
+    if (props.isVisible) {
+      isUserScrolling.value = false
+      scrollToCurrentLine('auto')
+      requestAnimationFrame(() => scrollToCurrentLine('auto'))
     }
   } catch (e: any) {
     error.value = String(e?.message ?? e)
@@ -79,230 +109,288 @@ async function loadLyrics(trackId: number | string) {
   }
 }
 
-// Helper function to parse time string to milliseconds
-function parseTimeToMs(timeStr: string): number {
-  if (!timeStr) return 0
-  
-  // Parse time format like "00:30.50" or "01:23.45"
-  const parts = timeStr.split(':')
-  if (parts.length !== 2) return 0
-  
-  const minutes = parseInt(parts[0], 10) || 0
-  const seconds = parseFloat(parts[1]) || 0
-  
-  return (minutes * 60 + seconds) * 1000
-}
-// Auto-scroll to current line
-function scrollToCurrentLine() {
-  if (currentLineIndex.value >= 0 && lyricsContainer.value && !isUserScrolling.value) {
-    const container = lyricsContainer.value
-    // Access the inner wrapper's children (the lines)
-    const linesWrapper = container.children[0]
-    if (!linesWrapper) return
-    
-    const currentLine = linesWrapper.children[currentLineIndex.value] as HTMLElement
-    
-    if (currentLine) {
-      // Calculate scroll position manually to avoid affecting parent/window scroll
-      // Use offsetTop if container is positioned, or getBoundingClientRect difference
-      const containerHeight = container.clientHeight
-      const lineHeight = currentLine.offsetHeight
-      // Since the container scrolls, we need the line's position relative to the container content start
-      // offsetTop is usually robust enough if the container is the offsetParent or if structure is simple
-      // But to be safe with getBoundingClientRect:
-      // scrollTop = currentScroll + (lineTop - containerTop) - (halfContainer - halfLine)
-      
-      // We can use offsetTop directly since the line is inside the scrollable container
-      const targetScroll = currentLine.offsetTop - (containerHeight / 2) + (lineHeight / 2)
-      
-      container.scrollTo({
-        top: targetScroll,
-        behavior: 'smooth'
-      })
-    }
-  }
+function scrollToCurrentLine(behavior: ScrollBehavior = 'smooth') {
+  if (currentLineIndex.value < 0 || !lyricsContainer.value || isUserScrolling.value) return
+  const container = lyricsContainer.value
+  const linesWrapper = container.children[0]
+  if (!linesWrapper) return
+  const currentLine = linesWrapper.children[currentLineIndex.value] as HTMLElement | undefined
+  if (!currentLine) return
+
+  const targetScroll = currentLine.offsetTop - container.clientHeight / 2 + currentLine.offsetHeight / 2
+  programmaticScrollUntil = Date.now() + (behavior === 'auto' ? 120 : 950)
+  container.scrollTo({
+    top: Math.max(0, targetScroll),
+    behavior,
+  })
 }
 
-// Handle user scroll events
-function handleScroll() {
+function markUserScrolling() {
+  programmaticScrollUntil = 0
   isUserScrolling.value = true
-  
-  // Clear existing timeout
-  if (scrollTimeout.value) {
-    clearTimeout(scrollTimeout.value)
-  }
-  
-  // Set new timeout to resume auto-scrolling after 3 seconds
-  scrollTimeout.value = window.setTimeout(() => {
+  if (scrollTimeout !== null) clearTimeout(scrollTimeout)
+  scrollTimeout = window.setTimeout(() => {
     isUserScrolling.value = false
-    scrollToCurrentLine()
+    scrollToCurrentLine('smooth')
   }, 3000)
 }
 
-// Handle touch events for mobile
-function handleTouchStart() {
-  isUserScrolling.value = true
-  if (scrollTimeout.value) {
-    clearTimeout(scrollTimeout.value)
-  }
+function handleScroll() {
+  if (Date.now() < programmaticScrollUntil) return
+  markUserScrolling()
 }
 
 function handleTouchEnd() {
-  scrollTimeout.value = window.setTimeout(() => {
+  if (scrollTimeout !== null) clearTimeout(scrollTimeout)
+  scrollTimeout = window.setTimeout(() => {
     isUserScrolling.value = false
-    scrollToCurrentLine()
+    scrollToCurrentLine('smooth')
   }, 3000)
 }
 
-// Watch for track changes
-watch(() => props.trackId, (newTrackId) => {
-  if (newTrackId) {
-    loadLyrics(newTrackId)
+function handleLineClick(line: LyricLine) {
+  isUserScrolling.value = false
+  if (scrollTimeout !== null) {
+    clearTimeout(scrollTimeout)
+    scrollTimeout = null
   }
-}, { immediate: true })
+  emit('seek', line.time)
+  void nextTick(() => scrollToCurrentLine('smooth'))
+}
 
-// Watch for time changes to auto-scroll
-watch(currentLineIndex, () => {
+watch(
+  () => props.trackId,
+  (newTrackId) => {
+    if (newTrackId) {
+      void loadLyrics(newTrackId)
+    } else {
+      lyrics.value = []
+    }
+  },
+  { immediate: true },
+)
+
+watch(currentLineIndex, (nextIdx, prevIdx) => {
   if (props.isVisible) {
-    scrollToCurrentLine()
+    const jump = prevIdx < 0 || Math.abs(nextIdx - prevIdx) > 10
+    void nextTick(() => scrollToCurrentLine(jump ? 'auto' : 'smooth'))
   }
 })
 
-// Get dynamic styling for each line
+watch(
+  () => props.isVisible,
+  (visible) => {
+    if (visible) {
+      void nextTick(() => scrollToCurrentLine('auto'))
+    }
+  },
+)
+
+onBeforeUnmount(() => {
+  if (scrollTimeout !== null) {
+    clearTimeout(scrollTimeout)
+    scrollTimeout = null
+  }
+})
+
+function getLineClass(index: number) {
+  const isCurrent = index === currentLineIndex.value
+  const isPast = index < currentLineIndex.value
+  const alignClass = isLeftAligned.value ? 'text-left' : 'text-center'
+
+  if (theme.value === 'amll-dark' || theme.value === 'amll-light') {
+    return [
+      alignClass,
+      'amll-lyric-line font-bold tracking-tight text-2xl md:text-3xl lg:text-[2.1rem] leading-[1.22]',
+      isCurrent
+        ? 'amll-lyric-line--active scale-[1.02]'
+        : isPast
+          ? 'amll-lyric-line--past scale-[0.98]'
+          : 'amll-lyric-line--upcoming scale-[0.98]',
+    ]
+  }
+
+  if (theme.value === 'canvas-light') {
+    return [
+      alignClass,
+      'leading-snug',
+      isCurrent
+        ? 'canvas-lyric-active text-2xl md:text-3xl font-semibold scale-[1.03]'
+        : isPast
+          ? 'canvas-lyric-past text-base md:text-lg'
+          : 'canvas-lyric-upcoming text-lg md:text-xl hover:opacity-100',
+    ]
+  }
+
+  if (theme.value === 'apple-music') {
+    return [
+      alignClass,
+      'font-semibold tracking-wide text-xl md:text-3xl',
+      isCurrent
+        ? 'text-white opacity-100 scale-105 drop-shadow-[0_0_20px_rgba(255,255,255,0.28)]'
+        : isPast
+          ? 'text-white/40 opacity-35 scale-95 translate-y-0.5'
+          : 'text-white/75 opacity-75 scale-98 hover:scale-100 hover:opacity-95',
+    ]
+  }
+
+  if (theme.value === 'dark') {
+    return [
+      alignClass,
+      isCurrent
+        ? 'text-white font-bold text-2xl lg:text-3xl scale-105 opacity-100'
+        : isPast
+          ? 'text-white/25 text-lg lg:text-xl opacity-55 scale-95'
+          : 'text-white/65 text-lg lg:text-xl opacity-75 hover:scale-[1.02] hover:text-white/90',
+    ]
+  }
+
+  return [
+    alignClass,
+    isCurrent
+      ? 'text-blue-600 font-bold text-2xl scale-105'
+      : isPast
+        ? 'text-gray-300 text-lg opacity-60'
+        : 'text-gray-600 text-lg opacity-80 hover:scale-[1.02] hover:text-blue-500',
+  ]
+}
+
 function getLineStyle(index: number) {
   const isCurrent = index === currentLineIndex.value
   const isPast = index < currentLineIndex.value
   const isNext = index === currentLineIndex.value + 1
-  
+
+  if (isAmll.value) {
+    const dist = currentLineIndex.value < 0 ? 0 : Math.abs(index - currentLineIndex.value)
+    const blurPx = isCurrent || dist <= 1 ? 0 : Math.min((dist - 1) * 0.75, 2.2)
+    return {
+      '--sweep': isCurrent ? lineSweepProgress(index).toFixed(4) : '0',
+      '--amll-blur': `${blurPx.toFixed(2)}px`,
+      opacity: isCurrent ? '1' : isPast ? '0.46' : isNext ? '0.84' : '0.62',
+    } as Record<string, string>
+  }
+
+  if (theme.value === 'canvas-light') {
+    return {
+      opacity: isCurrent ? '1' : isPast ? '0.44' : isNext ? '0.82' : '0.68',
+    }
+  }
+
   if (theme.value === 'apple-music') {
     if (isCurrent) {
       return {
-        textShadow: '0 0 40px rgba(255,255,255,0.6), 0 0 80px rgba(255,255,255,0.3), 0 4px 8px rgba(0,0,0,0.3)',
+        textShadow: '0 0 36px rgba(255,255,255,0.45), 0 4px 12px rgba(0,0,0,0.28)',
         fontWeight: '700',
         letterSpacing: '-0.02em',
-        animation: 'glow 2s ease-in-out infinite alternate'
-      }
-    } else if (isPast) {
-      return {
-        fontWeight: '400',
-        opacity: '0.4',
-        filter: 'blur(0.5px)'
-      }
-    } else if (isNext) {
-      return {
-        fontWeight: '600',
-        opacity: '0.8',
-        textShadow: '0 0 20px rgba(255,255,255,0.2)'
-      }
-    } else {
-      return {
-        fontWeight: '500',
-        opacity: '0.6'
       }
     }
-  } else if (theme.value === 'dark') {
+    if (isPast) {
+      return { fontWeight: '400', opacity: '0.42', filter: 'blur(0.45px)' }
+    }
+    if (isNext) {
+      return { fontWeight: '600', opacity: '0.82', textShadow: '0 0 18px rgba(255,255,255,0.2)' }
+    }
+    return { fontWeight: '500', opacity: '0.62' }
+  }
+
+  if (theme.value === 'dark') {
     return {
-      textShadow: isCurrent ? '0 0 30px rgba(255,255,255,0.5), 0 0 60px rgba(255,255,255,0.3)' : 'none',
-      animation: isCurrent ? 'pulse-dark 1.5s ease-in-out infinite' : 'none'
+      textShadow: isCurrent ? '0 0 28px rgba(255,255,255,0.45)' : 'none',
     }
   }
-  
-  return {
-    animation: isCurrent ? 'pulse-light 1.5s ease-in-out infinite' : 'none'
-  }
+
+  return {}
 }
 </script>
 
 <template>
-  <div class="h-full flex flex-col">
-    <!-- Header -->
-    <div v-if="showHeader" class="flex-shrink-0 p-4 border-b border-gray-200">
+  <div class="flex h-full flex-col">
+    <div v-if="showHeader" class="flex-shrink-0 border-b border-gray-200 p-4">
       <h3 class="text-lg font-semibold text-gray-900">歌词</h3>
     </div>
-    
-    <!-- Content -->
-    <div class="relative flex-1 overflow-hidden">
-      <div
-        v-if="theme === 'dark'"
-        class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-black/50 to-transparent z-10"
-      ></div>
-      <div
-        v-if="theme === 'dark'"
-        class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/50 to-transparent z-10"
-      ></div>
 
-      <!-- Loading state -->
-      <div v-if="loading" class="flex items-center justify-center h-full">
-        <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+    <div class="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        v-if="theme === 'dark'"
+        class="pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-gradient-to-b from-black/50 to-transparent"
+      />
+      <div
+        v-if="theme === 'dark'"
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-16 bg-gradient-to-t from-black/50 to-transparent"
+      />
+
+      <div v-if="loading" class="flex h-full items-center justify-center">
+        <div
+          class="h-8 w-8 animate-spin rounded-full border-b-2"
+          :class="isDarkSurface ? 'border-white/80' : 'border-[#2A2622]'"
+        />
       </div>
-      
-      <!-- Error state -->
-      <div v-else-if="error" class="flex items-center justify-center h-full p-4">
+
+      <div v-else-if="error" class="flex h-full items-center justify-center p-4">
         <div class="text-center">
-          <div :class="theme === 'dark' ? 'text-white/80' : 'text-gray-500'" class="mb-2">无法加载歌词</div>
-          <div :class="theme === 'dark' ? 'text-white/60' : 'text-gray-400'" class="text-sm">{{ error }}</div>
+          <div :class="isDarkSurface ? 'text-white/85' : 'text-gray-600'" class="mb-2">无法加载歌词</div>
+          <div :class="isDarkSurface ? 'text-white/60' : 'text-gray-400'" class="text-sm">{{ error }}</div>
         </div>
       </div>
-      
-      <!-- No lyrics -->
-      <div v-else-if="!lyrics.length" class="flex items-center justify-center h-full">
-        <div :class="theme === 'dark' ? 'text-white/70' : 'text-gray-500'" class="text-center">
+
+      <div v-else-if="!lyrics.length" class="flex h-full items-center justify-center">
+        <div :class="isDarkSurface ? 'text-white/75' : 'text-gray-600'" class="text-center">
           <div class="mb-2">暂无歌词</div>
-          <div :class="theme === 'dark' ? 'text-white/50' : 'text-gray-400'" class="text-sm">该歌曲暂时没有歌词信息</div>
+          <div :class="isDarkSurface ? 'text-white/50' : 'text-gray-400'" class="text-sm">该歌曲暂时没有歌词信息</div>
         </div>
       </div>
-      
-      <!-- Lyrics display -->
-      <div 
-        v-else 
-        class="h-full overflow-y-auto scrollbar-hide relative" 
-        ref="lyricsContainer" 
-        :class="theme === 'apple-music' ? 'py-8 md:py-16' : 'py-8 md:py-12'"
+
+      <div
+        v-else
+        ref="lyricsContainer"
+        class="scrollbar-hide relative h-full overflow-x-hidden overflow-y-auto"
+        :class="[
+          theme === 'apple-music' || isAmll ? 'py-10 md:py-16' : 'py-8 md:py-12',
+          isAmll ? 'amll-list' : '',
+        ]"
         @scroll="handleScroll"
-        @touchstart="handleTouchStart"
-        @touchend="handleTouchEnd"
+        @wheel.passive="markUserScrolling"
+        @pointerdown.passive="markUserScrolling"
+        @touchstart.passive="markUserScrolling"
+        @touchend.passive="handleTouchEnd"
       >
-        <div :class="theme === 'apple-music' ? 'space-y-8 md:space-y-12 px-4 md:px-16' : 'space-y-4 md:space-y-6 px-4 md:px-8'">
-          <div
+        <div
+          :class="[
+            theme === 'apple-music' || isAmll
+              ? 'space-y-6 md:space-y-8'
+              : 'space-y-4 md:space-y-5',
+            isLeftAligned ? 'px-2 md:px-6' : 'px-4 md:px-10',
+          ]"
+        >
+          <button
             v-for="(line, index) in lyrics"
-            :key="index"
-            :class="[
-              'transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] leading-snug cursor-pointer origin-center',
-              'hover:duration-300',
-              theme === 'apple-music'
-                ? [
-                    'text-center font-semibold tracking-wide text-xl md:text-3xl',
-                    index === currentLineIndex
-                      ? 'text-white opacity-100 transform scale-110 blur-none drop-shadow-[0_0_20px_rgba(255,255,255,0.25)] animate-in fade-in slide-in-from-bottom-2 duration-500'
-                      : index < currentLineIndex
-                      ? 'text-white/40 opacity-30 transform scale-95 blur-[0.8px] translate-y-1'
-                      : 'text-white/70 opacity-70 transform scale-98 blur-[0.3px] translate-y-0 hover:scale-100 hover:opacity-80'
-                  ]
-                : theme === 'dark'
-                ? [
-                    'text-center hover:scale-[1.02] hover:duration-200',
-                    index === currentLineIndex
-                      ? 'text-white font-bold text-2xl lg:text-3xl scale-110 drop-shadow-[0_8px_16px_rgba(0,0,0,0.4)] transform translate-y-0 opacity-100 animate-pulse'
-                      : index < currentLineIndex
-                      ? 'text-white/20 text-lg lg:text-xl opacity-50 transform translate-y-2 scale-95'
-                      : 'text-white/60 text-lg lg:text-xl opacity-70 transform translate-y-0 hover:scale-105 hover:text-white/80'
-                  ]
-                : [
-                    'text-center hover:scale-[1.02] hover:duration-200',
-                    index === currentLineIndex
-                      ? 'text-blue-600 font-bold text-2xl scale-110 drop-shadow-[0_4px_8px_rgba(59,130,246,0.3)] animate-bounce'
-                      : index < currentLineIndex
-                      ? 'text-gray-300 text-lg opacity-60 transform translate-y-1'
-                      : 'text-gray-600 text-lg opacity-80 hover:scale-105 hover:text-blue-500'
-                  ]
-            ]"
+            :key="`${index}-${line.time}`"
+            type="button"
+            :data-active="index === currentLineIndex ? 'true' : undefined"
+            class="lyric-row block w-full break-words cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            :class="[isLeftAligned ? 'origin-left' : 'origin-center', ...getLineClass(index)]"
             :style="getLineStyle(index)"
+            @click="handleLineClick(line)"
           >
-            {{ line.text }}
-          </div>
-          
-          <!-- Bottom spacing for better scrolling -->
-          <div :class="theme === 'apple-music' ? 'h-48' : 'h-32'"></div>
+            <span
+              class="block"
+              :class="isAmll && index === currentLineIndex ? 'amll-sweep-text' : ''"
+            >
+              {{ line.text }}
+            </span>
+            <span
+              v-if="line.trans"
+              class="mt-1 block font-normal tracking-normal"
+              :class="[
+                isAmll ? 'text-sm md:text-base' : 'text-xs md:text-sm',
+                isDarkSurface ? 'text-white/65' : 'text-[#2A2622]/65',
+              ]"
+            >
+              {{ line.trans }}
+            </span>
+          </button>
+
+          <div :class="theme === 'apple-music' || isAmll ? 'h-48' : 'h-32'" />
         </div>
       </div>
     </div>
@@ -311,9 +399,6 @@ function getLineStyle(index: number) {
 
 <style scoped>
 .scrollbar-hide {
-  /* Hide scrollbar for Chrome, Safari and Opera */
-  -webkit-scrollbar: none;
-  /* Hide scrollbar for IE, Edge and Firefox */
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -322,70 +407,29 @@ function getLineStyle(index: number) {
   display: none;
 }
 
-/* Custom animations */
-@keyframes glow {
-  0% {
-    filter: brightness(1) drop-shadow(0 0 20px rgba(255,255,255,0.3));
-  }
-  100% {
-    filter: brightness(1.2) drop-shadow(0 0 40px rgba(255,255,255,0.6));
-  }
+.amll-lyric-line {
+  filter: blur(var(--amll-blur, 0px));
 }
 
-@keyframes pulse-dark {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.9;
-    transform: scale(1.02);
-  }
+.amll-list:hover .amll-lyric-line {
+  filter: blur(0px) !important;
+  opacity: 0.92 !important;
 }
 
-@keyframes pulse-light {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.8;
-    transform: scale(1.01);
-  }
+.amll-lyric-line--active {
+  --amll-lit: #ffffff;
+  --amll-unlit: rgba(255, 255, 255, 0.56);
 }
 
-/* Enhanced transitions */
-.lyric-line-enter-active,
-.lyric-line-leave-active {
-  transition: all 0.5s cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.lyric-line-enter-from {
-  opacity: 0;
-  transform: translateY(20px) scale(0.9);
-}
-
-.lyric-line-leave-to {
-  opacity: 0;
-  transform: translateY(-20px) scale(0.9);
-}
-
-/* Hover effects */
-.lyric-line:hover {
-  transition: all 0.3s ease;
-}
-
-/* Current line emphasis */
-.current-line {
-  animation: currentLineGlow 2s ease-in-out infinite;
-}
-
-@keyframes currentLineGlow {
-  0%, 100% {
-    text-shadow: 0 0 20px currentColor, 0 0 40px currentColor;
-  }
-  50% {
-    text-shadow: 0 0 30px currentColor, 0 0 60px currentColor, 0 0 80px currentColor;
-  }
+.amll-sweep-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--amll-lit, #ffffff) calc(var(--sweep, 0) * 100%),
+    var(--amll-unlit, rgba(255, 255, 255, 0.56)) calc(var(--sweep, 0) * 100% + 14%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent !important;
 }
 </style>

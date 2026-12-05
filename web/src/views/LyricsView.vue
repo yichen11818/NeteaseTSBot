@@ -1,43 +1,117 @@
 <script setup lang="ts">
 import { artworkUrl } from '../utils/artwork'
-import { onMounted, onUnmounted, ref, computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiGet, apiPost } from '../api'
 import LyricsDisplay from '../components/LyricsDisplay.vue'
+import GradientCanvas from '../components/GradientCanvas.vue'
+import CanvasTransport from '../components/CanvasTransport.vue'
+import CanvasStudioPanel from '../components/CanvasStudioPanel.vue'
+import AudioEffectsCard from '../components/AudioEffectsCard.vue'
+import VinylTurntable from '../components/VinylTurntable.vue'
+import CassetteDeck from '../components/CassetteDeck.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
-import { 
-  ArrowLeft, 
-  Play, 
-  Pause, 
-  SkipBack, 
-  SkipForward,
+import {
+  applyCoverSync,
+  applyPlayerLayout,
+  applyPlayerSkin,
+  getCurrentCoverSync,
+  getCurrentPlayerLayout,
+  getCurrentPlayerSkin,
+  getSkinOverride,
+  hasSkinOverride,
+  onCoverSyncChange,
+  onPlayerLayoutChange,
+  onPlayerSkinChange,
+  onSkinOverrideChange,
+  resetSkinOverride,
+  resolvePlayerSkin,
+  saveSkinOverride,
+  type PlayerLayoutId,
+  type PlayerSkinId,
+  type SkinCustomOverride,
+  type SkinMode,
+} from '../playerSkin'
+import { buildBandGradient, buildStageBackdrop } from '../utils/ambientCanvas'
+import type { AmbientSkinPreset } from '../utils/ambientPresets'
+import { extractCoverPalette, type ExtractedCoverPalette } from '../utils/coverPalette'
+import {
+  ArrowLeft,
   Heart,
-  MoreHorizontal,
+  ListMusic,
+  Palette,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
   Shuffle,
-  Repeat
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Sparkles,
 } from 'lucide-vue-next'
 
 const router = useRouter()
+const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
+const isDemoMode = import.meta.env.MODE === 'demo'
 
 const trackId = ref<number>(0)
 const currentTime = ref<number>(0)
 const duration = ref<number>(0)
 const artwork = ref<string>('')
+const coverFailed = ref<boolean>(false)
 const title = ref<string>('')
 const artist = ref<string>('')
 const album = ref<string>('')
 const isPlaying = ref<boolean>(false)
 const isLiked = ref<boolean>(false)
 const isShuffled = ref<boolean>(false)
-const repeatMode = ref<'none' | 'one' | 'all'>('none')
+const repeatMode = ref<'none' | 'once' | 'one' | 'all'>('none')
+
+// Smooth interpolated playback clock between 1s /voice/status polls.
+const syncedTime = ref<number>(0)
+const syncedAt = ref<number>(Date.now())
+const displayTime = ref<number>(0)
 
 let timer: number | null = null
+let clockRaf = 0
+
+function syncClock(serverTime: number) {
+  syncedTime.value = serverTime
+  syncedAt.value = Date.now()
+  displayTime.value = serverTime
+}
+
+function tickClock() {
+  if (isPlaying.value && duration.value > 0) {
+    const elapsed = (Date.now() - syncedAt.value) / 1000
+    displayTime.value = Math.min(duration.value, Math.max(0, syncedTime.value + elapsed))
+    clockRaf = requestAnimationFrame(tickClock)
+  } else {
+    clockRaf = 0
+  }
+}
+
+watch([isPlaying, duration], () => {
+  if (isPlaying.value && !clockRaf) {
+    clockRaf = requestAnimationFrame(tickClock)
+  } else if (!isPlaying.value && clockRaf) {
+    cancelAnimationFrame(clockRaf)
+    clockRaf = 0
+    displayTime.value = currentTime.value
+  }
+})
+
+watch(artwork, () => {
+  coverFailed.value = false
+})
 
 async function loadState() {
   try {
     const st = await apiGet<any>('/voice/status')
     trackId.value = Number(st?.track_id ?? 0)
-    currentTime.value = Number(st?.current_time ?? 0)
+    const nextTime = Number(st?.current_time ?? 0)
+    currentTime.value = nextTime
     duration.value = Number(st?.duration ?? 0)
     artwork.value = String(st?.artwork_url || '')
     title.value = String(st?.now_playing_title || '')
@@ -47,14 +121,15 @@ async function loadState() {
     isShuffled.value = Boolean(st?.is_shuffled ?? false)
     repeatMode.value = st?.repeat_mode ?? 'none'
     isLiked.value = isFavoriteSong(trackId.value)
+    syncClock(nextTime)
   } catch {
-    // ignore
+    // ignore transient poll errors
   }
 }
 
 const progressPercent = computed(() => {
-  if (!duration.value) return 0
-  return (currentTime.value / duration.value) * 100
+  if (!duration.value || duration.value <= 0) return 0
+  return Math.max(0, Math.min(100, (displayTime.value / duration.value) * 100))
 })
 
 function formatTime(seconds: number): string {
@@ -65,7 +140,11 @@ function formatTime(seconds: number): string {
 }
 
 function goBack() {
-  router.back()
+  if (window.history.state?.back) {
+    router.back()
+  } else {
+    void router.push('/')
+  }
 }
 
 async function togglePlayPause() {
@@ -99,17 +178,24 @@ async function skipBackward() {
   }
 }
 
-async function seekTo(event: MouseEvent) {
+async function seekToTime(targetSeconds: number) {
+  if (!duration.value || duration.value <= 0) return
+  const seekTime = Math.max(0, Math.min(duration.value, targetSeconds))
+  currentTime.value = seekTime
+  syncClock(seekTime)
   try {
-    const target = event.currentTarget as HTMLElement
-    const rect = target.getBoundingClientRect()
-    const percent = ((event.clientX - rect.left) / rect.width)
-    const seekTime = percent * duration.value
     await apiPost('/voice/seek', { time: seekTime })
-    currentTime.value = seekTime
   } catch (e) {
     console.error('Failed to seek:', e)
   }
+}
+
+async function seekTo(event: MouseEvent) {
+  const target = event.currentTarget as HTMLElement
+  const rect = target.getBoundingClientRect()
+  if (!rect.width || !duration.value) return
+  const percent = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+  await seekToTime(percent * duration.value)
 }
 
 async function toggleLike() {
@@ -122,358 +208,948 @@ async function toggleLike() {
       name: album.value,
       picUrl: artwork.value,
     },
+    dt: duration.value > 0 ? Math.round(duration.value * 1000) : undefined,
   })
   isLiked.value = liked
 }
 
-async function toggleShuffle() {
+type PlaybackMode = 'list' | 'shuffle' | 'repeat_all' | 'repeat_one'
+const playbackModeOptions: PlaybackMode[] = ['list', 'shuffle', 'repeat_all', 'repeat_one']
+
+const playbackMode = computed<PlaybackMode>(() => {
+  if (repeatMode.value === 'one') return 'repeat_one'
+  if (isShuffled.value) return 'shuffle'
+  if (repeatMode.value === 'all') return 'repeat_all'
+  return 'list'
+})
+
+const playbackModeLabel = computed(() => {
+  switch (playbackMode.value) {
+    case 'shuffle':
+      return repeatMode.value === 'all' ? '随机循环' : '随机播放'
+    case 'repeat_all':
+      return '列表循环'
+    case 'repeat_one':
+      return '单曲循环'
+    default:
+      return '顺序播放'
+  }
+})
+
+const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
+
+const playbackModeIcon = computed(() => {
+  switch (playbackMode.value) {
+    case 'shuffle':
+      return Shuffle
+    case 'repeat_all':
+      return Repeat
+    case 'repeat_one':
+      return Repeat1
+    default:
+      return ListMusic
+  }
+})
+
+async function cyclePlaybackMode() {
+  const index = playbackModeOptions.indexOf(playbackMode.value)
+  const mode = playbackModeOptions[(index + 1) % playbackModeOptions.length]
+  const nextShuffle = mode === 'shuffle'
+  const nextRepeatMode: 'none' | 'once' | 'one' | 'all' =
+    mode === 'repeat_all' ? 'all' : mode === 'repeat_one' ? 'one' : 'once'
+
+  const previousShuffle = isShuffled.value
+  const previousRepeatMode = repeatMode.value
+  isShuffled.value = nextShuffle
+  repeatMode.value = nextRepeatMode
+
   try {
-    isShuffled.value = !isShuffled.value
-    await apiPost('/voice/shuffle', { enabled: isShuffled.value })
+    if (previousShuffle !== nextShuffle) {
+      await apiPost('/voice/shuffle', { enabled: nextShuffle })
+    }
+    if (previousRepeatMode !== nextRepeatMode) {
+      await apiPost('/voice/repeat', { mode: nextRepeatMode })
+    }
     await loadState()
   } catch (e) {
-    console.error('Failed to toggle shuffle:', e)
+    isShuffled.value = previousShuffle
+    repeatMode.value = previousRepeatMode
+    console.error('Failed to change playback mode:', e)
   }
 }
 
-async function toggleRepeat() {
+const fxOpen = ref(false)
+const effectsAdminOnly = ref(false)
+const isAdmin = ref(false)
+const canUseEffects = computed(() => !effectsAdminOnly.value || isAdmin.value)
+
+async function loadEffectsAccess() {
   try {
-    const modes: ('none' | 'one' | 'all')[] = ['none', 'all', 'one']
-    const currentIndex = modes.indexOf(repeatMode.value)
-    repeatMode.value = modes[(currentIndex + 1) % modes.length]
-    await apiPost('/voice/repeat', { mode: repeatMode.value })
-    await loadState()
-  } catch (e) {
-    console.error('Failed to toggle repeat:', e)
+    const config = await apiGet<{ audio_fx_admin_only?: boolean }>('/config/public')
+    effectsAdminOnly.value = Boolean(config?.audio_fx_admin_only ?? false)
+  } catch {
+    effectsAdminOnly.value = false
+  }
+  if (!effectsAdminOnly.value) return
+  try {
+    const status = await apiGet<{ authenticated?: boolean }>('/auth/status')
+    isAdmin.value = Boolean(status?.authenticated ?? false)
+  } catch {
+    isAdmin.value = false
+  }
+  if (!canUseEffects.value) fxOpen.value = false
+}
+
+function toggleStudio() {
+  const next = !studioOpen.value
+  if (next) fxOpen.value = false
+  studioOpen.value = next
+}
+
+function toggleFx() {
+  const next = !fxOpen.value
+  if (next) studioOpen.value = false
+  fxOpen.value = next
+}
+
+// ── Playback page skins & 5 layout styles ─────────────────────────────
+const playerSkin = ref<PlayerSkinId>(getCurrentPlayerSkin())
+const lastCanvasSkin = ref<SkinMode>(playerSkin.value === 'classic' ? 'flow' : playerSkin.value)
+const activeLayout = ref<PlayerLayoutId>(getCurrentPlayerLayout())
+const coverSync = ref<boolean>(getCurrentCoverSync())
+const coverPalette = ref<ExtractedCoverPalette | null>(null)
+const coverSyncStatus = ref<'idle' | 'loading' | 'ready' | 'fallback'>('idle')
+const overrideTick = ref(0)
+const studioOpen = ref(false)
+let paletteReqId = 0
+
+watch(playerSkin, (id) => {
+  if (id !== 'classic') {
+    lastCanvasSkin.value = id
+  }
+})
+
+const isCanvasSkin = computed(() => playerSkin.value !== 'classic')
+const resolvedBaseSkin = computed(() => {
+  void overrideTick.value
+  return resolvePlayerSkin(playerSkin.value)
+})
+
+watch(
+  [coverSync, artwork, () => resolvedBaseSkin.value.mode, isCanvasSkin],
+  async ([enabled, art, mode, canvasActive]) => {
+    const reqId = ++paletteReqId
+    if (!enabled || !canvasActive || !art) {
+      coverPalette.value = null
+      coverSyncStatus.value = 'idle'
+      return
+    }
+    coverSyncStatus.value = 'loading'
+    const extracted = await extractCoverPalette(artworkUrl(art), mode)
+    if (reqId !== paletteReqId) return
+    coverPalette.value = extracted
+    coverSyncStatus.value = extracted ? 'ready' : 'fallback'
+  },
+  { immediate: true },
+)
+
+const activeSkin = computed(() => {
+  const base = resolvedBaseSkin.value
+  if (!coverSync.value || base.id === 'classic' || !coverPalette.value) {
+    return base
+  }
+  return {
+    ...base,
+    presetName: '封面取色 · Cover Sync',
+    stops: coverPalette.value.stops,
+    lightText: coverPalette.value.lightText,
+    ink: coverPalette.value.ink,
+    plate: coverPalette.value.plate,
+  }
+})
+
+const stopHexes = computed(() => activeSkin.value.stops.map((stop) => stop.hex))
+const studioBackdrop = computed(() => buildStageBackdrop(stopHexes.value, activeSkin.value.lightText))
+const bandGradient = computed(() => buildBandGradient(stopHexes.value))
+const activeOverride = computed(() => {
+  void overrideTick.value
+  return getSkinOverride(activeSkin.value.mode)
+})
+const isSkinCustomized = computed(() => {
+  void overrideTick.value
+  return hasSkinOverride(activeSkin.value.mode)
+})
+
+const secondaryInkStyle = computed(() => ({
+  color: activeSkin.value.lightText ? 'rgba(255, 255, 255, 0.8)' : 'rgba(31, 35, 41, 0.74)',
+}))
+
+function conicStopsStyle(stops: Array<{ hex: string }>) {
+  if (!stops.length) return { background: 'linear-gradient(135deg, #1e293b, #020617)' }
+  const n = stops.length
+  const slices = stops
+    .map((s, i) => `${s.hex} ${((i / n) * 100).toFixed(1)}% ${(((i + 1) / n) * 100).toFixed(1)}%`)
+    .join(', ')
+  return { background: `conic-gradient(from -90deg, ${slices})` }
+}
+
+function selectLayout(id: PlayerLayoutId) {
+  applyPlayerLayout(id)
+  activeLayout.value = id
+  if (playerSkin.value === 'classic') {
+    const nextSkin = lastCanvasSkin.value
+    applyPlayerSkin(nextSkin)
+    playerSkin.value = nextSkin
   }
 }
+
+function selectSkin(id: PlayerSkinId) {
+  applyPlayerSkin(id)
+  playerSkin.value = id
+}
+
+function toggleCoverSync() {
+  const next = !coverSync.value
+  applyCoverSync(next)
+  coverSync.value = next
+}
+
+function openThemesPage() {
+  studioOpen.value = false
+  void router.push('/themes')
+}
+
+function handleStudioPreset(preset: AmbientSkinPreset) {
+  if (coverSync.value) {
+    applyCoverSync(false)
+    coverSync.value = false
+  }
+  saveSkinOverride(
+    activeSkin.value.mode,
+    {
+      presetId: preset.id,
+      presetName: preset.label,
+      stops: preset.stops,
+      params: preset.params ? { ...preset.params } : undefined,
+      speed: preset.speed,
+      soften: preset.soften,
+      grain: preset.grain,
+      lightText: preset.lightText,
+      ink: preset.ink,
+      plate: preset.plate,
+    },
+    true,
+  )
+}
+
+function handleStudioOverride(patch: SkinCustomOverride) {
+  saveSkinOverride(activeSkin.value.mode, patch, false)
+}
+
+function handleStudioReset() {
+  resetSkinOverride(activeSkin.value.mode)
+}
+
+// 3D pointer parallax for AMLL cover card
+const amllTilt = ref({ rx: 0, ry: 0, gx: 50, gy: 50 })
+
+function handleAmllMove(e: PointerEvent) {
+  const target = e.currentTarget as HTMLElement | null
+  if (!target) return
+  const rect = target.getBoundingClientRect()
+  const px = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5
+  const py = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5
+  amllTilt.value = {
+    rx: -py * 12,
+    ry: px * 12,
+    gx: (px + 0.5) * 100,
+    gy: (py + 0.5) * 100,
+  }
+}
+
+function resetAmllTilt() {
+  amllTilt.value = { rx: 0, ry: 0, gx: 50, gy: 50 }
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && (studioOpen.value || fxOpen.value)) {
+    studioOpen.value = false
+    fxOpen.value = false
+    return
+  }
+  if (e.code === 'Space') {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(tag)) return
+    e.preventDefault()
+    void togglePlayPause()
+  }
+}
+
+let stopSkinWatch: (() => void) | null = null
+let stopLayoutWatch: (() => void) | null = null
+let stopOverrideWatch: (() => void) | null = null
+let stopCoverSyncWatch: (() => void) | null = null
 
 onMounted(() => {
   void loadState()
+  void loadEffectsAccess()
   timer = window.setInterval(() => {
     void loadState()
   }, 1000)
+
+  stopSkinWatch = onPlayerSkinChange((id) => {
+    playerSkin.value = id
+  })
+  stopLayoutWatch = onPlayerLayoutChange((id) => {
+    activeLayout.value = id
+  })
+  stopOverrideWatch = onSkinOverrideChange(() => {
+    overrideTick.value++
+  })
+  stopCoverSyncWatch = onCoverSyncChange((enabled) => {
+    coverSync.value = enabled
+  })
+
+  window.addEventListener('keydown', handleKeydown)
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
   if (timer !== null) {
     window.clearInterval(timer)
     timer = null
   }
-})
-// ── Playback page skins ──────────────────────────────────────────
-import { onPlayerSkinChange, getCurrentPlayerSkin, playerSkinOption } from '../playerSkin'
-import GradientCanvas from '../components/GradientCanvas.vue'
-const playerSkin = ref(getCurrentPlayerSkin())
-const isCanvasSkin = computed(() => playerSkin.value !== 'classic')
-const activeSkin = computed(() => playerSkinOption(playerSkin.value))
-const bandGradient = computed(() => {
-  const stops = activeSkin.value.stops
-  if (!stops.length) return 'linear-gradient(90deg, #cbd5e1, #94a3b8)'
-  return `linear-gradient(90deg, ${stops.map((stop) => stop.hex).join(', ')})`
-})
-let stopSkinWatch: (() => void) | null = null
-onMounted(() => {
-  stopSkinWatch = onPlayerSkinChange((id) => {
-    playerSkin.value = id
-  })
-})
-onUnmounted(() => {
+  if (clockRaf) {
+    cancelAnimationFrame(clockRaf)
+    clockRaf = 0
+  }
   stopSkinWatch?.()
+  stopLayoutWatch?.()
+  stopOverrideWatch?.()
+  stopCoverSyncWatch?.()
+  window.removeEventListener('keydown', handleKeydown)
 })
 </script>
-<template>
-  <div
-    v-if="isCanvasSkin"
-    class="lyrics-canvas relative h-full w-full overflow-hidden p-3 md:p-5"
-    :style="{ backgroundColor: activeSkin.plate }"
-  >
-    <div class="relative h-full w-full overflow-hidden rounded-[26px]">
-      <GradientCanvas :stops="activeSkin.stops" :mode="activeSkin.mode" :plate="activeSkin.plate" />
 
-      <div class="relative z-10 flex h-full flex-col">
-        <div class="flex items-center justify-between px-4 pt-4 md:px-6">
-          <span class="h-9 w-9"></span>
+<template>
+  <div class="relative h-full w-full overflow-hidden">
+    <div
+      v-if="isCanvasSkin"
+      class="lyrics-canvas relative h-full w-full overflow-hidden transition-colors duration-700"
+      :class="activeLayout === 'stage' ? 'p-2.5 sm:p-4 md:p-5' : ''"
+      :data-skin-tone="activeSkin.lightText ? 'dark' : 'light'"
+      :data-player-layout="activeLayout"
+      :style="{ backgroundColor: activeSkin.plate, backgroundImage: studioBackdrop }"
+    >
+      <div
+        class="relative flex h-full w-full flex-col overflow-hidden"
+        :class="
+          activeLayout === 'stage'
+            ? 'rounded-[26px] border border-white/25 shadow-[0_24px_70px_rgba(15,13,11,0.2)]'
+            : ''
+        "
+      >
+        <GradientCanvas
+          :stops="activeSkin.stops"
+          :mode="activeSkin.mode"
+          :plate="activeSkin.plate"
+          :params="activeSkin.params"
+          :speed="activeSkin.speed"
+          :soften="activeSkin.soften"
+          :grain="activeSkin.grain"
+          :animate="true"
+        />
+
+        <!-- Minimal Top Navigation Bar: Back (Top-Left) · Theme Studio Button (Top-Right) -->
+        <header class="relative z-30 flex flex-shrink-0 items-center justify-between gap-2 px-4 pt-3.5 md:px-6 md:pt-4">
           <button
-            class="grid h-9 w-9 place-items-center rounded-full canvas-pill shadow-sm backdrop-blur transition-colors"
+            type="button"
+            class="canvas-pill grid h-9 w-9 shrink-0 place-items-center rounded-full backdrop-blur transition-transform hover:scale-105 active:scale-95"
             aria-label="返回"
+            title="返回"
             @click="goBack"
           >
             <ArrowLeft :size="16" />
           </button>
-        </div>
 
-        <main class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
-          <h1
-            class="max-w-4xl font-serif text-4xl leading-[1.05] tracking-tight md:text-6xl lg:text-7xl"
-            :class="activeSkin.lightText ? 'text-white drop-shadow-[0_2px_24px_rgba(0,0,0,0.35)]' : 'text-slate-900'"
+          <button
+            type="button"
+            class="canvas-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur transition-transform hover:scale-105 active:scale-95"
+            :data-active="studioOpen ? 'true' : undefined"
+            :aria-expanded="studioOpen"
+            aria-label="打开主题与布局工坊"
+            title="切换主题、布局与封面取色"
+            @click="toggleStudio"
           >
-            {{ title || '暂无播放' }}
-          </h1>
-          <p
-            class="mt-4 text-[11px] uppercase tracking-[0.28em]"
-            :class="activeSkin.lightText ? 'text-white/70' : 'text-slate-500'"
-          >
-            {{ artist || '选择一首歌开始' }}
-          </p>
+            <Palette :size="14" />
+            <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15" :style="conicStopsStyle(activeSkin.stops)" />
+            <span>主题</span>
+            <Sparkles v-if="coverSync" :size="11" class="opacity-80" />
+          </button>
+        </header>
 
-          <div class="mt-8 w-full max-w-2xl">
-            <LyricsDisplay
-              v-if="trackId"
-              :track-id="trackId"
-              :current-time="currentTime"
-              :is-visible="true"
-              :theme="activeSkin.lightText ? 'dark' : 'light'"
-              class="selectable max-h-[28vh]"
+      <!-- ── Layout 1: split (经典两栏) ────────────────────────────────── -->
+      <div
+        v-if="activeLayout === 'split'"
+        class="relative z-10 mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(140px,1fr)_auto] gap-3 px-4 pb-4 pt-2 md:px-8 lg:grid-cols-[minmax(290px,360px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-12 lg:pb-8 lg:pt-4"
+      >
+        <div class="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:justify-center lg:gap-4">
+          <div class="order-1 flex min-w-0 flex-col gap-2 lg:order-none">
+            <div class="mx-auto w-full max-w-[165px] sm:max-w-[195px] lg:max-w-full">
+              <div
+                class="aspect-square w-full overflow-hidden rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.28)] ring-1 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                :class="[
+                  activeSkin.lightText ? 'ring-white/20' : 'ring-black/10',
+                  isPlaying ? 'scale-100' : 'scale-[0.94]',
+                ]"
+              >
+                <img
+                  v-if="artwork && !coverFailed"
+                  referrerpolicy="no-referrer"
+                  :src="artworkUrl(artwork)"
+                  :alt="title"
+                  class="h-full w-full object-cover"
+                  @error="coverFailed = true"
+                />
+                <img v-else :src="fallbackCover" alt="" class="h-full w-full object-cover" />
+              </div>
+            </div>
+
+            <div class="text-center lg:hidden">
+              <h1 class="truncate font-serif text-xl font-semibold tracking-tight sm:text-2xl" :style="{ color: activeSkin.ink }">
+                {{ title || '暂无播放' }}
+              </h1>
+              <p class="mt-0.5 truncate text-xs uppercase tracking-[0.2em]" :style="secondaryInkStyle">
+                {{ artist || '选择一首歌开始' }}
+              </p>
+            </div>
+          </div>
+
+          <div class="order-3 mx-auto w-full max-w-2xl min-w-0 pb-[env(safe-area-inset-bottom)] lg:order-none lg:max-w-none lg:pb-0">
+            <CanvasTransport
+              variant="card"
+              :compact="true"
+              :current-time="displayTime"
+              :duration="duration"
+              :is-playing="isPlaying"
+              :is-shuffled="isShuffled"
+              :repeat-mode="repeatMode"
+              :is-liked="isLiked"
+              :has-track="Boolean(trackId)"
+              :band-gradient="bandGradient"
+              :light-text="activeSkin.lightText"
+              :show-fx="canUseEffects"
+              :fx-open="fxOpen"
+              @seek="seekToTime"
+              @toggle-play="togglePlayPause"
+              @prev="skipBackward"
+              @next="skipForward"
+              @cycle-mode="cyclePlaybackMode"
+              @toggle-like="toggleLike"
+              @toggle-fx="toggleFx"
             />
           </div>
-        </main>
+        </div>
 
-        <footer class="px-4 pb-4 md:px-6 md:pb-5">
-          <div class="mx-auto w-full max-w-3xl">
-            <div class="relative h-5 cursor-pointer" @click="seekTo">
-              <div
-                class="absolute inset-x-0 top-1/2 h-2.5 -translate-y-1/2 rounded-full"
-                :style="{ background: bandGradient }"
-              ></div>
-              <span
-                class="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-transparent shadow"
-                :style="{ left: `${progressPercent}%` }"
-              ></span>
-            </div>
-
-            <div
-              class="mt-1 flex items-center justify-between text-[10px] font-mono tabular-nums"
-              :class="activeSkin.lightText ? 'text-white/60' : 'text-slate-500'"
+        <section class="order-2 flex min-h-0 min-w-0 flex-1 flex-col lg:order-none">
+          <div class="hidden flex-shrink-0 pb-3 lg:block">
+            <h1
+              class="line-clamp-2 font-serif text-3xl font-semibold leading-tight tracking-tight xl:text-4xl"
+              :class="activeSkin.lightText ? 'drop-shadow-[0_2px_22px_rgba(0,0,0,0.4)]' : 'drop-shadow-[0_1px_16px_rgba(255,255,255,0.28)]'"
+              :style="{ color: activeSkin.ink }"
             >
-              <span>{{ formatTime(currentTime) }}</span>
-              <span>{{ formatTime(duration) }}</span>
+              {{ title || '暂无播放' }}
+            </h1>
+            <p class="mt-2 truncate text-xs uppercase tracking-[0.26em]" :style="secondaryInkStyle">
+              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+            </p>
+          </div>
+
+          <LyricsDisplay
+            v-if="trackId"
+            :key="`split-${trackId}`"
+            :track-id="trackId"
+            :current-time="displayTime"
+            :is-visible="true"
+            :show-header="false"
+            align="left"
+            :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
+            class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
+            @seek="seekToTime"
+          />
+        </section>
+      </div>
+
+      <!-- ── Layout 2: stage (居中画板) ──────────────────────────────── -->
+      <div
+        v-else-if="activeLayout === 'stage'"
+        class="relative z-10 flex min-h-0 flex-1 flex-col items-center px-4 pb-4 pt-2 md:px-8 md:pb-6"
+      >
+        <div class="flex w-full max-w-3xl min-w-0 flex-shrink-0 items-center justify-center gap-3 text-left sm:gap-4">
+          <img
+            v-if="artwork && !coverFailed"
+            referrerpolicy="no-referrer"
+            :src="artworkUrl(artwork)"
+            :alt="title"
+            class="h-12 w-12 shrink-0 rounded-xl object-cover shadow-lg ring-1 sm:h-16 sm:w-16"
+            :class="activeSkin.lightText ? 'ring-white/25' : 'ring-black/10'"
+            @error="coverFailed = true"
+          />
+          <img v-else :src="fallbackCover" alt="" class="h-12 w-12 shrink-0 rounded-xl object-cover shadow-lg sm:h-16 sm:w-16" />
+
+          <div class="min-w-0">
+            <h1
+              class="max-w-3xl truncate font-serif text-xl leading-tight tracking-tight sm:text-3xl md:text-5xl"
+              :class="activeSkin.lightText ? 'drop-shadow-[0_2px_24px_rgba(0,0,0,0.4)]' : 'drop-shadow-[0_1px_18px_rgba(255,255,255,0.28)]'"
+              :style="{ color: activeSkin.ink }"
+            >
+              {{ title || '暂无播放' }}
+            </h1>
+            <p class="mt-1.5 truncate text-[11px] uppercase tracking-[0.26em]" :style="secondaryInkStyle">
+              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="my-2 min-h-0 w-full max-w-3xl flex-1">
+          <LyricsDisplay
+            v-if="trackId"
+            :key="`stage-${trackId}`"
+            :track-id="trackId"
+            :current-time="displayTime"
+            :is-visible="true"
+            :show-header="false"
+            align="center"
+            :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
+            class="lyrics-canvas-lyrics mask-gradient h-full"
+            @seek="seekToTime"
+          />
+        </div>
+
+        <div class="w-full max-w-2xl flex-shrink-0">
+          <CanvasTransport
+            variant="bar"
+            :current-time="displayTime"
+            :duration="duration"
+            :is-playing="isPlaying"
+            :is-shuffled="isShuffled"
+            :repeat-mode="repeatMode"
+            :is-liked="isLiked"
+            :has-track="Boolean(trackId)"
+            :band-gradient="bandGradient"
+            :light-text="activeSkin.lightText"
+            :show-fx="canUseEffects"
+            :fx-open="fxOpen"
+            @seek="seekToTime"
+            @toggle-play="togglePlayPause"
+            @prev="skipBackward"
+            @next="skipForward"
+            @cycle-mode="cyclePlaybackMode"
+            @toggle-like="toggleLike"
+            @toggle-fx="toggleFx"
+          />
+        </div>
+      </div>
+
+      <!-- ── Layout 3: amll (逐字流体 · Liquid Glass + Parallax + Sweep) ──── -->
+      <div
+        v-else-if="activeLayout === 'amll'"
+        class="relative z-10 mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(140px,1fr)_auto] gap-3 px-4 pb-4 pt-2 md:px-8 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-14 lg:pb-8 lg:pt-4"
+      >
+        <div class="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:justify-center lg:gap-4">
+          <div class="order-1 flex min-w-0 flex-col gap-2.5 lg:order-none lg:gap-4">
+            <div class="mx-auto w-full max-w-[165px] sm:max-w-[195px] lg:max-w-full" style="perspective: 900px">
+              <div
+                class="liquid-glass-frame relative aspect-square w-full overflow-hidden rounded-[26px] p-2 transition-transform duration-200 ease-out"
+                :style="{
+                  transform: `rotateX(${amllTilt.rx.toFixed(2)}deg) rotateY(${amllTilt.ry.toFixed(2)}deg) scale(${isPlaying ? 1 : 0.96})`,
+                }"
+                @pointermove="handleAmllMove"
+                @pointerleave="resetAmllTilt"
+              >
+                <img
+                  v-if="artwork && !coverFailed"
+                  referrerpolicy="no-referrer"
+                  :src="artworkUrl(artwork)"
+                  :alt="title"
+                  class="h-full w-full rounded-[20px] object-cover shadow-inner"
+                  @error="coverFailed = true"
+                />
+                <img v-else :src="fallbackCover" alt="" class="h-full w-full rounded-[20px] object-cover" />
+                <div
+                  class="pointer-events-none absolute inset-0 rounded-[26px]"
+                  :style="{
+                    background: `radial-gradient(circle at ${amllTilt.gx}% ${amllTilt.gy}%, rgba(255,255,255,0.28), transparent 55%)`,
+                  }"
+                />
+              </div>
             </div>
 
-            <div class="mt-2 flex items-center justify-between">
-              <button
-                class="grid h-8 w-8 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
-                :class="isShuffled ? 'text-slate-900' : ''"
-                aria-label="随机播放"
-                @click="toggleShuffle"
-              >
-                <Shuffle :size="15" />
-              </button>
-
-              <div class="flex items-center gap-3">
-                <button
-                  class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
-                  aria-label="上一首"
-                  @click="skipBackward"
-                >
-                  <SkipBack :size="17" />
-                </button>
-
-                <button
-                  class="lyrics-play-btn grid h-12 w-12 place-items-center rounded-full shadow-[0_10px_30px_rgba(0,0,0,0.18)] transition-transform hover:scale-[1.03]"
-                  :aria-label="isPlaying ? '暂停' : '播放'"
-                  @click="togglePlayPause"
-                >
-                  <Pause v-if="isPlaying" :size="20" />
-                  <Play v-else :size="20" class="ml-0.5" />
-                </button>
-
-                <button
-                  class="grid h-9 w-9 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
-                  aria-label="下一首"
-                  @click="skipForward"
-                >
-                  <SkipForward :size="17" />
-                </button>
-              </div>
-
-              <button
-                class="grid h-8 w-8 place-items-center rounded-full canvas-pill text-slate-600 shadow-sm backdrop-blur transition-colors "
-                :class="repeatMode !== 'none' ? 'text-slate-900' : ''"
-                aria-label="循环模式"
-                @click="toggleRepeat"
-              >
-                <Repeat1 v-if="repeatMode === 'one'" :size="15" />
-                <Repeat v-else :size="15" />
-              </button>
+            <div class="text-center lg:text-left">
+              <h1 class="line-clamp-2 font-serif text-xl font-bold leading-tight tracking-tight sm:text-2xl" :style="{ color: activeSkin.ink }">
+                {{ title || '暂无播放' }}
+              </h1>
+              <p class="mt-1 truncate text-xs uppercase tracking-[0.22em]" :style="secondaryInkStyle">
+                {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              </p>
             </div>
           </div>
-        </footer>
+
+          <div class="order-3 mx-auto w-full max-w-2xl min-w-0 pb-[env(safe-area-inset-bottom)] lg:order-none lg:max-w-none lg:pb-0">
+            <CanvasTransport
+              variant="card"
+              :compact="true"
+              :show-waveform="true"
+              :current-time="displayTime"
+              :duration="duration"
+              :is-playing="isPlaying"
+              :is-shuffled="isShuffled"
+              :repeat-mode="repeatMode"
+              :is-liked="isLiked"
+              :has-track="Boolean(trackId)"
+              :band-gradient="bandGradient"
+              :light-text="activeSkin.lightText"
+              :show-fx="canUseEffects"
+              :fx-open="fxOpen"
+              @seek="seekToTime"
+              @toggle-play="togglePlayPause"
+              @prev="skipBackward"
+              @next="skipForward"
+              @cycle-mode="cyclePlaybackMode"
+              @toggle-like="toggleLike"
+              @toggle-fx="toggleFx"
+            />
+          </div>
+        </div>
+
+        <section class="order-2 flex min-h-0 min-w-0 flex-1 flex-col lg:order-none">
+          <LyricsDisplay
+            v-if="trackId"
+            :key="`amll-${trackId}`"
+            :track-id="trackId"
+            :current-time="displayTime"
+            :is-visible="true"
+            :show-header="false"
+            align="left"
+            :theme="activeSkin.lightText ? 'amll-dark' : 'amll-light'"
+            class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
+            @seek="seekToTime"
+          />
+        </section>
+      </div>
+
+      <!-- ── Layout 5: vinyl (黑胶唱机) ─────────────────────────────────── -->
+      <div
+        v-else-if="activeLayout === 'vinyl'"
+        class="relative z-10 mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(140px,1fr)_auto] gap-3 px-4 pb-4 pt-2 md:px-8 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-12 lg:pb-8 lg:pt-4"
+      >
+        <div class="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:justify-center lg:gap-4">
+          <div class="order-1 flex min-w-0 flex-col gap-2 lg:order-none">
+            <VinylTurntable
+              :artwork="artwork"
+              :title="title"
+              :artist="artist"
+              :is-playing="isPlaying"
+              :light-text="activeSkin.lightText"
+              :accent-hex="stopHexes[1] ?? stopHexes[0] ?? '#1E50A2'"
+              :fallback-cover="fallbackCover"
+              @toggle-play="togglePlayPause"
+            />
+
+            <div class="flex-shrink-0 text-center lg:hidden">
+              <h1
+                class="truncate font-serif text-xl font-semibold tracking-tight sm:text-2xl"
+                :class="activeSkin.lightText ? 'drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)]' : 'drop-shadow-[0_1px_12px_rgba(255,255,255,0.35)]'"
+                :style="{ color: activeSkin.ink }"
+              >
+                {{ title || '暂无播放' }}
+              </h1>
+              <p class="mt-0.5 truncate text-xs uppercase tracking-[0.22em]" :style="secondaryInkStyle">
+                {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="order-3 mx-auto w-full max-w-2xl min-w-0 pb-[env(safe-area-inset-bottom)] lg:order-none lg:max-w-none lg:pb-0">
+            <CanvasTransport
+              variant="card"
+              :compact="true"
+              :current-time="displayTime"
+              :duration="duration"
+              :is-playing="isPlaying"
+              :is-shuffled="isShuffled"
+              :repeat-mode="repeatMode"
+              :is-liked="isLiked"
+              :has-track="Boolean(trackId)"
+              :band-gradient="bandGradient"
+              :light-text="activeSkin.lightText"
+              :show-fx="canUseEffects"
+              :fx-open="fxOpen"
+              @seek="seekToTime"
+              @toggle-play="togglePlayPause"
+              @prev="skipBackward"
+              @next="skipForward"
+              @cycle-mode="cyclePlaybackMode"
+              @toggle-like="toggleLike"
+              @toggle-fx="toggleFx"
+            />
+          </div>
+        </div>
+
+        <section class="order-2 flex min-h-0 min-w-0 flex-1 flex-col lg:order-none">
+          <div class="hidden flex-shrink-0 pb-2 text-left lg:block">
+            <h1
+              class="truncate font-serif text-4xl font-semibold tracking-tight"
+              :class="activeSkin.lightText ? 'drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)]' : 'drop-shadow-[0_1px_12px_rgba(255,255,255,0.35)]'"
+              :style="{ color: activeSkin.ink }"
+            >
+              {{ title || '暂无播放' }}
+            </h1>
+            <p class="mt-1.5 truncate text-xs uppercase tracking-[0.24em]" :style="secondaryInkStyle">
+              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+            </p>
+          </div>
+
+          <LyricsDisplay
+            v-if="trackId"
+            :key="`vinyl-${trackId}`"
+            :track-id="trackId"
+            :current-time="displayTime"
+            :is-visible="true"
+            :show-header="false"
+            align="left"
+            :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
+            class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
+            @seek="seekToTime"
+          />
+        </section>
+      </div>
+
+      <!-- ── Layout 6: deck (Hi-Fi 磁带机) ──────────────────────────────── -->
+      <div
+        v-else
+        class="relative z-10 mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(140px,1fr)_auto] gap-3 px-4 pb-4 pt-2 md:px-8 lg:grid-cols-[minmax(330px,460px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-12 lg:pb-8 lg:pt-4"
+      >
+        <div class="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:justify-center lg:gap-3.5">
+          <div class="order-1 min-w-0 lg:order-none">
+            <CassetteDeck
+              :artwork="artwork"
+              :title="title"
+              :artist="artist"
+              :album="album"
+              :current-time="displayTime"
+              :duration="duration"
+              :is-playing="isPlaying"
+              :light-text="activeSkin.lightText"
+              :stop-hexes="stopHexes"
+              :fallback-cover="fallbackCover"
+              @toggle-play="togglePlayPause"
+            />
+          </div>
+
+          <div class="order-3 mx-auto w-full max-w-2xl min-w-0 pb-[env(safe-area-inset-bottom)] lg:order-none lg:max-w-none lg:pb-0">
+            <CanvasTransport
+              variant="card"
+              :compact="true"
+              :current-time="displayTime"
+              :duration="duration"
+              :is-playing="isPlaying"
+              :is-shuffled="isShuffled"
+              :repeat-mode="repeatMode"
+              :is-liked="isLiked"
+              :has-track="Boolean(trackId)"
+              :band-gradient="bandGradient"
+              :light-text="activeSkin.lightText"
+              :show-fx="canUseEffects"
+              :fx-open="fxOpen"
+              @seek="seekToTime"
+              @toggle-play="togglePlayPause"
+              @prev="skipBackward"
+              @next="skipForward"
+              @cycle-mode="cyclePlaybackMode"
+              @toggle-like="toggleLike"
+              @toggle-fx="toggleFx"
+            />
+          </div>
+        </div>
+
+        <section class="order-2 flex min-h-0 min-w-0 flex-1 flex-col lg:order-none">
+          <div class="hidden flex-shrink-0 pb-2 lg:block">
+            <h1 class="truncate font-serif text-3xl font-semibold tracking-tight xl:text-4xl" :style="{ color: activeSkin.ink }">
+              {{ title || '暂无播放' }}
+            </h1>
+            <p class="mt-1.5 truncate text-xs uppercase tracking-[0.24em]" :style="secondaryInkStyle">
+              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+            </p>
+          </div>
+
+          <LyricsDisplay
+            v-if="trackId"
+            :key="`deck-${trackId}`"
+            :track-id="trackId"
+            :current-time="displayTime"
+            :is-visible="true"
+            :show-header="false"
+            align="left"
+            :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
+            class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
+            @seek="seekToTime"
+          />
+        </section>
       </div>
     </div>
   </div>
 
-  <div class="relative h-full w-full overflow-hidden bg-black" v-else>
+  <div class="lyrics-classic relative h-full w-full overflow-hidden bg-black" v-else>
     <!-- Dynamic fluid background (Simulated Color Extraction) -->
     <img
-      v-if="artwork"
+      v-if="artwork && !coverFailed"
       referrerpolicy="no-referrer"
       :src="artworkUrl(artwork)"
       alt=""
       aria-hidden="true"
-      class="absolute inset-0 h-full w-full object-cover transition-all duration-1000 ease-in-out transform scale-110 filter blur-[100px] opacity-60"
+      class="absolute inset-0 h-full w-full scale-110 transform object-cover opacity-60 blur-[100px] filter transition-all duration-1000 ease-in-out"
+      @error="coverFailed = true"
     />
     <div v-else class="absolute inset-0 bg-gradient-to-br from-[#667eea] to-[#764ba2] opacity-60"></div>
-    
+
     <!-- Gradient Overlay: Shows color at top, fades to solid black at bottom -->
     <div class="absolute inset-0 bg-gradient-to-b from-black/10 via-black/40 to-black"></div>
 
-    
     <!-- Animated background particles (enhanced) -->
-    <div class="absolute inset-0 overflow-hidden opacity-40 pointer-events-none">
-      <!-- Large floating orbs -->
-      <div class="absolute top-1/4 left-1/4 w-[600px] h-[600px] bg-gradient-to-r from-blue-500/30 to-purple-500/30 rounded-full blur-[120px] animate-pulse"></div>
-      <div class="absolute bottom-1/3 right-1/3 w-[500px] h-[500px] bg-gradient-to-r from-pink-500/30 to-orange-500/30 rounded-full blur-[100px] animate-pulse" style="animation-delay: 2s;"></div>
-      <div class="absolute top-1/2 right-1/4 w-[400px] h-[400px] bg-gradient-to-r from-green-500/20 to-teal-500/20 rounded-full blur-[80px] animate-pulse" style="animation-delay: 4s;"></div>
-      
-      <!-- Small floating particles -->
-      <div class="absolute top-1/3 left-1/2 w-20 h-20 bg-white/10 rounded-full blur-sm animate-bounce" style="animation-duration: 3s;"></div>
-      <div class="absolute bottom-1/4 left-1/3 w-16 h-16 bg-white/8 rounded-full blur-sm animate-bounce" style="animation-duration: 4s; animation-delay: 1s;"></div>
-      <div class="absolute top-2/3 right-1/2 w-24 h-24 bg-white/12 rounded-full blur-sm animate-bounce" style="animation-duration: 3.5s; animation-delay: 2s;"></div>
-      
-      <!-- Moving light beams -->
-      <div class="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-pulse"></div>
-      <div class="absolute bottom-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-pulse" style="animation-delay: 1s;"></div>
-      <div class="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-transparent via-white/10 to-transparent animate-pulse" style="animation-delay: 0.5s;"></div>
-      <div class="absolute top-0 right-0 w-1 h-full bg-gradient-to-b from-transparent via-white/10 to-transparent animate-pulse" style="animation-delay: 1.5s;"></div>
+    <div class="pointer-events-none absolute inset-0 overflow-hidden opacity-40">
+      <div class="animate-pulse absolute left-1/4 top-1/4 h-[600px] w-[600px] rounded-full bg-gradient-to-r from-blue-500/30 to-purple-500/30 blur-[120px]"></div>
+      <div class="animate-pulse absolute bottom-1/3 right-1/3 h-[500px] w-[500px] rounded-full bg-gradient-to-r from-pink-500/30 to-orange-500/30 blur-[100px]" style="animation-delay: 2s;"></div>
+      <div class="animate-pulse absolute right-1/4 top-1/2 h-[400px] w-[400px] rounded-full bg-gradient-to-r from-green-500/20 to-teal-500/20 blur-[80px]" style="animation-delay: 4s;"></div>
     </div>
 
-    <div class="relative h-full flex flex-col z-10">
-      <!-- Minimal header -->
-      <header class="flex-shrink-0 flex items-center justify-between px-6 py-6 md:px-10 md:py-8">
+    <div class="relative z-10 flex h-full flex-col">
+      <!-- Minimal header (with unified Studio Theme button) -->
+      <header class="relative flex flex-shrink-0 items-center justify-between px-6 py-3.5 md:px-10 md:py-4">
         <button
           @click="goBack"
-          class="p-3 rounded-full bg-white/10 backdrop-blur-md text-white/90 hover:bg-white/20 hover:text-white transition-all duration-300 group"
+          class="group grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white/90 backdrop-blur-md transition-all duration-300 hover:bg-white/20 hover:text-white"
+          aria-label="返回"
+          title="返回"
         >
-          <ArrowLeft :size="20" class="group-hover:-translate-x-0.5 transition-transform" />
+          <ArrowLeft :size="16" class="transition-transform group-hover:-translate-x-0.5" />
         </button>
-        
-        <!-- Track Info (Mobile Only - Small) -->
-        <div class="md:hidden flex flex-col items-center flex-1 mx-4 opacity-80">
-          <div class="text-white text-xs font-semibold tracking-wider uppercase">Now Playing</div>
+
+        <div v-if="!isDemoMode" class="pointer-events-none absolute left-1/2 -translate-x-1/2 opacity-80 md:hidden">
+          <div class="text-xs font-semibold uppercase tracking-wider text-white">Now Playing</div>
         </div>
-        
-        <div class="w-10 md:hidden"></div> <!-- Spacer -->
+
+        <div class="lyrics-canvas shrink-0" data-skin-tone="dark">
+          <button
+            type="button"
+            class="canvas-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
+            :data-active="studioOpen ? 'true' : undefined"
+            :aria-expanded="studioOpen"
+            aria-label="打开主题与布局工坊"
+            title="切换主题、布局与背景皮肤"
+            @click="toggleStudio"
+          >
+            <Palette :size="14" />
+            <span>主题</span>
+          </button>
+        </div>
       </header>
 
       <!-- Main content -->
-      <div class="flex-1 min-h-0 w-full max-w-7xl mx-auto px-4 md:px-10 pb-4 md:pb-8 flex flex-col md:flex-row gap-4 md:gap-16 items-center md:items-start justify-center">
-        
+      <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col items-center justify-center gap-4 px-4 pb-4 md:flex-row md:items-center md:gap-12 md:px-10 md:pb-6">
         <!-- Left Side: Album Art & Info (Desktop) -->
-        <div class="hidden md:flex flex-col gap-8 w-full max-w-sm lg:max-w-md sticky top-24 h-full max-h-[calc(100vh-8rem)]">
-          <!-- Album Artwork -->
-          <div class="relative aspect-square w-full rounded-2xl shadow-2xl overflow-hidden ring-1 ring-white/10 flex-shrink-0">
-            <img 
-              v-if="artwork" 
+        <div class="hidden h-full min-h-0 w-full max-w-[360px] flex-col justify-center gap-4 md:flex lg:max-w-[400px] lg:gap-5">
+          <div class="relative mx-auto aspect-square w-full max-w-[min(100%,42vh)] flex-shrink-0 overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/10">
+            <img
+              v-if="artwork && !coverFailed"
               referrerpolicy="no-referrer"
               :src="artworkUrl(artwork)"
-              :alt="title" 
-              class="w-full h-full object-cover transition-transform duration-700 hover:scale-105" 
+              :alt="title"
+              class="h-full w-full object-cover transition-transform duration-700 hover:scale-105"
+              @error="coverFailed = true"
             />
-            <div v-else class="w-full h-full bg-gradient-to-br from-gray-800 to-gray-900 flex items-center justify-center">
-              <div class="text-white/20 text-6xl">🎵</div>
+            <div v-else class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-800 to-gray-900">
+              <div class="text-6xl text-white/20">🎵</div>
             </div>
           </div>
-          
-          <!-- Track Details -->
-          <div class="space-y-2 flex-shrink-0">
-            <h1 class="text-3xl lg:text-4xl font-bold text-white tracking-tight leading-tight line-clamp-2">
+
+          <div class="flex-shrink-0 space-y-1">
+            <h1 class="line-clamp-2 text-2xl font-bold leading-tight tracking-tight text-white lg:text-3xl">
               {{ title || '暂无播放' }}
             </h1>
-            <div class="text-xl text-white/60 font-medium line-clamp-1">
+            <div class="line-clamp-1 text-base font-medium text-white/60 lg:text-lg">
               {{ artist }}
             </div>
-            <div class="text-white/40 text-sm font-medium line-clamp-1">
+            <div class="line-clamp-1 text-sm font-medium text-white/40">
               {{ album }}
             </div>
           </div>
-          
-          <!-- Desktop Controls -->
-          <div class="flex-1"></div> <!-- Spacer to push controls down -->
-          
-          <!-- Integrated Player Controls -->
-          <div class="bg-white/10 backdrop-blur-md rounded-2xl p-6 border border-white/5 shadow-xl">
-            <!-- Progress Bar -->
-            <div class="flex items-center gap-3 text-xs text-white/50 font-mono mb-4">
-              <span class="w-10 text-right">{{ formatTime(currentTime) }}</span>
-              <div 
-                class="flex-1 h-1 bg-white/10 rounded-full cursor-pointer relative group"
-                @click="seekTo"
-              >
-                <div 
-                  class="absolute top-0 left-0 h-full bg-white rounded-full opacity-80 group-hover:opacity-100 transition-all"
-                  :style="{ width: `${progressPercent}%` }"
-                ></div>
-                <div 
-                  class="absolute top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
-                  :style="{ left: `${progressPercent}%`, transform: 'translate(-50%, -50%)' }"
-                ></div>
+
+          <div class="rounded-2xl border border-white/5 bg-white/10 p-4 shadow-xl backdrop-blur-md lg:p-5">
+            <div class="mb-3 flex items-center gap-3 font-mono text-xs text-white/50 lg:mb-4">
+              <span class="w-10 text-right">{{ formatTime(displayTime) }}</span>
+              <div class="group relative h-1 flex-1 cursor-pointer rounded-full bg-white/10" @click="seekTo">
+                <div class="absolute left-0 top-0 h-full rounded-full bg-white opacity-80 transition-all group-hover:opacity-100" :style="{ width: `${progressPercent}%` }"></div>
+                <div class="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100" :style="{ left: `${progressPercent}%`, transform: 'translate(-50%, -50%)' }"></div>
               </div>
               <span class="w-10">{{ formatTime(duration) }}</span>
             </div>
 
-            <!-- Buttons -->
             <div class="flex items-center justify-between">
-              <button 
-                @click="toggleShuffle"
-                :class="[
-                  'p-2 transition-colors rounded-full hover:bg-white/10 active:scale-95',
-                  isShuffled ? 'text-blue-400 bg-white/10' : 'text-white/40 hover:text-white'
-                ]"
-                title="随机播放"
-              >
-                <Shuffle :size="20" />
-              </button>
-              
-              <div class="flex items-center gap-6">
-                <button 
-                  @click="skipBackward"
-                  class="text-white/70 hover:text-white transition-colors p-2 hover:scale-110 active:scale-95 transform duration-200"
-                >
-                  <SkipBack :size="28" fill="currentColor" />
-                </button>
-                
-                <button 
-                  @click="togglePlayPause"
-                  class="bg-white text-black rounded-full p-4 hover:scale-105 active:scale-95 transition-all shadow-lg"
-                >
-                  <Play v-if="!isPlaying" :size="28" fill="currentColor" class="ml-1" />
-                  <Pause v-else :size="28" fill="currentColor" />
-                </button>
-                
-                <button 
-                  @click="skipForward"
-                  class="text-white/70 hover:text-white transition-colors p-2 hover:scale-110 active:scale-95 transform duration-200"
-                >
-                  <SkipForward :size="28" fill="currentColor" />
-                </button>
-              </div>
-              
-              <div class="flex items-center gap-2">
-                <button 
-                  @click="toggleRepeat"
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  @click="cyclePlaybackMode"
                   :class="[
-                    'p-2 transition-colors rounded-full relative hover:bg-white/10 active:scale-95',
-                    repeatMode !== 'none' ? 'text-blue-400 bg-white/10' : 'text-white/40 hover:text-white'
+                    'rounded-full p-2 transition-colors hover:bg-white/10 active:scale-95',
+                    playbackMode !== 'list' ? 'bg-white/10 text-blue-400' : 'text-white/40 hover:text-white',
                   ]"
-                  title="循环播放"
+                  :title="playbackModeTitle"
+                  aria-label="播放模式"
                 >
-                  <Repeat :size="20" />
-                  <span 
-                    v-if="repeatMode === 'one'"
-                    class="absolute top-1 right-1 w-2.5 h-2.5 bg-blue-500 text-white text-[8px] rounded-full flex items-center justify-center font-bold"
-                  >1</span>
+                  <component :is="playbackModeIcon" :size="18" />
                 </button>
 
-                <button 
+                <button
+                  type="button"
                   @click="toggleLike"
                   :class="[
-                    'p-2 transition-colors active:scale-95',
-                    isLiked ? 'text-red-500' : 'text-white/40 hover:text-white'
+                    'rounded-full p-2 transition-colors hover:bg-white/10 active:scale-95',
+                    isLiked ? 'text-red-500' : 'text-white/40 hover:text-white',
                   ]"
                   title="收藏"
                 >
-                  <Heart :size="20" :fill="isLiked ? 'currentColor' : 'none'" />
+                  <Heart :size="18" :fill="isLiked ? 'currentColor' : 'none'" />
+                </button>
+              </div>
+
+              <div class="flex items-center gap-4">
+                <button @click="skipBackward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" aria-label="上一首">
+                  <SkipBack :size="24" fill="currentColor" />
+                </button>
+
+                <button @click="togglePlayPause" class="rounded-full bg-white p-3.5 text-black shadow-lg transition-all hover:scale-105 active:scale-95" :aria-label="isPlaying ? '暂停' : '播放'">
+                  <Play v-if="!isPlaying" :size="24" fill="currentColor" class="ml-0.5" />
+                  <Pause v-else :size="24" fill="currentColor" />
+                </button>
+
+                <button @click="skipForward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" aria-label="下一首">
+                  <SkipForward :size="24" fill="currentColor" />
+                </button>
+              </div>
+
+              <div class="flex w-[72px] items-center justify-end">
+                <button
+                  v-if="canUseEffects"
+                  type="button"
+                  @click="toggleFx"
+                  :class="[
+                    'rounded-full p-2 transition-colors hover:bg-white/10 active:scale-95',
+                    fxOpen ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
+                  ]"
+                  aria-label="输出音效"
+                  title="输出音效"
+                >
+                  <SlidersHorizontal :size="18" />
                 </button>
               </div>
             </div>
@@ -481,90 +1157,144 @@ onUnmounted(() => {
         </div>
 
         <!-- Right Side: Lyrics -->
-        <div class="flex-1 h-full w-full max-w-5xl relative flex flex-col">
+        <div class="relative flex h-full min-h-0 min-w-0 w-full max-w-5xl flex-1 flex-col">
           <LyricsDisplay
             :key="trackId"
             :track-id="trackId"
-            :current-time="currentTime"
+            :current-time="displayTime"
             :is-visible="true"
             :show-header="false"
             theme="apple-music"
-            class="selectable flex-1 mask-gradient pb-32 md:pb-0"
+            class="mask-gradient selectable flex-1 pb-32 md:pb-0"
+            @seek="seekToTime"
           />
-          
+
           <!-- Mobile Player Controls (Fixed Bottom) -->
-          <div class="md:hidden fixed bottom-0 left-0 right-0 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] z-50 bg-gradient-to-t from-black via-black/80 to-transparent">
-            <div class="bg-white/10 backdrop-blur-xl rounded-2xl p-4 border border-white/5 shadow-2xl">
-              <!-- Mobile Track Info -->
-              <div class="flex items-center justify-between mb-4">
+          <div class="fixed bottom-0 left-0 right-0 z-50 bg-gradient-to-t from-black via-black/80 to-transparent p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:hidden">
+            <div class="rounded-2xl border border-white/5 bg-white/10 p-4 shadow-2xl backdrop-blur-xl">
+              <div class="mb-4 flex items-center justify-between">
                 <div class="min-w-0 flex-1">
-                  <div class="text-white font-bold truncate text-lg">{{ title }}</div>
-                  <div class="text-white/60 text-sm truncate">{{ artist }}</div>
+                  <div class="truncate text-lg font-bold text-white">{{ title }}</div>
+                  <div class="truncate text-sm text-white/60">{{ artist }}</div>
                 </div>
-                <button 
+                <button
                   @click="toggleLike"
                   :class="[
                     'p-2 transition-colors',
-                    isLiked ? 'text-red-500' : 'text-white/40 hover:text-white'
+                    isLiked ? 'text-red-500' : 'text-white/40 hover:text-white',
                   ]"
                 >
                   <Heart :size="24" :fill="isLiked ? 'currentColor' : 'none'" />
                 </button>
               </div>
 
-              <!-- Mobile Progress -->
-              <div 
-                class="h-1 bg-white/10 rounded-full cursor-pointer relative mb-4"
-                @click="seekTo"
-              >
-                <div 
-                  class="absolute top-0 left-0 h-full bg-white rounded-full"
-                  :style="{ width: `${progressPercent}%` }"
-                ></div>
+              <div class="relative mb-4 h-1 cursor-pointer rounded-full bg-white/10" @click="seekTo">
+                <div class="absolute left-0 top-0 h-full rounded-full bg-white" :style="{ width: `${progressPercent}%` }"></div>
               </div>
 
-              <!-- Mobile Buttons -->
               <div class="flex items-center justify-around">
-                <button 
-                  @click="toggleShuffle"
+                <button
+                  type="button"
+                  @click="cyclePlaybackMode"
                   :class="[
-                    'p-2 transition-colors rounded-full active:scale-95',
-                    isShuffled ? 'text-blue-400 bg-white/10' : 'text-white/40 hover:text-white'
+                    'rounded-full p-2 transition-colors active:scale-95',
+                    playbackMode !== 'list' ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
                   ]"
+                  :title="playbackModeTitle"
+                  aria-label="播放模式"
                 >
-                  <Shuffle :size="20" />
+                  <component :is="playbackModeIcon" :size="20" />
                 </button>
-                <button @click="skipBackward" class="text-white/80 p-2 active:scale-95 transition-transform">
+                <button @click="skipBackward" class="p-2 text-white/80 transition-transform active:scale-95" aria-label="上一首">
                   <SkipBack :size="24" fill="currentColor" />
                 </button>
-                <button 
-                  @click="togglePlayPause"
-                  class="bg-white text-black rounded-full p-3 shadow-lg active:scale-95 transition-transform"
-                >
+                <button @click="togglePlayPause" class="rounded-full bg-white p-3 text-black shadow-lg transition-transform active:scale-95" :aria-label="isPlaying ? '暂停' : '播放'">
                   <Play v-if="!isPlaying" :size="24" fill="currentColor" class="ml-0.5" />
                   <Pause v-else :size="24" fill="currentColor" />
                 </button>
-                <button @click="skipForward" class="text-white/80 p-2 active:scale-95 transition-transform">
+                <button @click="skipForward" class="p-2 text-white/80 transition-transform active:scale-95" aria-label="下一首">
                   <SkipForward :size="24" fill="currentColor" />
                 </button>
-                <button 
-                  @click="toggleRepeat"
+                <button
+                  v-if="canUseEffects"
+                  type="button"
+                  @click="toggleFx"
                   :class="[
-                    'p-2 transition-colors rounded-full relative active:scale-95',
-                    repeatMode !== 'none' ? 'text-blue-400 bg-white/10' : 'text-white/40 hover:text-white'
+                    'rounded-full p-2 transition-colors active:scale-95',
+                    fxOpen ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
                   ]"
+                  aria-label="输出音效"
+                  title="输出音效"
                 >
-                  <Repeat :size="20" />
-                  <span 
-                    v-if="repeatMode === 'one'"
-                    class="absolute top-1 right-1 w-2.5 h-2.5 bg-blue-500 text-white text-[8px] rounded-full flex items-center justify-center font-bold"
-                  >1</span>
+                  <SlidersHorizontal :size="20" />
                 </button>
+                <span v-else class="w-9" aria-hidden="true" />
               </div>
             </div>
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+    <!-- Unified Ambient Studio Drawer (accessible from both canvas skins and classic mode) -->
+    <div
+      class="lyrics-canvas"
+      :data-skin-tone="isCanvasSkin && !activeSkin.lightText ? 'light' : 'dark'"
+    >
+      <div
+        v-if="studioOpen"
+        class="fixed inset-0 z-30"
+        aria-hidden="true"
+        @click="studioOpen = false"
+      />
+      <Transition name="studio-drawer">
+        <div
+          v-if="studioOpen"
+          class="studio-drawer-scroll fixed inset-x-3 bottom-3 z-40 max-h-[74vh] overflow-y-auto rounded-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:top-16 sm:max-h-none sm:w-[352px]"
+        >
+          <CanvasStudioPanel
+            :skin-id="playerSkin"
+            :layout-id="activeLayout"
+            :mode="activeSkin.mode"
+            :skin="activeSkin"
+            :active-preset-id="activeOverride?.presetId"
+            :customized="isSkinCustomized"
+            :light-text="isCanvasSkin ? activeSkin.lightText : true"
+            :cover-sync="coverSync"
+            :cover-sync-status="coverSyncStatus"
+            @select-skin="selectSkin"
+            @select-layout="selectLayout"
+            @select-preset="handleStudioPreset"
+            @update-override="handleStudioOverride"
+            @toggle-cover-sync="toggleCoverSync"
+            @open-themes="openThemesPage"
+            @reset="handleStudioReset"
+            @close="studioOpen = false"
+          />
+        </div>
+      </Transition>
+
+      <!-- Audio Effects Floating Drawer (aligned with Ambient Studio styling) -->
+      <div
+        v-if="fxOpen"
+        class="fixed inset-0 z-30"
+        aria-hidden="true"
+        @click="fxOpen = false"
+      />
+      <Transition name="studio-drawer">
+        <div
+          v-if="fxOpen"
+          class="studio-drawer-scroll fixed inset-x-3 bottom-3 z-40 max-h-[74vh] overflow-y-auto rounded-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[352px]"
+        >
+          <AudioEffectsCard
+            compact
+            closable
+            surface="canvas"
+            @close="fxOpen = false"
+          />
+        </div>
+      </Transition>
     </div>
   </div>
 </template>
