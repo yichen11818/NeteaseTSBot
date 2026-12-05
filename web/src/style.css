@@ -291,9 +291,10 @@
 
   .route-shell-enter-active,
   .route-shell-leave-active {
+    /* mode="out-in" blocks the next page for exactly this long. */
     transition:
-      opacity 240ms ease,
-      transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+      opacity 140ms ease,
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .route-shell-enter-from {

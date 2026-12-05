@@ -34,8 +34,17 @@ export const router = createRouter({
   ],
 })
 
+const AUTH_CHECK_TTL_MS = 30_000
+let lastAuthCheck = 0
+
 router.beforeEach(async (to: RouteLocationNormalized) => {
-  const status = await refreshAuth(true)
+  // A forced check on every navigation put one round trip in front of each page
+  // switch. Only guarded pages need a fresh answer; the rest reuse the cache and
+  // refresh at most every 30s.
+  const guarded = Boolean(to.meta.requiresAuth || to.meta.authPage) || to.name === 'login'
+  const stale = Date.now() - lastAuthCheck > AUTH_CHECK_TTL_MS
+  const status = await refreshAuth(guarded || stale)
+  lastAuthCheck = Date.now()
   if (status.authenticated && status.must_change_password && to.name !== 'change-password') {
     return { name: 'change-password' }
   }
