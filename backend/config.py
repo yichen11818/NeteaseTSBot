@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     bilibili_audio_cache_max_mb: int = 2048
     bilibili_audio_partial_ttl_minutes: int = 60
     playback_recovery_enabled: bool = True
+    audio_fx_admin_only: bool = False
     playback_retry_count: int = 3
     playback_retry_initial_delay_seconds: int = 15
     playback_retry_max_delay_seconds: int = 60

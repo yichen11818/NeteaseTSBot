@@ -2895,7 +2895,9 @@ async def get_voice_fx() -> dict:
 
 
 @app.put("/voice/fx")
-async def set_voice_fx(req: AudioFxUpdateRequest) -> dict:
+async def set_voice_fx(req: AudioFxUpdateRequest, request: Request) -> dict:
+    if settings.audio_fx_admin_only:
+        _require_admin_token(request)
     await voice.set_audio_fx(
         pan=req.pan,
         width=req.width,
@@ -5156,6 +5158,7 @@ def public_config() -> dict:
         "app_name": settings.web_app_name,
         "app_icon": icon.public_path if asset_path(icon).is_file() else "",
         "log_level": settings.web_log_level,
+        "audio_fx_admin_only": bool(settings.audio_fx_admin_only),
         "music_quality": {
             "netease": {"default": _resolve_enqueue_quality("netease", None), "options": list(NETEASE_QUALITIES)},
             "qqmusic": {"default": _resolve_enqueue_quality("qqmusic", None), "options": list(QQMUSIC_QUALITIES)},

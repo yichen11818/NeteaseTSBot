@@ -188,6 +188,7 @@
           </div>
           
           <button
+            v-if="canUseEffects"
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-4 ml-1"
             :class="showFxPanel ? 'text-blue-600' : ''"
             title="输出音效"
@@ -295,6 +296,26 @@ let volumeAuthoritativeUntil = 0
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
 const showFxPanel = ref(false)
+const effectsAdminOnly = ref(false)
+const isAdmin = ref(false)
+const canUseEffects = computed(() => !effectsAdminOnly.value || isAdmin.value)
+
+async function loadEffectsAccess() {
+  try {
+    const config = await apiGet<{ audio_fx_admin_only?: boolean }>('/config/public')
+    effectsAdminOnly.value = Boolean(config?.audio_fx_admin_only ?? false)
+  } catch {
+    effectsAdminOnly.value = false
+  }
+  if (!effectsAdminOnly.value) return
+  try {
+    const status = await apiGet<{ authenticated?: boolean }>('/auth/status')
+    isAdmin.value = Boolean(status?.authenticated ?? false)
+  } catch {
+    isAdmin.value = false
+  }
+  if (!canUseEffects.value) showFxPanel.value = false
+}
 const volumeFocused = ref(false)
 const volumeInteracting = ref(false)
 const displayVolume = ref(Math.round(playerState.value.volume))
@@ -666,6 +687,7 @@ function handleProgressClick(event: MouseEvent) {
 
 onMounted(() => {
   void loadPlayerState()
+  void loadEffectsAccess()
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
