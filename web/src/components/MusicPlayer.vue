@@ -1,5 +1,5 @@
 <template>
-  <div class="theme-player-shell fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
+  <div class="theme-player-shell select-none fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
     <!-- Progress Bar (Floating on top or integrated) -->
     <div 
       class="absolute top-0 left-0 right-0 h-1 bg-transparent group cursor-pointer"
@@ -166,7 +166,12 @@
                   @blur="volumeFocused = false"
                 />
               </div>
-              <span class="w-9 text-right font-mono text-xs tabular-nums text-gray-500">
+              <span
+                class="w-9 origin-right text-right font-mono text-xs tabular-nums transition-all duration-200 ease-out"
+                :class="volumeInteracting
+                  ? 'scale-110 font-semibold text-sky-600 opacity-100'
+                  : 'scale-100 text-gray-500 opacity-60'"
+              >
                 {{ volumePercent }}%
               </span>
             </div>
@@ -436,6 +441,17 @@ let volumeAuthoritativeUntil = 0
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
 const volumeFocused = ref(false)
+const volumeInteracting = ref(false)
+let volumeInteractTimer: number | null = null
+
+function markVolumeInteracting() {
+  volumeInteracting.value = true
+  if (volumeInteractTimer) window.clearTimeout(volumeInteractTimer)
+  volumeInteractTimer = window.setTimeout(() => {
+    volumeInteracting.value = false
+    volumeInteractTimer = null
+  }, 1200)
+}
 const volumePercent = computed(() => Math.min(100, Math.max(0, Math.round(playerState.value.volume))))
 const volumeThumbLeft = computed(() => `clamp(0px, calc(${volumePercent.value}% - 6px), calc(100% - 12px))`)
 const progressPercent = computed(() => {
@@ -625,6 +641,7 @@ function setVolume(volume: number) {
   playerState.value.volume = nextVolume
   pendingVolume = nextVolume
   volumeAuthoritativeUntil = Date.now() + 1000
+  markVolumeInteracting()
   scheduleVolumeCommit()
 }
 
@@ -693,6 +710,7 @@ async function toggleMute() {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     volumeAuthoritativeUntil = Date.now() + 1000
+    markVolumeInteracting()
     const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
     playerState.value.isMuted = !playerState.value.isMuted
     await apiPut('/voice/volume', { volume_percent: newVolume })
@@ -900,6 +918,10 @@ onUnmounted(() => {
   if (volumeCommitTimer) {
     window.clearTimeout(volumeCommitTimer)
     volumeCommitTimer = null
+  }
+  if (volumeInteractTimer) {
+    window.clearTimeout(volumeInteractTimer)
+    volumeInteractTimer = null
   }
 })
 </script>

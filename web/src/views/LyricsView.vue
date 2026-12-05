@@ -351,7 +351,7 @@ onUnmounted(() => {
             :is-visible="true"
             :show-header="false"
             theme="apple-music"
-            class="flex-1 mask-gradient pb-32 md:pb-0"
+            class="selectable flex-1 mask-gradient pb-32 md:pb-0"
           />
           
           <!-- Mobile Player Controls (Fixed Bottom) -->

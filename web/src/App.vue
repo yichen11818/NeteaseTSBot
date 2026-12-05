@@ -51,7 +51,7 @@ function toggleTheme() {
 </script>
 
 <template>
-  <div :class="['app-shell min-h-screen transition-colors duration-300', isLyricsRoute ? 'bg-black h-[100dvh] overflow-hidden' : 'bg-gray-50']">
+  <div :class="['app-shell min-h-screen select-none transition-colors duration-300', isLyricsRoute ? 'bg-black h-[100dvh] overflow-hidden' : 'bg-gray-50']">
     <div v-if="(isAuthRoute || isLyricsRoute) && servers.length" class="fixed left-4 top-3 z-50">
       <ServerSelector :servers="servers" :selected="selectedServer" />
     </div>

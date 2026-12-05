@@ -795,3 +795,30 @@ body.theme-dark .theme-settings-shell .text-blue-600,
 body.theme-dark .theme-settings-shell .text-blue-700 {
   color: #93c5fd !important;
 }
+
+
+/* UI chrome should not drag-select as if it were prose. */
+button,
+a,
+label,
+summary,
+[role="button"],
+[role="tab"],
+[role="option"],
+[role="menuitem"],
+[role="listbox"],
+[role="slider"] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Lyrics, logs, tokens and other copyable text opt back in. */
+.selectable,
+input,
+textarea,
+code,
+pre {
+  -webkit-user-select: text;
+  user-select: text;
+}
