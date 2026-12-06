@@ -747,7 +747,35 @@
     background-color: #64748b;
   }
 
-  @media (prefers-reduced-motion: reduce) {
+  @media (max-height: 460px) {
+  .theme-topbar-shell,
+  .ts-sidebar-brand {
+    height: 3rem;
+  }
+
+  .theme-player-shell {
+    min-height: 4rem;
+  }
+
+  .ts-player-row {
+    height: 63px;
+  }
+
+  .theme-sidebar-shell {
+    bottom: 4rem;
+  }
+
+  .ts-main-shell {
+    padding-bottom: 4rem;
+  }
+
+  .ts-fx-drawer {
+    bottom: 4.5rem;
+    max-height: calc(100dvh - 5rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
     .route-shell-stage,
     .theme-toolbar-btn,
     .theme-player-shell,
@@ -1217,7 +1245,8 @@ body[data-theme][data-tone="dark"] .theme-player-shell .theme-player-play-btn:ho
 }
 
 .console-studio-panel {
-  background-color: color-mix(in srgb, var(--t-panel, #ffffff) 88%, transparent) !important;
+  background-color: var(--t-panel, #ffffff);
+  background-color: color-mix(in srgb, var(--t-panel, #ffffff) 94%, transparent) !important;
   color: var(--t-text, #111827) !important;
   border: 1px solid var(--t-border, #e5e7eb) !important;
   backdrop-filter: blur(22px) saturate(1.25);
@@ -1942,6 +1971,34 @@ body[data-theme] .lyrics-canvas .canvas-studio-range,
   .studio-drawer-enter-from,
   .studio-drawer-leave-to {
     transform: translateX(20px);
+  }
+}
+
+@media (max-height: 460px) {
+  .theme-topbar-shell,
+  .ts-sidebar-brand {
+    height: 3rem;
+  }
+
+  .theme-player-shell {
+    min-height: 4rem;
+  }
+
+  .ts-player-row {
+    height: 63px;
+  }
+
+  .theme-sidebar-shell {
+    bottom: 4rem;
+  }
+
+  .ts-main-shell {
+    padding-bottom: 4rem;
+  }
+
+  .ts-fx-drawer {
+    bottom: 4.5rem;
+    max-height: calc(100dvh - 5rem);
   }
 }
 
