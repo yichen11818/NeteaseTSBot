@@ -1276,25 +1276,27 @@ onBeforeUnmount(() => {
       </Transition>
 
       <!-- Audio Effects Floating Drawer (aligned with Ambient Studio styling) -->
-      <div
-        v-if="fxOpen"
-        class="fixed inset-0 z-30"
-        aria-hidden="true"
-        @click="fxOpen = false"
-      />
-      <Transition name="studio-drawer">
+      <Teleport to="body">
         <div
           v-if="fxOpen"
-          class="studio-drawer-scroll fixed inset-x-3 bottom-3 z-40 max-h-[74vh] overflow-y-auto rounded-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[352px]"
-        >
-          <AudioEffectsCard
-            compact
-            closable
-            surface="canvas"
-            @close="fxOpen = false"
-          />
-        </div>
-      </Transition>
+          class="fixed inset-0 z-[65]"
+          aria-hidden="true"
+          @click="fxOpen = false"
+        />
+        <Transition name="studio-drawer">
+          <div
+            v-if="fxOpen"
+            class="studio-drawer-scroll fixed inset-x-3 bottom-3 z-[70] max-h-[min(calc(100dvh-2.5rem),540px)] overflow-y-auto rounded-2xl shadow-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[352px]"
+          >
+            <AudioEffectsCard
+              compact
+              closable
+              surface="canvas"
+              @close="fxOpen = false"
+            />
+          </div>
+        </Transition>
+      </Teleport>
     </div>
   </div>
 </template>

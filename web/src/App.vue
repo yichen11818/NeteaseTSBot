@@ -81,7 +81,7 @@ function toggleSidebar() {
       >
         <div class="flex flex-col h-full">
           <!-- Logo/Brand -->
-          <div class="flex h-16 flex-shrink-0 items-center justify-between border-b border-gray-200 px-5">
+          <div class="ts-sidebar-brand flex h-16 flex-shrink-0 items-center justify-between border-b border-gray-200 px-5">
             <div class="flex min-w-0 items-center gap-3">
               <BrandLogo :size="34" />
               <h1 class="truncate text-[16px] font-bold text-gray-900 tracking-tight">{{ appName }}</h1>
@@ -163,7 +163,7 @@ function toggleSidebar() {
       </aside>
       
       <!-- Main content -->
-      <div class="md:ml-56 lg:ml-64 flex flex-col h-[100dvh] pb-20">
+      <div class="ts-main-shell md:ml-56 lg:ml-64 flex flex-col h-[100dvh] pb-20">
         <!-- Top bar -->
         <header class="theme-topbar-shell relative z-40 flex h-16 flex-shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 md:px-6">
           <div class="flex items-center gap-4">

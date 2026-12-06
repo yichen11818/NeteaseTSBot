@@ -26,7 +26,7 @@
       </div>
 
       <!-- Main player content -->
-      <div class="flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
+      <div class="ts-player-row flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
         <!-- Track info -->
         <div class="flex items-center gap-3 min-w-0 flex-1 sm:basis-0">
           <button
@@ -187,25 +187,27 @@
     </div>
   </div>
 
-  <div
-    v-if="showFxPanel"
-    class="fixed inset-0 z-40"
-    aria-hidden="true"
-    @click="showFxPanel = false"
-  />
-  <Transition name="studio-drawer">
+  <Teleport to="body">
     <div
       v-if="showFxPanel"
-      class="studio-drawer-scroll fixed bottom-24 right-3 z-50 max-h-[min(74vh,540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl sm:right-5"
-    >
-      <AudioEffectsCard
-        compact
-        closable
-        surface="console"
-        @close="showFxPanel = false"
-      />
-    </div>
-  </Transition>
+      class="fixed inset-0 z-[65]"
+      aria-hidden="true"
+      @click="showFxPanel = false"
+    />
+    <Transition name="studio-drawer">
+      <div
+        v-if="showFxPanel"
+        class="ts-fx-drawer studio-drawer-scroll fixed bottom-[5.25rem] right-3 z-[70] max-h-[min(calc(100dvh-6rem),540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl shadow-2xl sm:right-5"
+      >
+        <AudioEffectsCard
+          compact
+          closable
+          surface="console"
+          @close="showFxPanel = false"
+        />
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
