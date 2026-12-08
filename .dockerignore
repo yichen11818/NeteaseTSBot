@@ -9,6 +9,7 @@ web/node_modules
 voice-service/target
 logs
 data
+music
 *.db
 *.log
 tsbot.env

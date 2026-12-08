@@ -55,6 +55,15 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.bilibili_audio_cache_ttl_hours", "music", "B站缓存保留时间（小时）", type="integer", env="TSBOT_BILIBILI_AUDIO_CACHE_TTL_HOURS", default=72, minimum=0, maximum=8760, backend_attr="bilibili_audio_cache_ttl_hours"),
     SettingDefinition("backend.bilibili_audio_cache_max_mb", "music", "B站缓存上限（MiB）", type="integer", env="TSBOT_BILIBILI_AUDIO_CACHE_MAX_MB", default=2048, minimum=0, maximum=1048576, backend_attr="bilibili_audio_cache_max_mb"),
     SettingDefinition("backend.bilibili_audio_partial_ttl_minutes", "music", "未完成下载保留时间（分钟）", type="integer", env="TSBOT_BILIBILI_AUDIO_PARTIAL_TTL_MINUTES", default=60, minimum=0, maximum=10080, backend_attr="bilibili_audio_partial_ttl_minutes"),
+    SettingDefinition("backend.local_music_dir", "music_universal", "本地音频目录", env="TSBOT_LOCAL_MUSIC_DIR", default="./music", backend_attr="local_music_dir", help="本地音频库根目录（Docker 部署默认挂载 ./music:/app/music:ro），严格限制目录内访问，支持同名 .lrc 歌词文件。"),
+    SettingDefinition("backend.direct_url_allow_private", "music_universal", "允许直链访问内网地址", type="boolean", env="TSBOT_DIRECT_URL_ALLOW_PRIVATE", default=False, backend_attr="direct_url_allow_private", help="默认关闭以防止 SSRF；仅当需要播放局域网 NAS / 自建电台流时开启。"),
+    SettingDefinition("backend.ytdlp_max_duration_minutes", "music_universal", "yt-dlp 最大单曲时长（分钟）", type="integer", env="TSBOT_YTDLP_MAX_DURATION_MINUTES", default=180, minimum=0, maximum=10080, backend_attr="ytdlp_max_duration_minutes"),
+    SettingDefinition("backend.ytdlp_max_playlist_items", "music_universal", "yt-dlp 单次歌单导入上限", type="integer", env="TSBOT_YTDLP_MAX_PLAYLIST_ITEMS", default=50, minimum=1, maximum=200, backend_attr="ytdlp_max_playlist_items"),
+    SettingDefinition("backend.ytdlp_audio_cache_ttl_hours", "music_universal", "yt-dlp 缓存保留时间（小时）", type="integer", env="TSBOT_YTDLP_AUDIO_CACHE_TTL_HOURS", default=72, minimum=0, maximum=8760, backend_attr="ytdlp_audio_cache_ttl_hours"),
+    SettingDefinition("backend.ytdlp_audio_cache_max_mb", "music_universal", "yt-dlp 缓存上限（MiB）", type="integer", env="TSBOT_YTDLP_AUDIO_CACHE_MAX_MB", default=2048, minimum=0, maximum=1048576, backend_attr="ytdlp_audio_cache_max_mb"),
+    SettingDefinition("backend.ytdlp_proxy", "music_universal", "yt-dlp 代理地址（可选）", env="TSBOT_YTDLP_PROXY", default="", backend_attr="ytdlp_proxy", help="例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080，留空直连。"),
+    SettingDefinition("backend.ytdlp_cookies_file", "music_universal", "yt-dlp Cookies 文件路径（可选）", env="TSBOT_YTDLP_COOKIES_FILE", default="", backend_attr="ytdlp_cookies_file", help="Netscape 格式 cookies.txt 路径；若下方已粘贴 Cookies 内容则优先使用下方内容。"),
+    SettingDefinition("backend.ytdlp_cookies", "music_universal", "yt-dlp Cookies 内容（可选）", type="secret", env="TSBOT_YTDLP_COOKIES", sensitive=True, backend_attr="ytdlp_cookies", help="加密存储的 Netscape cookies.txt 文本，用于缓解 VPS IP 访问 YouTube 时的风控验证。"),
     SettingDefinition("backend.audio_fx_admin_only", "audio", "仅管理员可调整音效", type="boolean", env="TSBOT_AUDIO_FX_ADMIN_ONLY", default=False, backend_attr="audio_fx_admin_only", help="开启后只有管理员能修改输出音效，前台播放器不再显示音效入口。"),
     SettingDefinition("backend.playback_recovery_enabled", "recovery", "自动恢复播放", type="boolean", env="TSBOT_PLAYBACK_RECOVERY_ENABLED", default=True, backend_attr="playback_recovery_enabled", help="对音乐源临时故障安排重试。关闭并应用后会取消等待中的恢复任务，不中断正常播放。"),
     SettingDefinition("backend.playback_retry_count", "recovery", "重试次数", type="integer", env="TSBOT_PLAYBACK_RETRY_COUNT", default=3, minimum=0, maximum=10, backend_attr="playback_retry_count", strict_integer=True, help="不包含首次请求；0 表示首次失败后直接执行下方的耗尽策略。"),
@@ -84,6 +93,12 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.log_level", "backend", "Voice 日志等级", type="select", env="TSBOT_VOICE_LOG_LEVEL", default="INFO", options=("DEBUG", "INFO", "WARNING", "ERROR"), restart="voice"),
     SettingDefinition("voice.pcm_buffer_seconds", "backend", "PCM 预缓冲上限（秒）", type="integer", env="TSBOT_VOICE_PCM_BUFFER_SECONDS", default=5, minimum=1, maximum=30, restart="voice", strict_integer=True, help="限制提前解码的音频量，不限制歌曲时长。缓冲满后等待播放消耗，不丢帧或跳歌；应用配置后 Voice 会重启。读取通道即为缓冲上限，解码器另有自身开销。"),
     SettingDefinition("voice.state_file", "backend", "播放状态文件", env="TSBOT_VOICE_STATE_FILE", default="./logs/voice_state.json", restart="voice"),
+    SettingDefinition("voice.driver", "discord", "语音驱动类型", type="select", env="TSBOT_VOICE_DRIVER", default="teamspeak", options=("teamspeak", "discord"), restart="voice", help="teamspeak 使用 Rust voice-service（TS3/TS6）；discord 需搭配 discord-voice-service（docker-compose.discord.yml）。"),
+    SettingDefinition("voice.discord_token", "discord", "Discord Bot Token", type="secret", env="TSBOT_DISCORD_TOKEN", sensitive=True, restart="voice", help="在 Discord Developer Portal 创建 Bot 并开启 Message Content Intent 后填入。"),
+    SettingDefinition("voice.discord_guild_id", "discord", "Discord 服务器 (Guild) ID", env="TSBOT_DISCORD_GUILD_ID", restart="voice", help="可选，填写后启动时自动加入指定服务器与语音频道。"),
+    SettingDefinition("voice.discord_voice_channel_id", "discord", "Discord 默认语音频道 ID", env="TSBOT_DISCORD_VOICE_CHANNEL_ID", restart="voice", help="机器人启动后自动连接的语音频道 ID；也可在文字频道发 !join 拉入当前频道。"),
+    SettingDefinition("voice.discord_text_channel_id", "discord", "Discord 文字通知频道 ID", env="TSBOT_DISCORD_TEXT_CHANNEL_ID", restart="voice", help="机器人发送播报与回复指令的默认文字频道 ID（留空则回复最近触发指令的频道）。"),
+    SettingDefinition("voice.discord_command_prefix", "discord", "Discord 指令前缀", env="TSBOT_DISCORD_COMMAND_PREFIX", default="!", restart="voice", help="例如 ! 或 /，在文字频道以 !play / !skip / !join / !leave 触发（留空则直接响应中英文指令）。"),
 )
 
 

@@ -12,9 +12,11 @@ name: Docker Publish
       - '.dockerignore'
       - 'Dockerfile.backend'
       - 'Dockerfile.voice-service'
+      - 'Dockerfile.discord-voice'
       - 'Dockerfile.web'
       - 'docker-compose.yml'
       - 'docker-compose.prebuilt.yml'
+      - 'docker-compose.discord.yml'
       - 'docker/**'
       - 'README.md'
       - 'README.en.md'
@@ -32,6 +34,7 @@ name: Docker Publish
       - 'backend/**'
       - 'web/**'
       - 'voice-service/**'
+      - 'discord_voice/**'
       - 'proto/**'
       - 'vendor/**'
       - 'scripts/**'
@@ -43,9 +46,11 @@ name: Docker Publish
       - '.dockerignore'
       - 'Dockerfile.backend'
       - 'Dockerfile.voice-service'
+      - 'Dockerfile.discord-voice'
       - 'Dockerfile.web'
       - 'docker-compose.yml'
       - 'docker-compose.prebuilt.yml'
+      - 'docker-compose.discord.yml'
       - 'docker/**'
       - 'README.md'
       - 'README.en.md'
@@ -63,6 +68,7 @@ name: Docker Publish
       - 'backend/**'
       - 'web/**'
       - 'voice-service/**'
+      - 'discord_voice/**'
       - 'proto/**'
       - 'vendor/**'
       - 'scripts/**'
@@ -92,6 +98,8 @@ jobs:
             dockerfile: Dockerfile.web
           - service: voice-service
             dockerfile: Dockerfile.voice-service
+          - service: discord-voice
+            dockerfile: Dockerfile.discord-voice
 
     steps:
       - name: Checkout source
@@ -150,6 +158,18 @@ jobs:
           - service: voice-service
             dockerfile: Dockerfile.voice-service
             image_suffix: voice-service
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - service: discord-voice
+            dockerfile: Dockerfile.discord-voice
+            image_suffix: discord-voice
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - service: discord-voice
+            dockerfile: Dockerfile.discord-voice
+            image_suffix: discord-voice
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
@@ -249,13 +269,16 @@ jobs:
         include:
           - service: backend
             image_suffix: backend
-            short_desc: "TSBot FastAPI backend — TeamSpeak 3/6 music bot (Netease / QQ Music / Bilibili)"
+            short_desc: "TSBot FastAPI backend — TS3/TS6 & Discord music bot (Netease/QQ/Bilibili/yt-dlp/Local)"
           - service: web
             image_suffix: web
-            short_desc: "TSBot Web console — panoramic Vue 3 player, 16 themes & multi-server proxy"
+            short_desc: "TSBot Web console — panoramic Vue 3 player, 16 themes, i18n & multi-server proxy"
           - service: voice-service
             image_suffix: voice-service
             short_desc: "TSBot Rust voice service — native TeamSpeak 3/6 Opus streamer over gRPC"
+          - service: discord-voice
+            image_suffix: discord-voice
+            short_desc: "TSBot Discord voice service — DAVE E2EE Discord Opus streamer over gRPC"
 
     steps:
       - name: Checkout source

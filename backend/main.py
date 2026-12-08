@@ -88,7 +88,24 @@ from .queue_quality import QQMUSIC_QUALITIES, encode_qqmusic_source, qqmusic_que
 from .config import settings
 from .logger import logger
 from .playback_recovery import RecoveryPolicy
-from .queue_quality import QQMUSIC_QUALITIES, encode_qqmusic_source, qqmusic_queue_quality, strip_qqmusic_source
+from .universal_sources import (
+    UniversalSourceError,
+    build_direct_url_track,
+    collect_local_tracks,
+    encode_ytdlp_source,
+    is_http_url,
+    list_local_audio,
+    materialize_ytdlp_cookies,
+    read_sidecar_lrc,
+    resolve_local_playback_path,
+    resolve_local_root,
+    resolve_ytdlp_playback,
+    resolve_ytdlp_url,
+    search_ytdlp,
+    split_ytdlp_source,
+    strip_chat_url,
+    validate_http_url,
+)
 
 app = FastAPI(title="tsbot-backend")
 _levels_task: asyncio.Task | None = None
@@ -108,6 +125,9 @@ voice = VoiceClient()
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BILIBILI_AUDIO_DIR = REPO_ROOT / "tmp" / "bilibili_audio"
+YTDLP_AUDIO_DIR = REPO_ROOT / "tmp" / "ytdlp_audio"
+YTDLP_COOKIES_TMP = REPO_ROOT / "tmp" / "ytdlp_cookies.txt"
+_ytdlp_download_locks: dict[str, asyncio.Lock] = {}
 SECONDS_PER_HOUR = 3600
 SECONDS_PER_MINUTE = 60
 BYTES_PER_MIB = 1024 * 1024
@@ -255,6 +275,40 @@ class AddQueueRequest(BaseModel):
     title: str
     artist: str = ""
     source_url: str
+
+
+class ResolveYtdlpRequest(BaseModel):
+    url: str
+    allow_playlist: bool = False
+    limit: int | None = None
+
+
+class AddYtdlpQueueRequest(BaseModel):
+    url: str
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    duration_ms: int | None = None
+    cover_url: str = ""
+    allow_playlist: bool = False
+    limit: int | None = None
+    play_now: bool = False
+
+
+class AddDirectUrlQueueRequest(BaseModel):
+    url: str
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    cover_url: str = ""
+    play_now: bool = False
+
+
+class AddLocalQueueRequest(BaseModel):
+    path: str
+    recursive: bool = False
+    limit: int = 100
+    play_now: bool = False
 
 
 class AddNeteaseQueueRequest(BaseModel):
@@ -874,6 +928,48 @@ async def _play_queue_item_internal(item_id: int, *, requested_by: str) -> bool:
                 raise HTTPException(status_code=404, detail="无法获取 QQ 音乐播放链接")
             item.source_url = encode_qqmusic_source(quality, playback_source_url)
             session.commit()
+        elif item.track_id.startswith("ytdlp:"):
+            try:
+                resolved = await _resolve_ytdlp_playback_async(source_url)
+            except UniversalSourceError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            if not await _is_play_request_current(play_request_generation):
+                return True
+            playback_source_url = resolved.playback_target
+            meta = resolved.metadata or {}
+            if meta.get("duration_ms") and not duration_ms:
+                duration_ms = _coerce_positive_int(meta.get("duration_ms"))
+            if meta.get("artist") and not artist:
+                artist = str(meta["artist"])
+            if meta.get("album") and not album:
+                album = str(meta["album"])
+            if meta.get("cover_url") and not artwork_url:
+                artwork_url = str(meta["cover_url"])
+            item.source_url = encode_ytdlp_source(resolved.webpage_url, resolved.cached_path)
+            item.album = album
+            item.duration = duration_ms
+            item.cover_url = artwork_url
+            if artist:
+                item.artist = artist
+            session.add(item)
+            session.commit()
+        elif item.track_id.startswith("local:"):
+            try:
+                local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+                local_path = resolve_local_playback_path(local_root, source_url)
+            except UniversalSourceError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            playback_source_url = str(local_path)
+            item.source_url = playback_source_url
+        elif item.track_id.startswith("url:"):
+            try:
+                playback_source_url = validate_http_url(
+                    source_url,
+                    allow_private=bool(settings.direct_url_allow_private),
+                )
+            except UniversalSourceError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            item.source_url = playback_source_url
         else:
             item.source_url = playback_source_url
 
@@ -1098,6 +1194,19 @@ def _serialize_queue_item(row: QueueItem) -> dict:
     if row.track_id.startswith("qqmusic:"):
         source_url = strip_qqmusic_source(str(row.source_url or ""))
     track_ref = _build_track_reference(str(row.track_id or ""))
+    if row.track_id.startswith("ytdlp:"):
+        webpage_url, _ = split_ytdlp_source(str(row.source_url or ""))
+        source_url = webpage_url
+        if webpage_url:
+            track_ref["webpage_url"] = webpage_url
+    elif row.track_id.startswith("url:") and source_url:
+        track_ref["webpage_url"] = source_url
+    elif row.track_id.startswith("local:"):
+        local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+        try:
+            source_url = Path(str(row.source_url or "")).resolve(strict=False).relative_to(local_root).as_posix()
+        except ValueError:
+            source_url = Path(str(row.source_url or "")).name
     return {
         "id": row.id,
         "track_id": row.track_id,
@@ -1137,17 +1246,33 @@ def _build_track_reference(track_id: str) -> dict[str, object]:
 
 
 def _serialize_history_item(row: HistoryItem) -> dict:
+    track_id = str(row.track_id or "")
+    source_url = str(row.source_url or "")
+    track_ref = _build_track_reference(track_id)
+    if track_id.startswith("ytdlp:"):
+        webpage_url, _ = split_ytdlp_source(source_url)
+        source_url = webpage_url
+        if webpage_url:
+            track_ref["webpage_url"] = webpage_url
+    elif track_id.startswith("url:") and source_url:
+        track_ref["webpage_url"] = source_url
+    elif track_id.startswith("local:"):
+        local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+        try:
+            source_url = Path(source_url).resolve(strict=False).relative_to(local_root).as_posix()
+        except ValueError:
+            source_url = Path(source_url).name
     return {
         "id": row.id,
         "played_at": row.played_at.isoformat(),
         "track_id": row.track_id,
-        **_build_track_reference(str(row.track_id or "")),
+        **track_ref,
         "title": row.title,
         "artist": row.artist,
         "album": row.album,
         "duration": row.duration / 1000.0 if row.duration else None,
         "artwork": row.cover_url,
-        "source_url": row.source_url,
+        "source_url": source_url,
         "requested_by": row.requested_by,
     }
 
@@ -3335,7 +3460,24 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
             return LyricsResponse(lyrics=[])
         lyrics = await _fetch_bilibili_lyrics(video_id, title=title, artist=artist)
         return LyricsResponse(lyrics=lyrics)
-    
+
+    elif track_id.startswith("local:"):
+        session2 = new_session()
+        try:
+            row = session2.get(QueueItem, queue_item_id)
+            stored = str(row.source_url or "") if row else ""
+        finally:
+            session2.close()
+        if not stored:
+            return LyricsResponse(lyrics=[])
+        try:
+            local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+            local_path = resolve_local_playback_path(local_root, stored)
+            lrc_text = read_sidecar_lrc(local_path, local_root)
+        except UniversalSourceError:
+            return LyricsResponse(lyrics=[])
+        return LyricsResponse(lyrics=_parse_lrc_to_lines(lrc_text))
+
     else:
         return LyricsResponse(lyrics=[])
 
@@ -3665,6 +3807,9 @@ def _format_help() -> str:
         "点播b站 <BV号|视频链接> - 加入播放队列\n"
         "合集 <合集链接|合集内视频链接> - 整个合集加入队列\n"
         "收藏夹 <收藏夹链接|media_id> - 整个收藏夹加入队列\n"
+        "yt|youtube <关键词|链接> / ytadd <关键词|链接> - YouTube / yt-dlp 点播或入队\n"
+        "直链|url <http(s)链接> - 播放音频直链或网络电台\n"
+        "本地|local <关键词> - 搜索并播放本地音频库\n"
         "队列|queue - show queue\n"
         "歌单|playlist <keywords> / id:<ID> - search Netease playlists or add directly by ID\n"
         "选择|select <number> - add a playlist from the last playlist search\n"
@@ -4354,6 +4499,21 @@ async def _handle_chat_command(
         "收藏夹": "bilibili_fav",
         "加入收藏夹": "bilibili_fav",
         "点播收藏夹": "bilibili_fav",
+        "yt": "ytdlp_play",
+        "youtube": "ytdlp_play",
+        "ytdlp": "ytdlp_play",
+        "ytadd": "ytdlp_add",
+        "点播yt": "ytdlp_add",
+        "url": "url_play",
+        "stream": "url_play",
+        "直链": "url_play",
+        "电台": "url_play",
+        "urladd": "url_add",
+        "点播直链": "url_add",
+        "local": "local_play",
+        "本地": "local_play",
+        "localadd": "local_add",
+        "点播本地": "local_add",
         "play": "play",
         "p": "play",
         "播放": "play",
@@ -4412,6 +4572,113 @@ async def _handle_chat_command(
     try:
         if cmd in {"bilibili_season", "bilibili_fav"}:
             await _handle_bilibili_collection_chat(cmd, arg, reply)
+            return
+
+        if cmd in {"ytdlp_play", "ytdlp_add"}:
+            query_or_url = strip_chat_url(arg)
+            if not query_or_url:
+                await reply("用法: yt <关键词或链接>（立即播放）；ytadd <关键词或链接>（加入队列）。")
+                return
+            play_now = cmd == "ytdlp_play"
+            try:
+                cookies_path = _active_ytdlp_cookies_file()
+                if is_http_url(query_or_url):
+                    resolved = await asyncio.to_thread(
+                        resolve_ytdlp_url,
+                        query_or_url,
+                        allow_playlist=False,
+                        max_playlist_items=1,
+                        max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                        allow_private=bool(settings.direct_url_allow_private),
+                        cookies_file=cookies_path,
+                        proxy=str(settings.ytdlp_proxy or ""),
+                    )
+                    track = resolved["items"][0]
+                else:
+                    found = await asyncio.to_thread(
+                        search_ytdlp,
+                        query_or_url,
+                        limit=1,
+                        cookies_file=cookies_path,
+                        proxy=str(settings.ytdlp_proxy or ""),
+                    )
+                    if not found:
+                        await reply(f"yt-dlp 未找到匹配内容: {query_or_url}")
+                        return
+                    track = found[0]
+                ids = _insert_universal_queue_rows([track])
+                if play_now:
+                    await _continue_auto_play(
+                        None,
+                        repeat_finished=False,
+                        preferred_item_id=ids[0],
+                        report_initial_error=True,
+                        requested_by=invoker_name or "chat",
+                    )
+                    await reply(f"正在播放: {track['title']}")
+                else:
+                    await reply(f"已加入队列: {track['title']}")
+            except (UniversalSourceError, HTTPException) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                await reply(f"yt-dlp 点播失败: {detail}")
+            return
+
+        if cmd in {"url_play", "url_add"}:
+            raw_url = strip_chat_url(arg)
+            if not raw_url:
+                await reply("用法: 直链|url <http(s)音频链接>（立即播放）；urladd <链接>（加入队列）。")
+                return
+            try:
+                track = build_direct_url_track(
+                    raw_url,
+                    allow_private=bool(settings.direct_url_allow_private),
+                )
+                ids = _insert_universal_queue_rows([track])
+                if cmd == "url_play":
+                    await _continue_auto_play(
+                        None,
+                        repeat_finished=False,
+                        preferred_item_id=ids[0],
+                        report_initial_error=True,
+                        requested_by=invoker_name or "chat",
+                    )
+                    await reply(f"正在播放直链: {track['title']}")
+                else:
+                    await reply(f"已加入队列（直链）: {track['title']}")
+            except (UniversalSourceError, HTTPException) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                await reply(f"直链点播失败: {detail}")
+            return
+
+        if cmd in {"local_play", "local_add"}:
+            if not arg:
+                await reply("用法: 本地|local <文件名关键词>（立即播放）；localadd <关键词>（加入队列）。")
+                return
+            try:
+                local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+                listing = await asyncio.to_thread(list_local_audio, local_root, query=arg, limit=1)
+                if not listing["exists"]:
+                    await reply("本地音频目录尚未创建或未挂载。")
+                    return
+                if not listing["items"]:
+                    await reply(f"本地音频未找到: {arg}")
+                    return
+                track = listing["items"][0]
+                ids = _insert_universal_queue_rows([track])
+                if cmd == "local_play":
+                    await _continue_auto_play(
+                        None,
+                        repeat_finished=False,
+                        preferred_item_id=ids[0],
+                        report_initial_error=True,
+                        requested_by=invoker_name or "chat",
+                    )
+                    await reply(f"正在播放本地音频: {track['title']}")
+                else:
+                    await reply(f"已加入队列（本地）: {track['title']}")
+            except (UniversalSourceError, HTTPException) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                await reply(f"本地音频点播失败: {detail}")
             return
 
         if cmd in {"bilibili_play", "bilibili_add"}:
@@ -5827,6 +6094,225 @@ async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
     except Exception as e:
         logger.error(f"Failed to enqueue bilibili video {req.video_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _active_ytdlp_cookies_file() -> str:
+    return materialize_ytdlp_cookies(
+        str(settings.ytdlp_cookies or ""),
+        str(settings.ytdlp_cookies_file or ""),
+        YTDLP_COOKIES_TMP,
+    )
+
+
+def _get_ytdlp_download_lock(key: str) -> asyncio.Lock:
+    lock = _ytdlp_download_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ytdlp_download_locks[key] = lock
+    return lock
+
+
+async def _resolve_ytdlp_playback_async(raw_source: str):
+    webpage_url, _ = split_ytdlp_source(raw_source)
+    lock = _get_ytdlp_download_lock(webpage_url or raw_source)
+    protected: set[Path] = set()
+    if _current_source_url:
+        try:
+            protected.add(Path(_current_source_url))
+        except (TypeError, ValueError):
+            pass
+    async with lock:
+        cookies_path = _active_ytdlp_cookies_file()
+        return await asyncio.to_thread(
+            resolve_ytdlp_playback,
+            raw_source,
+            cache_dir=YTDLP_AUDIO_DIR,
+            max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+            cache_ttl_hours=int(settings.ytdlp_audio_cache_ttl_hours or 72),
+            cache_max_mb=int(settings.ytdlp_audio_cache_max_mb or 2048),
+            allow_private=bool(settings.direct_url_allow_private),
+            cookies_file=cookies_path,
+            proxy=str(settings.ytdlp_proxy or ""),
+            protected_paths=protected,
+        )
+
+
+def _insert_universal_queue_rows(items: list[dict]) -> list[int]:
+    rows = [
+        QueueItem(
+            track_id=str(it["track_id"])[:64],
+            title=str(it.get("title") or "Untitled")[:255],
+            artist=str(it.get("artist") or "")[:255],
+            album=str(it.get("album") or "")[:255],
+            duration=_coerce_positive_int(it.get("duration_ms")),
+            cover_url=str(it.get("cover_url") or ""),
+            source_url=str(it.get("source_url") or ""),
+        )
+        for it in items
+    ]
+    with new_session() as session, session.begin():
+        session.add_all(rows)
+        session.flush()
+        ids = [int(row.id) for row in rows]
+    _schedule_ts_description_update()
+    return ids
+
+
+@app.get("/sources/ytdlp/search")
+async def sources_ytdlp_search(keywords: str, limit: int = 15) -> dict:
+    try:
+        items = await asyncio.to_thread(
+            search_ytdlp,
+            keywords,
+            limit=limit,
+            cookies_file=_active_ytdlp_cookies_file(),
+            proxy=str(settings.ytdlp_proxy or ""),
+        )
+        return {"ok": True, "items": items, "count": len(items)}
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/sources/ytdlp/resolve")
+async def sources_ytdlp_resolve(req: ResolveYtdlpRequest) -> dict:
+    try:
+        cap = int(req.limit or settings.ytdlp_max_playlist_items or 50)
+        result = await asyncio.to_thread(
+            resolve_ytdlp_url,
+            req.url,
+            allow_playlist=req.allow_playlist,
+            max_playlist_items=cap,
+            max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+            allow_private=bool(settings.direct_url_allow_private),
+            cookies_file=_active_ytdlp_cookies_file(),
+            proxy=str(settings.ytdlp_proxy or ""),
+        )
+        return {"ok": True, **result}
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/queue/ytdlp")
+async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
+    try:
+        clean_url = validate_http_url(req.url, allow_private=bool(settings.direct_url_allow_private))
+        if req.allow_playlist or not req.title.strip():
+            cap = int(req.limit or settings.ytdlp_max_playlist_items or 50)
+            resolved = await asyncio.to_thread(
+                resolve_ytdlp_url,
+                clean_url,
+                allow_playlist=req.allow_playlist,
+                max_playlist_items=cap,
+                max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                allow_private=bool(settings.direct_url_allow_private),
+                cookies_file=_active_ytdlp_cookies_file(),
+                proxy=str(settings.ytdlp_proxy or ""),
+            )
+            items = resolved["items"]
+            skipped = resolved["skipped"]
+            truncated = resolved["truncated"]
+            playlist_title = resolved["playlist_title"]
+        else:
+            from .universal_sources import make_ytdlp_track_id
+            items = [
+                {
+                    "track_id": make_ytdlp_track_id(clean_url),
+                    "title": req.title.strip(),
+                    "artist": req.artist.strip(),
+                    "album": req.album.strip() or "yt-dlp",
+                    "duration_ms": req.duration_ms,
+                    "cover_url": req.cover_url.strip(),
+                    "source_url": clean_url,
+                }
+            ]
+            skipped = 0
+            truncated = False
+            playlist_title = ""
+        ids = await asyncio.to_thread(_insert_universal_queue_rows, items)
+        if req.play_now and ids:
+            await _continue_auto_play(
+                None,
+                repeat_finished=False,
+                preferred_item_id=ids[0],
+                report_initial_error=True,
+                requested_by="web",
+            )
+        return {
+            "ok": True,
+            "id": ids[0],
+            "ids": ids,
+            "count": len(ids),
+            "skipped": skipped,
+            "truncated": truncated,
+            "playlist_title": playlist_title,
+        }
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/queue/url")
+async def add_queue_direct_url(req: AddDirectUrlQueueRequest) -> dict:
+    try:
+        track = build_direct_url_track(
+            req.url,
+            title=req.title,
+            artist=req.artist,
+            album=req.album,
+            cover_url=req.cover_url,
+            allow_private=bool(settings.direct_url_allow_private),
+        )
+        ids = await asyncio.to_thread(_insert_universal_queue_rows, [track])
+        if req.play_now and ids:
+            await _continue_auto_play(
+                None,
+                repeat_finished=False,
+                preferred_item_id=ids[0],
+                report_initial_error=True,
+                requested_by="web",
+            )
+        return {"ok": True, "id": ids[0], "title": track["title"], "source": "url"}
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.get("/sources/local")
+async def sources_local_list(dir: str = "", q: str = "", limit: int = 100, offset: int = 0) -> dict:
+    try:
+        local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+        result = await asyncio.to_thread(list_local_audio, local_root, subdir=dir, query=q, limit=limit, offset=offset)
+        # Do not expose full internal host directory path in unauthenticated listing response.
+        return {"ok": True, **{k: v for k, v in result.items() if k != "root"}, "items": [
+            {k: v for k, v in it.items() if k != "source_url"} for it in result["items"]
+        ]}
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/queue/local")
+async def add_queue_local(req: AddLocalQueueRequest) -> dict:
+    try:
+        local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
+        items = await asyncio.to_thread(
+            collect_local_tracks,
+            local_root,
+            req.path,
+            recursive=req.recursive,
+            max_items=req.limit,
+        )
+        if not items:
+            raise HTTPException(status_code=404, detail="指定目录中没有支持的音频文件")
+        ids = await asyncio.to_thread(_insert_universal_queue_rows, items)
+        if req.play_now and ids:
+            await _continue_auto_play(
+                None,
+                repeat_finished=False,
+                preferred_item_id=ids[0],
+                report_initial_error=True,
+                requested_by="web",
+            )
+        return {"ok": True, "id": ids[0], "ids": ids, "count": len(ids), "source": "local"}
+    except UniversalSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.get("/queue")

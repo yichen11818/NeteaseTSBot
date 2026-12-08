@@ -1,0 +1,29 @@
+# Optional Discord voice driver override (implements tsbot.voice.v1.VoiceService over gRPC).
+# Supports Discord's mandatory DAVE E2EE voice protocol via discord.py >= 2.7 + davey.
+#
+# Usage (prebuilt image):
+#   docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
+#
+# Usage (local build):
+#   docker compose -f docker-compose.yml -f docker-compose.discord.yml up -d --build
+#
+# Optional Netease API can still be combined:
+#   docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml --profile netease up -d
+
+services:
+  voice-service:
+    image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-discord-voice:${TSBOT_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.discord-voice
+    restart: unless-stopped
+    env_file:
+      - tsbot.env
+    environment:
+      TSBOT_VOICE_DRIVER: discord
+      TSBOT_VOICE_CONFIG_FILE: /app/logs/voice-service.json
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+      - ./music:/app/music:ro
+      - voicetmp:/app/tmp

@@ -114,3 +114,4 @@ tsbot.env
 instances/
 .multi-server/
 docker-compose.multi.json
+/music/

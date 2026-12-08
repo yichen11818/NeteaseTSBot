@@ -14,6 +14,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./data:/app/data
+      - ./music:/app/music:ro
       - voicetmp:/app/tmp
 
   backend:
@@ -26,6 +27,7 @@ services:
       TSBOT_HOST: 0.0.0.0
       TSBOT_PORT: 8009
       TSBOT_VOICE_GRPC_ADDR: voice-service:50051
+      TSBOT_LOCAL_MUSIC_DIR: /app/music
       DATABASE_URL: sqlite:///./data/tsbot.db
     depends_on:
       - voice-service
@@ -34,6 +36,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./data:/app/data
+      - ./music:/app/music:ro
       - voicetmp:/app/tmp
 
   web:

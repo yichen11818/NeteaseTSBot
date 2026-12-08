@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     bilibili_audio_cache_ttl_hours: int = 72
     bilibili_audio_cache_max_mb: int = 2048
     bilibili_audio_partial_ttl_minutes: int = 60
+    local_music_dir: str = "./music"
+    direct_url_allow_private: bool = False
+    ytdlp_max_duration_minutes: int = 180
+    ytdlp_max_playlist_items: int = 50
+    ytdlp_audio_cache_ttl_hours: int = 72
+    ytdlp_audio_cache_max_mb: int = 2048
+    ytdlp_cookies_file: str = ""
+    ytdlp_cookies: str = ""
+    ytdlp_proxy: str = ""
     playback_recovery_enabled: bool = True
     audio_fx_admin_only: bool = False
     playback_retry_count: int = 3
