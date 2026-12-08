@@ -20,7 +20,9 @@ import {
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
+import { useI18n } from '../i18n'
 
+const { bi, isEn } = useI18n()
 const router = useRouter()
 const error = ref('')
 const status = ref('')
@@ -136,14 +138,15 @@ async function addPlaylistToQueue(playlist: any) {
     const tracks = detailRes?.playlist?.tracks || []
     
     if (tracks.length === 0) {
-      error.value = '歌单为空或无法获取歌曲'
+      error.value = bi('歌单为空或无法获取歌曲', 'Playlist is empty or tracks could not be loaded')
       return
     }
 
     const confirmed = confirm(
-      `确定要将歌单《${playlist.name}》的全部 ${tracks.length} 首歌曲添加到播放队列吗？
-
-歌单较大时可能需要一点时间，请耐心等待。`,
+      bi(
+        `确定要将歌单《${playlist.name}》的全部 ${tracks.length} 首歌曲添加到播放队列吗？\n\n歌单较大时可能需要一点时间，请耐心等待。`,
+        `Add all ${tracks.length} tracks from "${playlist.name}" to the play queue?\n\nLarger playlists may take a moment to load.`,
+      ),
     )
     
     if (!confirmed) {
@@ -152,17 +155,26 @@ async function addPlaylistToQueue(playlist: any) {
 
     const result = await enqueueNeteaseTracks(tracks, {
       onProgress(current, total, title) {
-        status.value = `正在添加 ${current}/${total}：${title}`
+        status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
       },
     })
 
     if (result.failed.length > 0) {
-      error.value = `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`
+      error.value = bi(
+        `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
+        `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
+      )
     }
 
     status.value = result.failed.length > 0
-      ? `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`
-      : `已添加 ${result.addedCount} 首歌曲到播放队列`
+      ? bi(
+          `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
+          `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
+        )
+      : bi(
+          `已添加 ${result.addedCount} 首歌曲到播放队列`,
+          `Added ${result.addedCount} track(s) to queue`,
+        )
     setTimeout(() => {
       status.value = ''
     }, 5000)
@@ -172,6 +184,12 @@ async function addPlaylistToQueue(playlist: any) {
 }
 
 function formatPlayCount(count: number): string {
+  if (isEn.value) {
+    if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`
+    if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
+    if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`
+    return count.toString()
+  }
   if (count >= 100000000) {
     return `${(count / 100000000).toFixed(1)}亿`
   } else if (count >= 10000) {
@@ -201,7 +219,7 @@ onMounted(() => {
       <div class="flex items-center justify-between mb-4">
         <h1 class="text-2xl font-bold text-gray-900 flex items-center gap-3">
           <ListMusic :size="28" class="text-blue-600" />
-          发现歌单
+          {{ bi('发现歌单', 'Discover Playlists') }}
         </h1>
         <button 
           @click="loadPlaylists(selectedCategory)"
@@ -209,7 +227,7 @@ onMounted(() => {
           class="btn-secondary text-sm py-1.5 px-3"
         >
           <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-          <span class="hidden sm:inline">刷新</span>
+          <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
         </button>
       </div>
       
@@ -224,7 +242,7 @@ onMounted(() => {
               : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50 hover:border-gray-300'
           ]"
         >
-          全部
+          {{ bi('全部', 'All') }}
         </button>
         <button
           v-for="category in categories.slice(0, 15)"
@@ -248,7 +266,7 @@ onMounted(() => {
       <div v-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
         <AlertCircle :size="20" class="flex-shrink-0" />
         <div>
-          <div class="font-medium">加载失败</div>
+          <div class="font-medium">{{ bi('加载失败', 'Failed to load') }}</div>
           <div class="text-sm opacity-90">{{ error }}</div>
         </div>
       </div>
@@ -259,7 +277,7 @@ onMounted(() => {
       
       <!-- Loading state -->
       <div v-if="loading && !playlists.length" class="h-64 flex items-center justify-center">
-        <LoadingSpinner text="正在加载歌单..." />
+        <LoadingSpinner :text="bi('正在加载歌单...', 'Loading playlists...')" />
       </div>
       
       <!-- Content sections -->
@@ -268,7 +286,7 @@ onMounted(() => {
         <section v-if="highQualityPlaylists.length > 0" class="fade-in">
           <h2 class="text-xl font-bold text-gray-900 mb-5 flex items-center gap-2">
             <Star :size="24" class="text-yellow-500 fill-yellow-500" />
-            精品歌单
+            {{ bi('精品歌单', 'Featured Playlists') }}
           </h2>
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6">
             <div
@@ -282,7 +300,7 @@ onMounted(() => {
                   class="absolute top-2 left-2 z-10 p-1.5 rounded-full backdrop-blur-md transition-colors"
                   :class="isLocalFavPlaylist(playlist.id) ? 'bg-pink-50 text-pink-600' : 'bg-black/40 text-white/90 hover:bg-pink-50 hover:text-pink-600'"
                   @click.stop="toggleLocalFavPlaylist({ id: playlist.id, name: playlist.name, coverImgUrl: playlist.coverImgUrl, playCount: playlist.playCount, creator: playlist.creator })"
-                  :title="isLocalFavPlaylist(playlist.id) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFavPlaylist(playlist.id) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="14" :fill="isLocalFavPlaylist(playlist.id) ? 'currentColor' : 'none'" />
                 </button>
@@ -296,7 +314,7 @@ onMounted(() => {
                    <div 
                     class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-blue-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    title="添加到播放队列"
+                    :title="bi('添加到播放队列', 'Add to play queue')"
                   >
                     <Play :size="24" fill="currentColor" class="ml-1" />
                   </div>
@@ -325,7 +343,7 @@ onMounted(() => {
         <section v-if="recommendPlaylists.length > 0" class="fade-in">
           <h2 class="text-xl font-bold text-gray-900 mb-5 flex items-center gap-2">
             <TrendingUp :size="24" class="text-green-500" />
-            推荐歌单
+            {{ bi('推荐歌单', 'Recommended Playlists') }}
           </h2>
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6">
             <div
@@ -339,7 +357,7 @@ onMounted(() => {
                   class="absolute top-2 left-2 z-10 p-1.5 rounded-full backdrop-blur-md transition-colors"
                   :class="isLocalFavPlaylist(playlist.id) ? 'bg-pink-50 text-pink-600' : 'bg-black/40 text-white/90 hover:bg-pink-50 hover:text-pink-600'"
                   @click.stop="toggleLocalFavPlaylist({ id: playlist.id, name: playlist.name, picUrl: playlist.picUrl, playCount: playlist.playCount, creator: playlist.creator })"
-                  :title="isLocalFavPlaylist(playlist.id) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFavPlaylist(playlist.id) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="14" :fill="isLocalFavPlaylist(playlist.id) ? 'currentColor' : 'none'" />
                 </button>
@@ -353,7 +371,7 @@ onMounted(() => {
                    <div 
                     class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-green-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    title="添加到播放队列"
+                    :title="bi('添加到播放队列', 'Add to play queue')"
                   >
                     <Play :size="24" fill="currentColor" class="ml-1" />
                   </div>
@@ -376,7 +394,7 @@ onMounted(() => {
         <section v-if="playlists.length > 0" class="fade-in">
           <h2 class="text-xl font-bold text-gray-900 mb-5 flex items-center gap-2">
             <ListMusic :size="24" class="text-blue-500" />
-            {{ selectedCategory }} 歌单
+            {{ bi(`${selectedCategory} 歌单`, selectedCategory === '全部' ? 'All Playlists' : `${selectedCategory} Playlists`) }}
           </h2>
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6">
             <div
@@ -390,7 +408,7 @@ onMounted(() => {
                   class="absolute top-2 left-2 z-10 p-1.5 rounded-full backdrop-blur-md transition-colors"
                   :class="isLocalFavPlaylist(playlist.id) ? 'bg-pink-50 text-pink-600' : 'bg-black/40 text-white/90 hover:bg-pink-50 hover:text-pink-600'"
                   @click.stop="toggleLocalFavPlaylist({ id: playlist.id, name: playlist.name, coverImgUrl: playlist.coverImgUrl, playCount: playlist.playCount, creator: playlist.creator })"
-                  :title="isLocalFavPlaylist(playlist.id) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFavPlaylist(playlist.id) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="14" :fill="isLocalFavPlaylist(playlist.id) ? 'currentColor' : 'none'" />
                 </button>
@@ -404,7 +422,7 @@ onMounted(() => {
                    <div 
                     class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-blue-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    title="添加到播放队列"
+                    :title="bi('添加到播放队列', 'Add to play queue')"
                   >
                     <Play :size="24" fill="currentColor" class="ml-1" />
                   </div>
@@ -432,8 +450,8 @@ onMounted(() => {
         <EmptyState
           v-if="!loading && playlists.length === 0 && highQualityPlaylists.length === 0 && recommendPlaylists.length === 0"
           :icon="ListMusic"
-          title="暂无歌单"
-          description="尝试选择其他分类或刷新页面"
+          :title="bi('暂无歌单', 'No playlists found')"
+          :description="bi('尝试选择其他分类或刷新页面', 'Try selecting another category or refreshing the page')"
         />
       </div>
     </div>

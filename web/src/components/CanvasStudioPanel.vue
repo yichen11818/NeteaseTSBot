@@ -11,6 +11,9 @@ import {
 } from '../playerSkin'
 import { AMBIENT_PRESETS, type AmbientSkinPreset } from '../utils/ambientPresets'
 import type { AmbientFieldParams } from '../utils/ambientCanvas'
+import { useI18n, translateLayout } from '../i18n'
+
+const { bi, isEn } = useI18n()
 
 const props = defineProps<{
   skinId: PlayerSkinId
@@ -35,42 +38,48 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const SKINS: Array<{ id: PlayerSkinId; label: string }> = [
-  { id: 'classic', label: '经典' },
-  { id: 'flow', label: '流光' },
-  { id: 'sky', label: '晴空' },
-  { id: 'aurora', label: '极光' },
-  { id: 'mesh', label: '柔雾' },
-]
+const SKINS = computed<Array<{ id: PlayerSkinId; label: string }>>(() => [
+  { id: 'classic', label: bi('经典', 'Classic') },
+  { id: 'flow', label: bi('流光', 'Flow') },
+  { id: 'sky', label: bi('晴空', 'Sky') },
+  { id: 'aurora', label: bi('极光', 'Aurora') },
+  { id: 'mesh', label: bi('柔雾', 'Mesh') },
+])
 
-const DIRS: Array<{ value: number; label: string }> = [
-  { value: 0, label: '上' },
-  { value: 1, label: '右' },
-  { value: 2, label: '下' },
-  { value: 3, label: '左' },
-]
+const DIRS = computed<Array<{ value: number; label: string }>>(() => [
+  { value: 0, label: bi('上', 'Up') },
+  { value: 1, label: bi('右', 'Right') },
+  { value: 2, label: bi('下', 'Down') },
+  { value: 3, label: bi('左', 'Left') },
+])
 
 const presets = computed(() => AMBIENT_PRESETS[props.mode] ?? [])
 
 const distortionLabel = computed(() => {
-  if (props.mode === 'sky') return '云层畸变'
-  if (props.mode === 'aurora') return '光带折叠'
-  return '扭曲程度'
+  if (props.mode === 'sky') return bi('云层畸变', 'Cloud Warp')
+  if (props.mode === 'aurora') return bi('光带折叠', 'Ribbon Fold')
+  return bi('扭曲程度', 'Distortion')
 })
 
 const swirlLabel = computed(() => {
-  if (props.mode === 'sky') return '风向扰动'
-  if (props.mode === 'aurora') return '漂移幅度'
-  return '旋涡强度'
+  if (props.mode === 'sky') return bi('风向扰动', 'Wind Drift')
+  if (props.mode === 'aurora') return bi('漂移幅度', 'Drift')
+  return bi('旋涡强度', 'Swirl')
 })
 
 const coverSyncHint = computed(() => {
-  if (!props.coverSync) return '自动从当前专辑封面提取 4 色'
-  if (props.coverSyncStatus === 'loading') return '正在提取封面色板…'
-  if (props.coverSyncStatus === 'fallback') return '当前封面不支持跨域取色，已回退预设'
-  if (props.coverSyncStatus === 'ready') return '已提取当前封面 4 色'
-  return '播放有封面的歌曲时自动适配配色'
+  if (!props.coverSync) return bi('自动从当前专辑封面提取 4 色', 'Extract 4 colors from album cover')
+  if (props.coverSyncStatus === 'loading') return bi('正在提取封面色板…', 'Extracting cover palette…')
+  if (props.coverSyncStatus === 'fallback') return bi('当前封面不支持跨域取色，已回退预设', 'CORS blocked; using preset fallback')
+  if (props.coverSyncStatus === 'ready') return bi('已提取当前封面 4 色', 'Synced 4 colors from cover')
+  return bi('播放有封面的歌曲时自动适配配色', 'Auto-matches when artwork is loaded')
 })
+
+function presetDisplayName(preset: AmbientSkinPreset): string {
+  if (!isEn.value) return preset.name
+  const parts = String(preset.label || '').split('·')
+  return (parts[1] || parts[0] || preset.name).trim()
+}
 
 function conicStyle(stops: Array<{ hex: string }>) {
   const n = stops.length || 1
@@ -92,9 +101,9 @@ function readNum(e: Event): number {
   <aside class="canvas-studio-panel flex flex-col gap-3.5 rounded-2xl p-4 shadow-2xl">
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <div class="text-xs font-semibold tracking-wide opacity-90">氛围工坊</div>
+        <div class="text-xs font-semibold tracking-wide opacity-90">{{ bi('氛围工坊', 'Ambient Studio') }}</div>
         <div class="truncate text-[11px] opacity-60">
-          {{ skinId === 'classic' ? '经典 · 专辑封面模糊光斑' : skin.presetName }}
+          {{ skinId === 'classic' ? bi('经典 · 专辑封面模糊光斑', 'Classic · Blurred Album Cover') : skin.presetName }}
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">
@@ -105,13 +114,13 @@ function readNum(e: Event): number {
           @click="emit('reset')"
         >
           <RotateCcw :size="12" />
-          恢复默认
+          {{ bi('恢复默认', 'Reset') }}
         </button>
         <button
           type="button"
           class="canvas-pill grid h-7 w-7 place-items-center rounded-full"
-          aria-label="关闭主题面板"
-          title="关闭"
+          :aria-label="bi('关闭主题面板', 'Close studio panel')"
+          :title="bi('关闭', 'Close')"
           @click="emit('close')"
         >
           <X :size="14" />
@@ -122,9 +131,9 @@ function readNum(e: Event): number {
     <!-- Playback layout selector (consolidated into Studio) -->
     <div>
       <div class="mb-1.5 flex items-center justify-between text-[11px]">
-        <span class="font-medium uppercase tracking-wider opacity-65">布局</span>
+        <span class="font-medium uppercase tracking-wider opacity-65">{{ bi('布局', 'Layout') }}</span>
         <span v-if="skinId === 'classic'" class="text-[10px] opacity-60">
-          当前为经典原版，点选任意布局将切换至动态背景
+          {{ bi('当前为经典原版，点选任意布局将切换至动态背景', 'Pick any layout to switch to a live shader backdrop') }}
         </span>
       </div>
       <div class="canvas-studio-group grid grid-cols-5 gap-1 rounded-xl p-1">
@@ -134,17 +143,17 @@ function readNum(e: Event): number {
           type="button"
           class="canvas-seg-btn rounded-lg py-1.5 text-[11px] font-medium transition-colors"
           :data-active="skinId !== 'classic' && layoutId === layout.id ? 'true' : undefined"
-          :title="layout.summary"
+          :title="translateLayout(layout.id, layout.name, layout.shortName, layout.summary).summary"
           @click="emit('select-layout', layout.id)"
         >
-          {{ layout.shortName }}
+          {{ translateLayout(layout.id, layout.name, layout.shortName, layout.summary).shortName }}
         </button>
       </div>
     </div>
 
     <!-- Skin / backdrop selector including classic -->
     <div>
-      <div class="mb-1.5 text-[11px] font-medium uppercase tracking-wider opacity-65">背景皮肤</div>
+      <div class="mb-1.5 text-[11px] font-medium uppercase tracking-wider opacity-65">{{ bi('背景皮肤', 'Backdrop') }}</div>
       <div class="canvas-studio-group grid grid-cols-5 gap-1 rounded-xl p-1">
         <button
           v-for="item in SKINS"
@@ -163,7 +172,7 @@ function readNum(e: Event): number {
       v-if="skinId === 'classic'"
       class="canvas-studio-swatch rounded-xl p-3 text-xs leading-relaxed opacity-85"
     >
-      经典模式保留专辑封面模糊光斑背景；切换到「流光 / 晴空 / 极光 / 柔雾」可体验 24 组原创预设、封面自动取色与实时参数调节。
+      {{ bi('经典模式保留专辑封面模糊光斑背景；切换到「流光 / 晴空 / 极光 / 柔雾」可体验 24 组原创预设、封面自动取色与实时参数调节。', 'Classic keeps the blurred cover glow. Switch to Flow / Sky / Aurora / Mesh for 24 presets, cover color sync, and live shader sliders.') }}
     </div>
 
     <template v-else>
@@ -178,7 +187,7 @@ function readNum(e: Event): number {
         <div class="flex min-w-0 items-center gap-2">
           <Sparkles :size="14" class="shrink-0 opacity-85" />
           <div class="min-w-0">
-            <div class="text-xs font-semibold leading-tight">跟随封面取色</div>
+            <div class="text-xs font-semibold leading-tight">{{ bi('跟随封面取色', 'Cover Color Sync') }}</div>
             <div class="truncate text-[10px] opacity-65">{{ coverSyncHint }}</div>
           </div>
         </div>
@@ -186,12 +195,12 @@ function readNum(e: Event): number {
           class="canvas-pill shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
           :data-active="coverSync ? 'true' : undefined"
         >
-          {{ coverSync ? '已开启' : '关闭' }}
+          {{ coverSync ? bi('已开启', 'On') : bi('关闭', 'Off') }}
         </span>
       </button>
 
       <div>
-        <div class="mb-2 text-[11px] font-medium tracking-wider opacity-65">预设配色</div>
+        <div class="mb-2 text-[11px] font-medium tracking-wider opacity-65">{{ bi('预设配色', 'Color Presets') }}</div>
         <div class="flex flex-wrap gap-1.5">
           <button
             v-for="preset in presets"
@@ -203,15 +212,15 @@ function readNum(e: Event): number {
             @click="emit('select-preset', preset)"
           >
             <span class="h-3 w-3 shrink-0 rounded-full border border-black/15" :style="conicStyle(preset.stops)" />
-            <span>{{ preset.name }}</span>
+            <span>{{ presetDisplayName(preset) }}</span>
           </button>
         </div>
       </div>
 
       <div v-if="mode !== 'mesh' && skin.params" class="space-y-2">
-        <div class="text-[11px] font-medium tracking-wider opacity-65">动态参数</div>
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
-          <span class="opacity-75">缩放比例</span>
+        <div class="text-[11px] font-medium tracking-wider opacity-65">{{ bi('动态参数', 'Motion Parameters') }}</div>
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
+          <span class="opacity-75">{{ bi('缩放比例', 'Scale') }}</span>
           <input
             type="range"
             min="0"
@@ -224,7 +233,7 @@ function readNum(e: Event): number {
           <span class="text-right font-mono text-[11px] opacity-75">{{ skin.params.scale }}%</span>
         </label>
 
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
           <span class="opacity-75">{{ distortionLabel }}</span>
           <input
             type="range"
@@ -238,7 +247,7 @@ function readNum(e: Event): number {
           <span class="text-right font-mono text-[11px] opacity-75">{{ skin.params.distortion }}%</span>
         </label>
 
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
           <span class="opacity-75">{{ swirlLabel }}</span>
           <input
             type="range"
@@ -252,8 +261,8 @@ function readNum(e: Event): number {
           <span class="text-right font-mono text-[11px] opacity-75">{{ skin.params.swirl }}%</span>
         </label>
 
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
-          <span class="opacity-75">流动速度</span>
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
+          <span class="opacity-75">{{ bi('流动速度', 'Speed') }}</span>
           <input
             type="range"
             min="0"
@@ -266,8 +275,8 @@ function readNum(e: Event): number {
           <span class="text-right font-mono text-[11px] opacity-75">{{ skin.speed }}%</span>
         </label>
 
-        <div v-if="mode === 'sky' || mode === 'aurora'" class="grid grid-cols-[64px_1fr] items-center gap-2 text-xs">
-          <span class="opacity-75">流动方向</span>
+        <div v-if="mode === 'sky' || mode === 'aurora'" class="grid grid-cols-[72px_1fr] items-center gap-2 text-xs">
+          <span class="opacity-75">{{ bi('流动方向', 'Direction') }}</span>
           <div class="canvas-studio-group grid grid-cols-4 gap-1 rounded-lg p-0.5">
             <button
               v-for="d in DIRS"
@@ -284,9 +293,9 @@ function readNum(e: Event): number {
       </div>
 
       <div class="space-y-2">
-        <div class="text-[11px] font-medium tracking-wider opacity-65">质感修饰</div>
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
-          <span class="opacity-75">柔和模糊</span>
+        <div class="text-[11px] font-medium tracking-wider opacity-65">{{ bi('质感修饰', 'Texture') }}</div>
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
+          <span class="opacity-75">{{ bi('柔和模糊', 'Soften') }}</span>
           <input
             type="range"
             min="0"
@@ -299,8 +308,8 @@ function readNum(e: Event): number {
           <span class="text-right font-mono text-[11px] opacity-75">{{ skin.soften }}px</span>
         </label>
 
-        <label class="grid grid-cols-[64px_1fr_38px] items-center gap-2 text-xs">
-          <span class="opacity-75">颗粒噪点</span>
+        <label class="grid grid-cols-[72px_1fr_38px] items-center gap-2 text-xs">
+          <span class="opacity-75">{{ bi('颗粒噪点', 'Film Grain') }}</span>
           <input
             type="range"
             min="0"
@@ -315,7 +324,7 @@ function readNum(e: Event): number {
       </div>
 
       <div>
-        <div class="mb-1.5 text-[11px] font-medium tracking-wider opacity-65">色彩节点</div>
+        <div class="mb-1.5 text-[11px] font-medium tracking-wider opacity-65">{{ bi('色彩节点', 'Color Stops') }}</div>
         <div class="grid grid-cols-2 gap-1.5">
           <div
             v-for="(stop, idx) in skin.stops"
@@ -339,7 +348,7 @@ function readNum(e: Event): number {
     >
       <span class="inline-flex items-center gap-2">
         <Palette :size="13" />
-        控制台全局主题设置
+        {{ bi('控制台全局主题设置', 'Console Theme Settings') }}
       </span>
       <ArrowUpRight :size="13" class="opacity-70" />
     </button>

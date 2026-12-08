@@ -5,10 +5,10 @@
       <div class="flex items-center gap-4">
         <h1 class="text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
           <Settings :size="28" class="text-blue-600" />
-          系统设置
+          {{ bi('系统设置', 'System Settings') }}
         </h1>
         <span class="text-sm text-gray-500 hidden md:inline-block border-l border-gray-200 pl-4 h-5 leading-5">
-          管理您的网易云、QQ音乐、B站登录状态和系统配置
+          {{ bi('管理您的网易云、QQ音乐、B站登录状态和系统配置', 'Manage your Netease, QQ Music, and Bilibili sessions and system settings') }}
         </span>
       </div>
     </div>
@@ -34,7 +34,7 @@
             <div class="flex items-center justify-between mb-6 md:mb-8">
               <div>
                 <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
-                  用户登录
+                  {{ bi('用户登录', 'User Login') }}
                   <span 
                     :class="[
                       'text-xs px-2.5 py-1 rounded-full font-semibold border transition-colors',
@@ -43,10 +43,10 @@
                         : 'bg-gray-100 text-gray-600 border-gray-200'
                     ]"
                   >
-                    {{ userCookie ? '已登录' : '未登录' }}
+                    {{ userCookie ? bi('已登录', 'Signed in') : bi('未登录', 'Not signed in') }}
                   </span>
                 </h2>
-                <p class="text-gray-500 text-sm mt-2">登录以获取您的歌单和收藏列表（Cookie 存储在本地）</p>
+                <p class="text-gray-500 text-sm mt-2">{{ bi('登录以获取您的歌单和收藏列表（Cookie 存储在本地）', 'Sign in to access your Netease playlists and liked songs (cookie is stored locally in this browser)') }}</p>
               </div>
             </div>
 
@@ -55,11 +55,11 @@
                 <div class="flex flex-wrap gap-3">
                   <button @click="startUserQr" class="btn-primary shadow-blue-200">
                     <QrCode :size="18" />
-                    扫码登录
+                    {{ bi('扫码登录', 'QR Code Login') }}
                   </button>
                   <button @click="load" class="btn-secondary">
                     <RefreshCw :size="18" />
-                    刷新状态
+                    {{ bi('刷新状态', 'Refresh Status') }}
                   </button>
                   <button 
                     v-if="userCookie" 
@@ -67,14 +67,14 @@
                     class="btn-secondary text-red-600 hover:text-red-700 hover:bg-red-50 hover:border-red-200"
                   >
                     <LogOut :size="18" />
-                    退出登录
+                    {{ bi('退出登录', 'Sign Out') }}
                   </button>
                 </div>
                 
                 <div v-if="userCookie" class="p-4 bg-gray-50/50 rounded-xl border border-gray-100 text-sm text-gray-500 break-all font-mono leading-relaxed">
                   <div class="flex items-center gap-2 mb-2 text-gray-700 font-medium">
                     <CheckCircle2 :size="14" class="text-green-500" />
-                    Cookie 已保存
+                    {{ bi('Cookie 已保存', 'Cookie saved') }}
                   </div>
                   {{ userCookie.substring(0, 50) }}...
                 </div>
@@ -87,7 +87,7 @@
                 <img :src="userQrImg" alt="user qr" class="w-48 h-48 object-contain rounded-lg" />
                 <span class="text-sm text-gray-500 font-medium flex items-center gap-1.5">
                   <Smartphone :size="16" />
-                  请使用网易云 App 扫码
+                  {{ bi('请使用网易云 App 扫码', 'Scan with the Netease Cloud Music app') }}
                 </span>
               </div>
             </div>
@@ -104,7 +104,7 @@
             <div class="flex items-center justify-between mb-6 md:mb-8">
               <div>
                 <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
-                  后台播放授权
+                  {{ bi('后台播放授权', 'Netease Server Authorization') }}
                   <span 
                     :class="[
                       'text-xs px-2.5 py-1 rounded-full font-semibold border transition-colors',
@@ -113,10 +113,10 @@
                         : 'bg-gray-100 text-gray-600 border-gray-200'
                     ]"
                   >
-                    {{ adminStatus ? '已授权' : '未授权' }}
+                    {{ adminStatus ? bi('已授权', 'Authorized') : bi('未授权', 'Not authorized') }}
                   </span>
                 </h2>
-                <p class="text-gray-500 text-sm mt-2">用于服务器端播放音乐（Cookie 加密存储在服务器，不做返回）</p>
+                <p class="text-gray-500 text-sm mt-2">{{ bi('用于服务器端播放音乐（Cookie 加密存储在服务器，不做返回）', 'Used for server-side music playback (cookie is encrypted on the server and never returned)') }}</p>
               </div>
             </div>
 
@@ -126,17 +126,17 @@
                   <div class="flex flex-wrap gap-3">
                     <button @click="startAdminQr" class="btn-primary shadow-blue-200">
                       <QrCode :size="18" />
-                      扫码授权
+                      {{ bi('扫码授权', 'Authorize via QR') }}
                     </button>
                     <button @click="load" class="btn-secondary">
                       <RefreshCw :size="18" />
-                      刷新状态
+                      {{ bi('刷新状态', 'Refresh Status') }}
                     </button>
                   </div>
                   
                   <div v-if="adminStatus" class="flex items-center gap-2 text-sm text-green-600 font-medium">
                     <CheckCircle2 :size="16" />
-                    服务器已配置有效 Cookie
+                    {{ bi('服务器已配置有效 Cookie', 'Valid cookie configured on server') }}
                   </div>
                 </div>
 
@@ -147,7 +147,7 @@
                   <img :src="adminQrImg" alt="admin qr" class="w-48 h-48 object-contain rounded-lg" />
                   <span class="text-sm text-gray-500 font-medium flex items-center gap-1.5">
                     <Smartphone :size="16" />
-                    请使用网易云 App 扫码
+                    {{ bi('请使用网易云 App 扫码', 'Scan with the Netease Cloud Music app') }}
                   </span>
                 </div>
               </div>
@@ -156,22 +156,22 @@
               <div class="pt-8 border-t border-gray-100">
                 <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
                   <Terminal :size="16" class="text-gray-400" />
-                  手动配置
+                  {{ bi('手动配置', 'Manual Configuration') }}
                 </h3>
                 <div class="flex flex-col md:flex-row gap-3">
                   <input 
                     v-model="adminManualCookie" 
                     type="text" 
-                    placeholder="输入 Cookie 字符串 (MUSIC_U=...)" 
+                    :placeholder="bi('输入 Cookie 字符串 (MUSIC_U=...)', 'Paste Cookie string (MUSIC_U=...)')" 
                     class="input-field flex-1 font-mono text-sm"
                   />
                   <button @click="setAdminCookie" class="btn-secondary whitespace-nowrap font-medium">
-                    保存配置
+                    {{ bi('保存配置', 'Save Cookie') }}
                   </button>
                 </div>
                 <p class="text-xs text-gray-400 mt-3 flex items-center gap-1.5">
                   <AlertCircle :size="12" />
-                  如果扫码无法使用，您可以手动输入 Cookie。请确保 Cookie 包含 MUSIC_U 字段。
+                  {{ bi('如果扫码无法使用，您可以手动输入 Cookie。请确保 Cookie 包含 MUSIC_U 字段。', 'If QR login is unavailable, paste your cookie manually. Make sure it includes the MUSIC_U field.') }}
                 </p>
               </div>
             </div>
@@ -188,7 +188,7 @@
             <div class="flex items-center justify-between mb-6 md:mb-8">
               <div>
                 <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
-                  QQ音乐后台授权
+                  {{ bi('QQ音乐后台授权', 'QQ Music Server Authorization') }}
                   <span
                     :class="[
                       'text-xs px-2.5 py-1 rounded-full font-semibold border transition-colors',
@@ -197,10 +197,10 @@
                         : 'bg-gray-100 text-gray-600 border-gray-200'
                     ]"
                   >
-                    {{ qqAdminStatus ? '已授权' : '未授权' }}
+                    {{ qqAdminStatus ? bi('已授权', 'Authorized') : bi('未授权', 'Not authorized') }}
                   </span>
                 </h2>
-                <p class="text-gray-500 text-sm mt-2">用于服务器端点歌播放（Cookie 加密存储在服务器，不做返回）</p>
+                <p class="text-gray-500 text-sm mt-2">{{ bi('用于服务器端点歌播放（Cookie 加密存储在服务器，不做返回）', 'Used for server-side playback (cookie is encrypted on the server and never returned)') }}</p>
               </div>
             </div>
 
@@ -210,17 +210,17 @@
                   <div class="flex flex-wrap gap-3">
                     <button @click="startQQAdminQr" class="btn-primary shadow-blue-200">
                       <QrCode :size="18" />
-                      扫码授权
+                      {{ bi('扫码授权', 'Authorize via QR') }}
                     </button>
                     <button @click="load" class="btn-secondary">
                       <RefreshCw :size="18" />
-                      刷新状态
+                      {{ bi('刷新状态', 'Refresh Status') }}
                     </button>
                   </div>
 
                   <div v-if="qqAdminStatus" class="flex items-center gap-2 text-sm text-green-600 font-medium">
                     <CheckCircle2 :size="16" />
-                    服务器已配置有效 Cookie
+                    {{ bi('服务器已配置有效 Cookie', 'Valid cookie configured on server') }}
                   </div>
                 </div>
 
@@ -231,7 +231,7 @@
                   <img :src="qqAdminQrImg" alt="qq admin qr" class="w-48 h-48 object-contain rounded-lg" />
                   <span class="text-sm text-gray-500 font-medium flex items-center gap-1.5">
                     <Smartphone :size="16" />
-                    请使用手机 QQ 扫码
+                    {{ bi('请使用手机 QQ 扫码', 'Scan with the mobile QQ app') }}
                   </span>
                 </div>
               </div>
@@ -240,22 +240,22 @@
               <div class="pt-8 border-t border-gray-100">
                 <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
                   <Terminal :size="16" class="text-gray-400" />
-                  手动配置
+                  {{ bi('手动配置', 'Manual Configuration') }}
                 </h3>
                 <div class="flex flex-col md:flex-row gap-3">
                   <input
                     v-model="qqAdminManualCookie"
                     type="text"
-                    placeholder="输入 Cookie 字符串 (uin=...; p_skey=... 等)"
+                    :placeholder="bi('输入 Cookie 字符串 (uin=...; p_skey=... 等)', 'Paste Cookie string (uin=...; p_skey=... etc.)')"
                     class="input-field flex-1 font-mono text-sm"
                   />
                   <button @click="setQQAdminCookie" class="btn-secondary whitespace-nowrap font-medium">
-                    保存配置
+                    {{ bi('保存配置', 'Save Cookie') }}
                   </button>
                 </div>
                 <p class="text-xs text-gray-400 mt-3 flex items-center gap-1.5">
                   <AlertCircle :size="12" />
-                  QQ音乐获取播放链接通常需要登录态 cookie。
+                  {{ bi('QQ音乐获取播放链接通常需要登录态 cookie。', 'Resolving QQ Music playback URLs usually requires a signed-in cookie.') }}
                 </p>
               </div>
             </div>
@@ -272,7 +272,7 @@
             <div class="flex items-center justify-between mb-6 md:mb-8">
               <div>
                 <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
-                  B站后台授权
+                  {{ bi('B站后台授权', 'Bilibili Server Authorization') }}
                   <span
                     :class="[
                       'text-xs px-2.5 py-1 rounded-full font-semibold border transition-colors',
@@ -281,10 +281,10 @@
                         : 'bg-gray-100 text-gray-600 border-gray-200'
                     ]"
                   >
-                    {{ bilibiliAdminStatus ? '已授权' : '未授权' }}
+                    {{ bilibiliAdminStatus ? bi('已授权', 'Authorized') : bi('未授权', 'Not authorized') }}
                   </span>
                 </h2>
-                <p class="text-gray-500 text-sm mt-2">用于服务器端登录态接口；AI 字幕默认走播放器接口，Chromium 仅作可选兜底</p>
+                <p class="text-gray-500 text-sm mt-2">{{ bi('用于服务器端登录态接口；AI 字幕默认走播放器接口，Chromium 仅作可选兜底', 'Used for authenticated server requests; AI subtitles use the player API by default, with Chromium as an optional fallback') }}</p>
               </div>
             </div>
 
@@ -294,17 +294,17 @@
                   <div class="flex flex-wrap gap-3">
                     <button @click="startBilibiliAdminQr" class="btn-primary shadow-blue-200">
                       <QrCode :size="18" />
-                      扫码授权
+                      {{ bi('扫码授权', 'Authorize via QR') }}
                     </button>
                     <button @click="load" class="btn-secondary">
                       <RefreshCw :size="18" />
-                      刷新状态
+                      {{ bi('刷新状态', 'Refresh Status') }}
                     </button>
                   </div>
 
                   <div v-if="bilibiliAdminStatus" class="flex items-center gap-2 text-sm text-green-600 font-medium">
                     <CheckCircle2 :size="16" />
-                    服务器已配置有效 Cookie
+                    {{ bi('服务器已配置有效 Cookie', 'Valid cookie configured on server') }}
                   </div>
 
                   <div class="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 md:p-5 space-y-3">
@@ -312,10 +312,10 @@
                       <div>
                         <h3 class="text-sm font-bold text-gray-900 flex items-center gap-2">
                           <Puzzle :size="16" class="text-gray-400" />
-                          AI 字幕兜底（可选）
+                          {{ bi('AI 字幕兜底（可选）', 'AI Subtitle Fallback (Optional)') }}
                         </h3>
                         <p class="text-xs text-gray-500 mt-1 leading-relaxed">
-                          关闭时不需要 Chromium，字幕直接走登录态播放器接口；开启后仅在同一 Cookie 下拿不到字幕轨时，才用浏览器补抓。
+                          {{ bi('关闭时不需要 Chromium，字幕直接走登录态播放器接口；开启后仅在同一 Cookie 下拿不到字幕轨时，才用浏览器补抓。', 'When off, Chromium is not required and subtitles are fetched via the authenticated player API. When on, a browser is only used if the API returns no subtitle tracks for the same cookie.') }}
                         </p>
                       </div>
                       <button
@@ -339,10 +339,10 @@
 
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
                       <span :class="bilibiliPlaywrightDependencyInstalled ? 'text-green-600' : 'text-amber-600'">
-                        Python 包：{{ bilibiliPlaywrightDependencyInstalled ? '已安装' : '未安装' }}
+                        {{ bi('Python 包：', 'Python package: ') }}{{ bilibiliPlaywrightDependencyInstalled ? bi('已安装', 'Installed') : bi('未安装', 'Not installed') }}
                       </span>
                       <span :class="bilibiliPlaywrightBrowserInstalled ? 'text-green-600' : 'text-amber-600'">
-                        Chromium：{{ bilibiliPlaywrightBrowserInstalled ? '已就绪' : '未安装' }}
+                        {{ bi('Chromium：', 'Chromium: ') }}{{ bilibiliPlaywrightBrowserInstalled ? bi('已就绪', 'Ready') : bi('未安装', 'Not installed') }}
                       </span>
                     </div>
 
@@ -355,10 +355,10 @@
                         <Download :size="14" />
                         {{
                           bilibiliPlaywrightInstalling
-                            ? '安装中…'
+                            ? bi('安装中…', 'Installing…')
                             : bilibiliPlaywrightBrowserInstalled
-                              ? '重新安装 Chromium'
-                              : '一键下载 Chromium'
+                              ? bi('重新安装 Chromium', 'Reinstall Chromium')
+                              : bi('一键下载 Chromium', 'Download Chromium')
                         }}
                       </button>
                       <span v-if="bilibiliPlaywrightInstallMessage" class="text-xs text-gray-500">
@@ -380,7 +380,7 @@
                   <img :src="bilibiliAdminQrImg" alt="bilibili admin qr" class="w-48 h-48 object-contain rounded-lg" />
                   <span class="text-sm text-gray-500 font-medium flex items-center gap-1.5">
                     <Smartphone :size="16" />
-                    请使用哔哩哔哩 App 扫码
+                    {{ bi('请使用哔哩哔哩 App 扫码', 'Scan with the Bilibili app') }}
                   </span>
                 </div>
               </div>
@@ -388,22 +388,22 @@
               <div class="pt-8 border-t border-gray-100">
                 <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
                   <Terminal :size="16" class="text-gray-400" />
-                  手动配置
+                  {{ bi('手动配置', 'Manual Configuration') }}
                 </h3>
                 <div class="flex flex-col md:flex-row gap-3">
                   <input
                     v-model="bilibiliAdminManualCookie"
                     type="text"
-                    placeholder="输入 B站 Cookie 字符串 (SESSDATA=...; bili_jct=... 等)"
+                    :placeholder="bi('输入 B站 Cookie 字符串 (SESSDATA=...; bili_jct=... 等)', 'Paste Bilibili Cookie string (SESSDATA=...; bili_jct=... etc.)')"
                     class="input-field flex-1 font-mono text-sm"
                   />
                   <button @click="setBilibiliAdminCookie" class="btn-secondary whitespace-nowrap font-medium">
-                    保存配置
+                    {{ bi('保存配置', 'Save Cookie') }}
                   </button>
                 </div>
                 <p class="text-xs text-gray-400 mt-3 flex items-center gap-1.5">
                   <AlertCircle :size="12" />
-                  B站 AI 字幕常常和登录态、账号灰度相关联，建议优先使用扫码登录。
+                  {{ bi('B站 AI 字幕常常和登录态、账号灰度相关联，建议优先使用扫码登录。', 'Bilibili AI subtitles often depend on login status and account rollout; QR login is recommended.') }}
                 </p>
               </div>
             </div>
@@ -418,6 +418,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiGet, apiPost } from '../api'
 import { readServerStorage, removeServerStorage, writeServerStorage } from '../servers'
+import { useI18n } from '../i18n'
 import { 
   Settings, 
   Info, 
@@ -438,6 +439,7 @@ withDefaults(defineProps<{ embedded?: boolean }>(), {
   embedded: false,
 })
 
+const { bi } = useI18n()
 const USER_COOKIE_KEY = 'tsbot_user_netease_cookie'
 
 const userCookie = ref(readServerStorage(USER_COOKIE_KEY))
@@ -711,7 +713,7 @@ async function checkBilibiliAdminQr() {
       if (result?.admin_cookie_set) {
         status.value = 'bilibili admin authorized (cookie saved server-side)'
       } else {
-        status.value = String(result?.message || '扫码已确认，但服务器还没拿到完整登录 Cookie，请重试一次')
+        status.value = String(result?.message || bi('扫码已确认，但服务器还没拿到完整登录 Cookie，请重试一次', 'QR scan confirmed, but the server did not receive a complete login cookie. Please try again.'))
       }
       stopBilibiliAdminPoll()
       await load()

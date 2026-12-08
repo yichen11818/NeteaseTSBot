@@ -3,6 +3,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowLeftRight, RotateCcw, X } from 'lucide-vue-next'
 import { apiGet, apiPut } from '../api'
+import { useI18n } from '../i18n'
+
+const { bi } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -145,8 +148,8 @@ defineExpose({ reload: load })
   >
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <div class="text-xs font-semibold tracking-wide opacity-90">输出音效</div>
-        <div class="truncate text-[11px] opacity-60">实时作用于当前频道音频</div>
+        <div class="text-xs font-semibold tracking-wide opacity-90">{{ bi('输出音效', 'Output Audio FX') }}</div>
+        <div class="truncate text-[11px] opacity-60">{{ bi('实时作用于当前频道音频', 'Applies live to channel audio') }}</div>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">
         <button
@@ -159,7 +162,7 @@ defineExpose({ reload: load })
           @click="reset"
         >
           <RotateCcw :size="12" />
-          恢复默认
+          {{ bi('恢复默认', 'Reset') }}
         </button>
         <button
           v-if="props.closable"
@@ -168,8 +171,8 @@ defineExpose({ reload: load })
             props.surface === 'canvas' ? 'canvas-pill' : 'console-studio-pill',
             'grid h-7 w-7 place-items-center rounded-full',
           ]"
-          aria-label="关闭音效面板"
-          title="关闭"
+          :aria-label="bi('关闭音效面板', 'Close audio FX panel')"
+          :title="bi('关闭', 'Close')"
           @click="emit('close')"
         >
           <X :size="14" />
@@ -185,10 +188,10 @@ defineExpose({ reload: load })
     </p>
 
     <div class="space-y-2.5">
-      <div class="text-[11px] font-medium tracking-wider opacity-65">频段与空间</div>
+      <div class="text-[11px] font-medium tracking-wider opacity-65">{{ bi('频段与空间', 'Tone & Space') }}</div>
 
       <label class="grid grid-cols-[64px_1fr_50px] items-center gap-2 text-xs">
-        <span class="opacity-75">低音</span>
+        <span class="opacity-75">{{ bi('低音', 'Bass') }}</span>
         <input
           type="range"
           min="0"
@@ -196,14 +199,14 @@ defineExpose({ reload: load })
           step="0.1"
           :value="bassDb"
           :class="props.surface === 'canvas' ? 'canvas-studio-range' : 'console-studio-range'"
-          aria-label="低音增益"
+          :aria-label="bi('低音增益', 'Bass boost')"
           @input="onBassInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
         <span class="text-right font-mono text-[11px] tabular-nums opacity-75">{{ bassDb.toFixed(1) }} dB</span>
       </label>
 
       <label class="grid grid-cols-[64px_1fr_50px] items-center gap-2 text-xs">
-        <span class="opacity-75">混响</span>
+        <span class="opacity-75">{{ bi('混响', 'Reverb') }}</span>
         <input
           type="range"
           min="0"
@@ -211,14 +214,14 @@ defineExpose({ reload: load })
           step="0.01"
           :value="reverbMix"
           :class="props.surface === 'canvas' ? 'canvas-studio-range' : 'console-studio-range'"
-          aria-label="混响"
+          :aria-label="bi('混响', 'Reverb mix')"
           @input="onReverbInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
         <span class="text-right font-mono text-[11px] tabular-nums opacity-75">{{ reverbMix.toFixed(2) }}</span>
       </label>
 
       <label class="grid grid-cols-[64px_1fr_50px] items-center gap-2 text-xs">
-        <span class="opacity-75">声像</span>
+        <span class="opacity-75">{{ bi('声像', 'Pan') }}</span>
         <input
           type="range"
           min="-1"
@@ -226,14 +229,14 @@ defineExpose({ reload: load })
           step="0.01"
           :value="pan"
           :class="props.surface === 'canvas' ? 'canvas-studio-range' : 'console-studio-range'"
-          aria-label="声像"
+          :aria-label="bi('声像', 'Stereo pan')"
           @input="onPanInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
         <span class="text-right font-mono text-[11px] tabular-nums opacity-75">{{ pan.toFixed(2) }}</span>
       </label>
 
       <label class="grid grid-cols-[64px_1fr_50px] items-center gap-2 text-xs">
-        <span class="opacity-75">立体声宽</span>
+        <span class="opacity-75">{{ bi('立体声宽', 'Width') }}</span>
         <input
           type="range"
           min="0"
@@ -241,7 +244,7 @@ defineExpose({ reload: load })
           step="0.01"
           :value="width"
           :class="props.surface === 'canvas' ? 'canvas-studio-range' : 'console-studio-range'"
-          aria-label="立体声宽度"
+          :aria-label="bi('立体声宽度', 'Stereo width')"
           @input="onWidthInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
         <span class="text-right font-mono text-[11px] tabular-nums opacity-75">{{ width.toFixed(2) }}</span>
@@ -249,7 +252,7 @@ defineExpose({ reload: load })
     </div>
 
     <div class="space-y-2">
-      <div class="text-[11px] font-medium tracking-wider opacity-65">声道</div>
+      <div class="text-[11px] font-medium tracking-wider opacity-65">{{ bi('声道', 'Channels') }}</div>
       <button
         type="button"
         :class="[
@@ -258,14 +261,14 @@ defineExpose({ reload: load })
         ]"
         :data-active="swapLr ? 'true' : undefined"
         :aria-pressed="swapLr"
-        aria-label="左右声道互换"
+        :aria-label="bi('左右声道互换', 'Swap L/R channels')"
         @click="onSwapChange(!swapLr)"
       >
         <div class="flex min-w-0 items-center gap-2">
           <ArrowLeftRight :size="14" class="shrink-0 opacity-85" />
           <div class="min-w-0">
-            <div class="text-xs font-semibold leading-tight">左右声道互换</div>
-            <div class="truncate text-[10px] opacity-65">反转输出音频的左右声道</div>
+            <div class="text-xs font-semibold leading-tight">{{ bi('左右声道互换', 'Swap L / R') }}</div>
+            <div class="truncate text-[10px] opacity-65">{{ bi('反转输出音频的左右声道', 'Invert left & right stereo channels') }}</div>
           </div>
         </div>
         <span
@@ -275,7 +278,7 @@ defineExpose({ reload: load })
           ]"
           :data-active="swapLr ? 'true' : undefined"
         >
-          {{ swapLr ? '已开启' : '关闭' }}
+          {{ swapLr ? bi('已开启', 'On') : bi('关闭', 'Off') }}
         </span>
       </button>
     </div>
@@ -285,15 +288,15 @@ defineExpose({ reload: load })
   <section v-else class="theme-settings-panel rounded-lg border border-gray-200 bg-white">
     <header class="flex items-center justify-between border-b border-gray-100 px-4 py-3 md:px-5">
       <div>
-        <div class="text-sm font-medium text-gray-800">输出音效</div>
-        <p class="mt-0.5 text-xs text-gray-500">作用于机器人正在发送的音频，对所有人生效。</p>
+        <div class="text-sm font-medium text-gray-800">{{ bi('输出音效', 'Output Audio FX') }}</div>
+        <p class="mt-0.5 text-xs text-gray-500">{{ bi('作用于机器人正在发送的音频，对所有人生效。', 'Applies live to outgoing channel audio for all listeners.') }}</p>
       </div>
       <button
         class="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50"
         :disabled="loading"
         @click="reset"
       >
-        重置
+        {{ bi('重置', 'Reset') }}
       </button>
     </header>
 
@@ -307,7 +310,7 @@ defineExpose({ reload: load })
     <div class="divide-y divide-gray-100">
       <div class="grid gap-1.5 px-4 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:px-5 md:py-4">
         <div class="block">
-          <div class="text-xs text-gray-600">低音</div>
+          <div class="text-xs text-gray-600">{{ bi('低音', 'Bass Boost') }}</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ bassDb.toFixed(1) }} dB</div>
         </div>
         <input
@@ -317,14 +320,14 @@ defineExpose({ reload: load })
           step="0.1"
           :value="bassDb"
           class="fx-range w-full"
-          aria-label="低音增益"
+          :aria-label="bi('低音增益', 'Bass boost')"
           @input="onBassInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
       </div>
 
       <div class="grid gap-1.5 px-4 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:px-5 md:py-4">
         <div class="block">
-          <div class="text-xs text-gray-600">混响</div>
+          <div class="text-xs text-gray-600">{{ bi('混响', 'Reverb') }}</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ reverbMix.toFixed(2) }}</div>
         </div>
         <input
@@ -334,14 +337,14 @@ defineExpose({ reload: load })
           step="0.01"
           :value="reverbMix"
           class="fx-range w-full"
-          aria-label="混响"
+          :aria-label="bi('混响', 'Reverb mix')"
           @input="onReverbInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
       </div>
 
       <div class="grid gap-1.5 px-4 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:px-5 md:py-4">
         <div class="block">
-          <div class="text-xs text-gray-600">声像</div>
+          <div class="text-xs text-gray-600">{{ bi('声像', 'Stereo Pan') }}</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ pan.toFixed(2) }}</div>
         </div>
         <input
@@ -351,14 +354,14 @@ defineExpose({ reload: load })
           step="0.01"
           :value="pan"
           class="fx-range w-full"
-          aria-label="声像"
+          :aria-label="bi('声像', 'Stereo pan')"
           @input="onPanInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
       </div>
 
       <div class="grid gap-1.5 px-4 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:px-5 md:py-4">
         <div class="block">
-          <div class="text-xs text-gray-600">立体声宽度</div>
+          <div class="text-xs text-gray-600">{{ bi('立体声宽度', 'Stereo Width') }}</div>
           <div class="font-mono text-xs tabular-nums text-gray-900">{{ width.toFixed(2) }}</div>
         </div>
         <input
@@ -368,18 +371,18 @@ defineExpose({ reload: load })
           step="0.01"
           :value="width"
           class="fx-range w-full"
-          aria-label="立体声宽度"
+          :aria-label="bi('立体声宽度', 'Stereo width')"
           @input="onWidthInput(($event.target as HTMLInputElement).valueAsNumber)"
         />
       </div>
 
       <label class="flex cursor-pointer items-center justify-between px-4 py-3 text-xs text-gray-600 md:px-5">
-        <span>左右声道互换</span>
+        <span>{{ bi('左右声道互换', 'Swap L / R Channels') }}</span>
         <input
           type="checkbox"
           class="fx-switch"
           :checked="swapLr"
-          aria-label="左右声道互换"
+          :aria-label="bi('左右声道互换', 'Swap L/R channels')"
           @change="onSwapChange(($event.target as HTMLInputElement).checked)"
         />
       </label>

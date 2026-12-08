@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { artworkUrl } from '../utils/artwork'
 import { buildBandGradient } from '../utils/ambientCanvas'
+import { useI18n } from '../i18n'
+
+const { bi } = useI18n()
 
 const props = defineProps<{
   artwork: string
@@ -90,8 +93,8 @@ function ledColor(idx: number, activeCount: number): string {
     <button
       type="button"
       class="cassette-shell group relative flex aspect-[1.58/1] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] border p-3 text-left shadow-[0_24px_60px_rgba(0,0,0,0.34)] backdrop-blur-xl transition-transform hover:scale-[1.01] focus:outline-none sm:p-4"
-      :aria-label="isPlaying ? '暂停磁带' : '播放磁带'"
-      :title="isPlaying ? '点击磁带暂停' : '点击磁带播放'"
+      :aria-label="isPlaying ? bi('暂停磁带', 'Pause cassette') : bi('播放磁带', 'Play cassette')"
+      :title="isPlaying ? bi('点击磁带暂停', 'Click cassette to pause') : bi('点击磁带播放', 'Click cassette to play')"
       @click="emit('toggle-play')"
     >
       <!-- Corner screws -->
@@ -120,7 +123,7 @@ function ledColor(idx: number, activeCount: number): string {
           />
           <div class="min-w-0 flex-1">
             <div class="truncate font-serif text-base font-semibold leading-tight">
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </div>
             <div class="mt-0.5 truncate text-[11px] opacity-70">
               {{ artist || 'Ready' }} <span v-if="album">· {{ album }}</span>

@@ -3,6 +3,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Check, Palette, Sparkles } from 'lucide-vue-next'
 import GradientCanvas from '../components/GradientCanvas.vue'
+import { useI18n, translateTheme, translateSkin, translateLayout } from '../i18n'
 import { THEMES, applyTheme, getCurrentTheme, onThemeChange, themeOption, type ThemeId } from '../theme'
 import {
   PLAYER_LAYOUTS,
@@ -44,10 +45,11 @@ const filteredThemes = computed(() => {
   return THEMES
 })
 
+const { bi, t } = useI18n()
 const filterOptions = computed<Array<{ id: ToneFilter; label: string; count: number }>>(() => [
-  { id: 'all', label: '全部', count: THEMES.length },
-  { id: 'light', label: '浅色', count: lightCount.value },
-  { id: 'dark', label: '深色', count: darkCount.value },
+  { id: 'all', label: t('themes.filterAll'), count: THEMES.length },
+  { id: 'light', label: t('themes.filterLight'), count: lightCount.value },
+  { id: 'dark', label: t('themes.filterDark'), count: darkCount.value },
 ])
 
 const resolvedSkins = computed(() => {
@@ -142,7 +144,7 @@ onUnmounted(() => {
           </div>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2.5">
-              <h1 class="text-xl font-semibold text-gray-900">主题与外观</h1>
+              <h1 class="text-xl font-semibold text-gray-900">{{ t('themes.title') }}</h1>
               <span class="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-600">
                 <span class="inline-flex items-center -space-x-1">
                   <span
@@ -152,11 +154,11 @@ onUnmounted(() => {
                     :style="{ backgroundColor: swatch }"
                   />
                 </span>
-                当前：{{ activeTheme.name }}
+                {{ bi('当前：', 'Current: ') }}{{ translateTheme(activeTheme.id, activeTheme.name, activeTheme.summary).name }}
               </span>
             </div>
             <p class="mt-1 text-sm text-gray-500">
-              主题随项目一起打包，选择后立即套用到当前浏览器，不影响其他管理端。
+              {{ bi('主题随项目一起打包，选择后立即套用到当前浏览器，不影响其他管理端。', 'All 16 palettes ship built-in and apply immediately to this browser without affecting other clients.') }}
             </p>
           </div>
         </div>
@@ -164,7 +166,7 @@ onUnmounted(() => {
         <div
           class="theme-filter-group inline-flex shrink-0 self-start rounded-xl p-1 sm:self-auto"
           role="tablist"
-          aria-label="按明暗筛选控制台主题"
+          :aria-label="bi('按明暗筛选控制台主题', 'Filter console themes by tone')"
         >
           <button
             v-for="tab in filterOptions"
@@ -345,9 +347,9 @@ onUnmounted(() => {
             <div>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
-                  <h2 class="truncate text-sm font-semibold text-gray-900">{{ theme.name }}</h2>
+                  <h2 class="truncate text-sm font-semibold text-gray-900">{{ translateTheme(theme.id, theme.name, theme.summary).name }}</h2>
                   <span class="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500">
-                    {{ theme.darkChrome ? '深色' : '浅色' }}
+                    {{ theme.darkChrome ? t('themes.darkTag') : t('themes.lightTag') }}
                   </span>
                 </div>
 
@@ -356,7 +358,7 @@ onUnmounted(() => {
                   class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
                 >
                   <Check :size="12" />
-                  {{ confirming === theme.id ? '已应用' : '使用中' }}
+                  {{ confirming === theme.id ? bi('已应用', 'Applied') : t('themes.active') }}
                 </span>
                 <button
                   v-else
@@ -364,11 +366,11 @@ onUnmounted(() => {
                   class="theme-card-apply-btn shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
                   @click.stop="use(theme.id)"
                 >
-                  应用
+                  {{ bi('应用', 'Apply') }}
                 </button>
               </div>
 
-              <p class="mt-1.5 text-xs leading-5 text-gray-500">{{ theme.summary }}</p>
+              <p class="mt-1.5 text-xs leading-5 text-gray-500">{{ translateTheme(theme.id, theme.name, theme.summary).summary }}</p>
             </div>
 
             <div class="mt-2.5 flex items-center gap-1.5">
@@ -386,17 +388,17 @@ onUnmounted(() => {
 
       <section class="mt-10">
         <div class="mb-4">
-          <h2 class="text-lg font-semibold text-gray-900">播放页皮肤</h2>
+          <h2 class="text-lg font-semibold text-gray-900">{{ bi('播放页皮肤', 'Panoramic Player Skins') }}</h2>
           <p class="mt-1 text-sm text-gray-500">
-            只改全屏播放页（点开封面进入的那一页）的底色与布局，和上面的主题互相独立，进入播放页后也可随时切换。
+            {{ bi('只改全屏播放页（点开封面进入的那一页）的底色与布局，和上面的主题互相独立，进入播放页后也可随时切换。', 'Applies exclusively to the full-screen player (independent from console themes). Switch anytime inside the player.') }}
           </p>
         </div>
 
         <!-- Playback Layout Selector -->
         <div class="mb-5">
           <div class="mb-2 flex flex-wrap items-center justify-between gap-1.5">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">全屏播放页布局</h3>
-            <span class="text-xs text-gray-400">进入播放页点击「主题」按钮可在 Studio 面板实时切换与调参</span>
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">{{ bi('全屏播放页布局', 'Full-Screen Layouts') }}</h3>
+            <span class="text-xs text-gray-400">{{ bi('进入播放页点击「主题」按钮可在 Studio 面板实时切换与调参', 'Open the Theme button inside the player to live-tune layouts & shaders') }}</span>
           </div>
           <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             <button
@@ -409,7 +411,7 @@ onUnmounted(() => {
             >
               <div class="flex w-full items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-sm font-medium text-gray-900">{{ layout.name }}</span>
+                  <span class="text-sm font-medium text-gray-900">{{ translateLayout(layout.id, layout.name, layout.shortName, layout.summary).name }}</span>
                   <span
                     v-if="layout.badge"
                     class="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-600"
@@ -421,10 +423,10 @@ onUnmounted(() => {
                   v-if="currentLayout === layout.id"
                   class="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600"
                 >
-                  使用中
+                  {{ t('themes.active') }}
                 </span>
               </div>
-              <p class="mt-1 text-xs leading-5 text-gray-500">{{ layout.summary }}</p>
+              <p class="mt-1 text-xs leading-5 text-gray-500">{{ translateLayout(layout.id, layout.name, layout.shortName, layout.summary).summary }}</p>
             </button>
           </div>
         </div>
@@ -436,9 +438,9 @@ onUnmounted(() => {
               <Sparkles :size="18" />
             </div>
             <div class="min-w-0">
-              <div class="text-sm font-medium text-gray-900">跟随专辑封面自动取色</div>
+              <div class="text-sm font-medium text-gray-900">{{ bi('跟随专辑封面自动取色', 'OKLab Album Cover Color Sync') }}</div>
               <p class="mt-0.5 text-xs text-gray-500">
-                开启后，切换歌曲时自动提取封面主色调适配「流光 / 晴空 / 极光 / 柔雾」皮肤；若封面图床不支持跨域取色则自动回退预设。
+                {{ bi('开启后，切换歌曲时自动提取封面主色调适配「流光 / 晴空 / 极光 / 柔雾」皮肤；若封面图床不支持跨域取色则自动回退预设。', 'Automatically extracts dominant colors from album artwork for Flow / Sky / Aurora / Mesh backdrops (falls back to presets if CORS is blocked).') }}
               </p>
             </div>
           </div>
@@ -449,7 +451,7 @@ onUnmounted(() => {
             :aria-pressed="coverSync"
             @click="toggleCoverSyncSetting"
           >
-            {{ coverSync ? '已开启' : '未开启' }}
+            {{ coverSync ? bi('已开启', 'On') : bi('未开启', 'Off') }}
           </button>
         </div>
 
@@ -490,12 +492,12 @@ onUnmounted(() => {
               <div>
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <h3 class="text-sm font-semibold text-gray-900">{{ skin.name }}</h3>
+                    <h3 class="text-sm font-semibold text-gray-900">{{ translateSkin(skin.id, skin.name, skin.summary).name }}</h3>
                     <span
                       v-if="skin.customized"
                       class="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
                     >
-                      已自定义
+                      {{ bi('已自定义', 'Custom') }}
                     </span>
                   </div>
 
@@ -504,7 +506,7 @@ onUnmounted(() => {
                     class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
                   >
                     <Check :size="12" />
-                    {{ confirmingSkin === skin.id ? '已应用' : '使用中' }}
+                    {{ confirmingSkin === skin.id ? bi('已应用', 'Applied') : t('themes.active') }}
                   </span>
                   <button
                     v-else
@@ -512,10 +514,10 @@ onUnmounted(() => {
                     class="theme-card-apply-btn shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
                     @click.stop="useSkin(skin.id)"
                   >
-                    应用
+                    {{ bi('应用', 'Apply') }}
                   </button>
                 </div>
-                <p class="mt-1.5 text-xs leading-5 text-gray-500">{{ skin.summary }}</p>
+                <p class="mt-1.5 text-xs leading-5 text-gray-500">{{ translateSkin(skin.id, skin.name, skin.summary).summary }}</p>
               </div>
               <div v-if="skin.stops.length" class="mt-2.5 flex items-center gap-1.5">
                 <span
@@ -532,7 +534,7 @@ onUnmounted(() => {
       </section>
 
       <p class="mt-6 text-xs text-gray-400">
-        主题只改变配色，不改变布局和功能。若想让所有访客统一使用同一套配色，可在「设置 → 界面外观」中调整品牌与图标后搭配使用。
+        {{ bi('主题只改变配色，不改变布局和功能。若想让所有访客统一使用同一套配色，可在「设置 → 界面外观」中调整品牌与图标后搭配使用。', 'Themes only adjust color palettes without altering layout or features. Configure shared branding and favicon under Settings → Branding.') }}
       </p>
     </div>
   </div>

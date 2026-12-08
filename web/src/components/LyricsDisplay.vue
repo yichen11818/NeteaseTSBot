@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { apiGet } from '../api'
+import { useI18n } from '../i18n'
+
+const { bi } = useI18n()
 
 export interface LyricLine {
   time: number
@@ -306,7 +309,7 @@ function getLineStyle(index: number) {
 <template>
   <div class="flex h-full flex-col">
     <div v-if="showHeader" class="flex-shrink-0 border-b border-gray-200 p-4">
-      <h3 class="text-lg font-semibold text-gray-900">歌词</h3>
+      <h3 class="text-lg font-semibold text-gray-900">{{ bi('歌词', 'Lyrics') }}</h3>
     </div>
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
@@ -328,15 +331,15 @@ function getLineStyle(index: number) {
 
       <div v-else-if="error" class="flex h-full items-center justify-center p-4">
         <div class="text-center">
-          <div :class="isDarkSurface ? 'text-white/85' : 'text-gray-600'" class="mb-2">无法加载歌词</div>
+          <div :class="isDarkSurface ? 'text-white/85' : 'text-gray-600'" class="mb-2">{{ bi('无法加载歌词', 'Unable to load lyrics') }}</div>
           <div :class="isDarkSurface ? 'text-white/60' : 'text-gray-400'" class="text-sm">{{ error }}</div>
         </div>
       </div>
 
       <div v-else-if="!lyrics.length" class="flex h-full items-center justify-center">
         <div :class="isDarkSurface ? 'text-white/75' : 'text-gray-600'" class="text-center">
-          <div class="mb-2">暂无歌词</div>
-          <div :class="isDarkSurface ? 'text-white/50' : 'text-gray-400'" class="text-sm">该歌曲暂时没有歌词信息</div>
+          <div class="mb-2">{{ bi('暂无歌词', 'No lyrics') }}</div>
+          <div :class="isDarkSurface ? 'text-white/50' : 'text-gray-400'" class="text-sm">{{ bi('该歌曲暂时没有歌词信息', 'No lyrics are available for this track yet') }}</div>
         </div>
       </div>
 

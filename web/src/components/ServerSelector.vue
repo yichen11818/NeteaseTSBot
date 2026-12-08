@@ -3,9 +3,11 @@ import { computed } from 'vue'
 import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/vue'
 import { Check, ChevronDown, Server } from 'lucide-vue-next'
 import { serverPageUrl, type ServerEntry } from '../servers'
+import { useI18n } from '../i18n'
 
+const { bi } = useI18n()
 const props = defineProps<{ servers: readonly ServerEntry[]; selected: string }>()
-const selectedName = computed(() => props.servers.find(server => server.id === props.selected)?.name || '选择服务器')
+const selectedName = computed(() => props.servers.find(server => server.id === props.selected)?.name || bi('选择服务器', 'Select server'))
 
 function selectServer(id: string) {
   if (id === props.selected) return
@@ -20,7 +22,7 @@ function selectServer(id: string) {
     <ListboxButton
       class="server-selector-trigger group inline-flex max-w-[40vw] items-center gap-2 rounded-full border bg-white py-1.5 pl-3.5 pr-2.5 text-sm font-medium shadow-sm transition-all duration-200 sm:max-w-[17rem]"
       :class="open ? 'border-blue-200 bg-blue-50/60 text-blue-700 shadow' : 'border-gray-200 text-gray-600 hover:border-blue-200 hover:text-blue-700 hover:shadow'"
-      aria-label="切换 TeamSpeak 服务器">
+      :aria-label="bi('切换 TeamSpeak 服务器', 'Switch TeamSpeak server')">
       <span class="server-selector-icon flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 text-white shadow-sm shadow-blue-200">
         <Server :size="13" aria-hidden="true" />
       </span>
@@ -29,7 +31,7 @@ function selectServer(id: string) {
         :class="{ 'rotate-180 !text-blue-500': open, 'group-hover:text-blue-500': !open }" aria-hidden="true" />
     </ListboxButton>
     <Transition name="server-menu-fade">
-      <ListboxOptions aria-label="TeamSpeak 服务器"
+      <ListboxOptions :aria-label="bi('TeamSpeak 服务器', 'TeamSpeak servers')"
         class="server-selector-menu absolute left-0 z-50 mt-2 max-h-[60dvh] w-64 max-w-[calc(100vw-5rem)] overflow-y-auto origin-top-left rounded-2xl border border-gray-100 bg-white/95 p-1.5 shadow-xl shadow-gray-300/30 backdrop-blur-sm outline-none">
         <ListboxOption v-for="server in servers" :key="server.id" v-slot="{ active, selected: isSelected }"
           :value="server.id" as="template">

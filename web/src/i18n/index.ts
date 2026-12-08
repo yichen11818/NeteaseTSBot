@@ -1,0 +1,307 @@
+import { computed, ref } from 'vue'
+import { zhCN, type MessageKey } from './zh-CN'
+import { enUS } from './en-US'
+
+export type LocaleId = 'zh-CN' | 'en-US'
+
+const STORAGE_KEY = 'tsbot-locale'
+
+const DICTIONARIES: Record<LocaleId, Record<MessageKey, string>> = {
+  'zh-CN': zhCN,
+  'en-US': enUS,
+}
+
+export function normalizeLocale(raw: string | null | undefined): LocaleId | null {
+  const val = String(raw || '').trim().toLowerCase()
+  if (!val) return null
+  if (val === 'en' || val.startsWith('en-') || val.startsWith('en_')) return 'en-US'
+  if (val === 'zh' || val.startsWith('zh-') || val.startsWith('zh_')) return 'zh-CN'
+  return null
+}
+
+export function detectInitialLocale(
+  search = typeof window !== 'undefined' ? window.location.search : '',
+  stored = typeof window !== 'undefined' ? safeGetStorage(STORAGE_KEY) : null,
+  browserLang = typeof navigator !== 'undefined' ? navigator.language : 'zh-CN',
+): LocaleId {
+  try {
+    const params = new URLSearchParams(search)
+    const queryLocale = normalizeLocale(params.get('lang') || params.get('locale'))
+    if (queryLocale) return queryLocale
+  } catch {
+    // Ignore malformed query string
+  }
+  const saved = normalizeLocale(stored)
+  if (saved) return saved
+  const nav = normalizeLocale(browserLang)
+  if (nav) return nav
+  return 'en-US'
+}
+
+function safeGetStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+export const locale = ref<LocaleId>('zh-CN')
+export const isEn = computed(() => locale.value === 'en-US')
+
+function syncDocumentLang(next: LocaleId): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = next === 'en-US' ? 'en' : 'zh-CN'
+  }
+}
+
+export function initI18n(): LocaleId {
+  const detected = detectInitialLocale()
+  locale.value = detected
+  syncDocumentLang(detected)
+  try {
+    const params = new URLSearchParams(window.location.search)
+    if (normalizeLocale(params.get('lang') || params.get('locale'))) {
+      safeSetStorage(STORAGE_KEY, detected)
+    }
+  } catch {
+    // ignore
+  }
+  return detected
+}
+
+export function setLocale(next: LocaleId): void {
+  locale.value = next
+  safeSetStorage(STORAGE_KEY, next)
+  syncDocumentLang(next)
+}
+
+export function toggleLocale(): LocaleId {
+  const next: LocaleId = locale.value === 'en-US' ? 'zh-CN' : 'en-US'
+  setLocale(next)
+  return next
+}
+
+export function t(key: MessageKey, params?: Record<string, string | number>): string {
+  const dict = DICTIONARIES[locale.value] || zhCN
+  let template: string = dict[key] ?? zhCN[key] ?? key
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      template = template.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v))
+    }
+  }
+  return template
+}
+
+/** Inline bilingual helper for component-local copy without bloating global keys. */
+export function bi(zh: string, en: string): string {
+  return locale.value === 'en-US' ? en : zh
+}
+
+export function useI18n() {
+  return { locale, isEn, t, bi, setLocale, toggleLocale }
+}
+
+export const THEME_EN: Record<string, { name: string; summary: string }> = {
+  light: { name: 'Light', summary: 'Crisp cloud-white canvas with classic cobalt blue accents.' },
+  dark: { name: 'Dark', summary: 'Carbon slate night mode with soft sky-blue accents.' },
+  forest: { name: 'Tundra', summary: 'Misty sage canvas paired with deep pine-green accents.' },
+  midnight: { name: 'Midnight', summary: 'Deep indigo-violet surface with electric purple highlights.' },
+  lotus: { name: 'Lotus', summary: 'Soft warm petal neutral with muted plum accents.' },
+  ember: { name: 'Ember', summary: 'Charcoal backdrop glowing with warm amber-orange highlights.' },
+  indigo: { name: 'Indigo', summary: 'Airy lavender-gray surface with vivid royal indigo accents.' },
+  harbor: { name: 'Harbor', summary: 'Deep oceanic slate paired with crisp cyan-teal highlights.' },
+  sakura: { name: 'Sakura', summary: 'Blush-tinted light theme with rose-pink interactive accents.' },
+  opal: { name: 'Opal', summary: 'Clean glacial porcelain surface with mineral teal accents.' },
+  emerald: { name: 'Emerald', summary: 'Dark obsidian spruce paired with bright jade highlights.' },
+  peach: { name: 'Peach', summary: 'Sunlit apricot cream surface with warm coral accents.' },
+  tide: { name: 'Tide', summary: 'Clear coastal white paired with azure ocean accents.' },
+  orchid: { name: 'Orchid', summary: 'Velvet dark plum surface with luminous orchid highlights.' },
+  sunset: { name: 'Sunset', summary: 'Dusk mahogany dark surface with golden-coral highlights.' },
+  bloom: { name: 'Midnight Bloom', summary: 'Twilight obsidian surface accented with vibrant magenta.' },
+}
+
+export const SKIN_EN: Record<string, { name: string; summary: string }> = {
+  classic: { name: 'Classic', summary: 'Original player backdrop with soft blurred album cover.' },
+  flow: { name: 'Flow', summary: 'OKLab domain-warped iridescent liquid gradient shader.' },
+  sky: { name: 'Sky', summary: 'Multi-layer parallax clouds with serene daylight glow.' },
+  aurora: { name: 'Aurora', summary: 'Flowing northern-lights ribbon shader over deep night sky.' },
+  mesh: { name: 'Mesh', summary: 'Dreamy soft-focus multi-stop ambient mesh gradient.' },
+}
+
+export const LAYOUT_EN: Record<string, { name: string; shortName: string; summary: string }> = {
+  split: { name: 'Classic Split', shortName: 'Split', summary: 'Album artwork & frosted card on left, synced lyrics on right.' },
+  stage: { name: 'Center Stage', shortName: 'Stage', summary: 'Centered editorial artwork stage with serif title & transport.' },
+  amll: { name: 'Liquid Lyrics', shortName: 'AMLL', summary: 'Liquid Glass parallax cover, wave bars & smooth word-sweep lyrics.' },
+  vinyl: { name: 'Vinyl Turntable', shortName: 'Vinyl', summary: '12-inch spinning vinyl record, tonearm drop & accompanying lyrics.' },
+  deck: { name: 'Hi-Fi Cassette', shortName: 'Deck', summary: 'Transparent CrO2 cassette reel progress & 14-segment LED VU meters.' },
+}
+
+export const SOURCE_EN: Record<string, { zh: string; en: string }> = {
+  netease: { zh: '网易云', en: 'Netease' },
+  qqmusic: { zh: 'QQ音乐', en: 'QQ Music' },
+  bilibili: { zh: 'B站', en: 'Bilibili' },
+  ytdlp: { zh: 'yt-dlp', en: 'yt-dlp' },
+  url: { zh: '直链', en: 'Stream' },
+  local: { zh: '本地', en: 'Local' },
+}
+
+export function formatSourceBadge(source: string | undefined | null): string {
+  const key = String(source || '').toLowerCase()
+  const entry = SOURCE_EN[key]
+  if (!entry) return key ? key.toUpperCase() : ''
+  return locale.value === 'en-US' ? entry.en : entry.zh
+}
+
+export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string; description: string }> = {
+  recovery: {
+    label: 'Playback Recovery',
+    summary: 'Retries, temporary skips & cooldown',
+    description: 'Automatically recover from temporary source failures. Changes apply to new failures without interrupting active playback.',
+  },
+  teamspeak: {
+    label: 'TeamSpeak Connection',
+    summary: 'Server, channel & bot profile',
+    description: 'Configure the target TS3/TS6 server, channel, nickname, avatar upload, and client description.',
+  },
+  discord: {
+    label: 'Discord Voice Driver',
+    summary: 'Bot token, guild & voice channel (DAVE E2EE)',
+    description: 'Use docker-compose.discord.yml to run the drop-in Discord gRPC voice service with mandatory DAVE end-to-end encryption.',
+  },
+  authorization: {
+    label: 'Music Accounts',
+    summary: 'Netease, QQ Music & Bilibili login',
+    description: 'Link platform accounts for personal playlists, likes, and membership-tier audio quality.',
+  },
+  music_netease: {
+    label: 'Netease Cloud Music',
+    summary: 'External API URL & default quality',
+    description: 'Configure your NeteaseCloudMusicApi endpoint and default playback quality for newly queued tracks.',
+  },
+  music_qqmusic: {
+    label: 'QQ Music',
+    summary: 'Independent default quality',
+    description: 'Built-in adapter supporting M4A, MP3 128, and MP3 320. Membership & catalog limits still apply.',
+  },
+  music_universal: {
+    label: 'Universal Sources',
+    summary: 'yt-dlp, local audio library & direct URLs',
+    description: 'Configure local music library root, direct URL SSRF policy, and yt-dlp limits, proxy, and optional cookies.',
+  },
+  audio: {
+    label: 'Output Audio FX',
+    summary: 'Bass, reverb, pan & stereo width',
+    description: 'Tune real-time channel audio effects; changes apply immediately for all listeners.',
+  },
+  music: {
+    label: 'Bilibili & Cache',
+    summary: 'Max duration & download cache limits',
+    description: 'Configure built-in Bilibili playback duration limits and shared audio cache retention.',
+  },
+  web: {
+    label: 'Branding',
+    summary: 'App name & browser icon',
+    description: 'Customize the console title and favicon shown in browser tabs.',
+  },
+  backend: {
+    label: 'Services & Logs',
+    summary: 'gRPC address, buffer & diagnostics',
+    description: 'Configure backend-to-voice gRPC address, PCM prefetch buffer, log levels, and playback state file.',
+  },
+  access: {
+    label: 'External API',
+    summary: 'Bearer tokens for bots & scripts',
+    description: 'Manage comma-separated Bearer tokens for calling /external/* OpenAPI endpoints.',
+  },
+  serverquery: {
+    label: 'ServerQuery (Legacy)',
+    summary: 'Optional TS3 ServerQuery fallback',
+    description: 'Optional legacy TS3 ServerQuery credentials used only when direct description updates are unavailable.',
+  },
+}
+
+export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }> = {
+  'web.app_name': { label: 'Console Display Name' },
+  'web.log_level': { label: 'Web Log Level', help: 'Controls browser console verbosity.' },
+  'backend.netease_api_base': { label: 'Netease API URL', help: 'URL of your NeteaseCloudMusicApi instance (e.g. http://ncm-api:3000/).' },
+  'backend.netease_default_quality': { label: 'Default Audio Quality', help: 'auto picks highest available with automatic fallback on risk control.' },
+  'backend.qqmusic_default_quality': { label: 'Default Audio Quality', help: 'Applies to newly queued tracks (M4A, MP3 128, MP3 320).' },
+  'backend.local_music_dir': { label: 'Local Music Directory', help: 'Root folder for local audio browsing (Docker mounts ./music:/app/music:ro). Supports sidecar .lrc lyrics.' },
+  'backend.direct_url_allow_private': { label: 'Allow Private / LAN Direct URLs', help: 'Disabled by default to prevent SSRF. Enable only for trusted LAN radio/NAS streams.' },
+  'backend.ytdlp_max_duration_minutes': { label: 'yt-dlp Max Track Duration (min)' },
+  'backend.ytdlp_max_playlist_items': { label: 'yt-dlp Playlist Import Limit' },
+  'backend.ytdlp_audio_cache_ttl_hours': { label: 'yt-dlp Cache TTL (hours)' },
+  'backend.ytdlp_audio_cache_max_mb': { label: 'yt-dlp Cache Cap (MiB)' },
+  'backend.ytdlp_proxy': { label: 'yt-dlp Proxy URL (optional)', help: 'e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080.' },
+  'backend.ytdlp_cookies_file': { label: 'yt-dlp Cookies File Path (optional)', help: 'Path to a Netscape cookies.txt file; pasted cookies below take precedence.' },
+  'backend.ytdlp_cookies': { label: 'yt-dlp Cookies Content (optional)', help: 'Encrypted Netscape cookies.txt content to reduce YouTube bot checks on VPS IPs.' },
+  'backend.voice_grpc_addr': { label: 'Voice gRPC Address', help: '127.0.0.1:50051 for source installs, voice-service:50051 for Docker Compose.' },
+  'backend.log_level': { label: 'Backend Log Level', help: 'Temporarily switch to DEBUG while troubleshooting.' },
+  'backend.log_file': { label: 'Backend Log File' },
+  'backend.api_tokens': { label: 'External API Tokens', help: 'Separate multiple Bearer tokens with commas.' },
+  'backend.bilibili_max_duration_minutes': { label: 'Bilibili Max Duration (min)' },
+  'backend.bilibili_audio_cache_ttl_hours': { label: 'Bilibili Cache TTL (hours)' },
+  'backend.bilibili_audio_cache_max_mb': { label: 'Bilibili Cache Cap (MiB)' },
+  'backend.bilibili_audio_partial_ttl_minutes': { label: 'Incomplete Download TTL (min)' },
+  'backend.audio_fx_admin_only': { label: 'Restrict Audio FX to Admins', help: 'Hides FX controls from non-admin visitors.' },
+  'backend.playback_recovery_enabled': { label: 'Automatic Playback Recovery', help: 'Retry temporary source errors automatically.' },
+  'backend.playback_retry_count': { label: 'Retry Attempts', help: 'Excludes initial play attempt; 0 jumps straight to exhausted action.' },
+  'backend.playback_retry_initial_delay_seconds': { label: 'Initial Retry Delay (sec)' },
+  'backend.playback_retry_max_delay_seconds': { label: 'Max Retry Delay (sec)' },
+  'backend.playback_exhausted_action': { label: 'Action After Retries Exhausted', help: 'SKIP moves on while keeping queue row; WAIT retries after cooldown.' },
+  'backend.playback_cooldown_seconds': { label: 'Cooldown Duration (sec)' },
+  'backend.playback_failed_tracks_before_cooldown': { label: 'Consecutive Failures Before Cooldown' },
+  'voice.ts3_host': { label: 'TeamSpeak Host', help: 'Domain or IP without http:// or https://.' },
+  'voice.ts3_port': { label: 'TeamSpeak UDP Port', help: 'Usually 9987.' },
+  'voice.ts3_nickname': { label: 'Bot Nickname' },
+  'voice.ts3_server_password': { label: 'Server Password', help: 'Leave blank to keep existing password.' },
+  'voice.ts3_channel_id': { label: 'Channel ID', help: 'Use either Channel ID or Channel Path.' },
+  'voice.ts3_channel_path': { label: 'Channel Path' },
+  'voice.ts3_channel_password': { label: 'Channel Password' },
+  'voice.ts3_identity_file': { label: 'Identity File Path' },
+  'voice.ts3_identity': { label: 'Identity Payload (optional)' },
+  'voice.allow_direct_description': { label: 'Allow Direct Client Description Update' },
+  'voice.description_title': { label: 'Client Description Title' },
+  'voice.description_intro': { label: 'Client Description Intro' },
+  'voice.serverquery_user': { label: 'ServerQuery Username' },
+  'voice.serverquery_password': { label: 'ServerQuery Password' },
+  'voice.serverquery_host': { label: 'ServerQuery Host' },
+  'voice.serverquery_port': { label: 'ServerQuery Port', help: 'TCP port, usually 10011.' },
+  'voice.serverquery_sid': { label: 'Virtual Server SID' },
+  'voice.serverquery_use_port': { label: 'Voice Port Mapping' },
+  'voice.log_level': { label: 'Voice Log Level' },
+  'voice.pcm_buffer_seconds': { label: 'PCM Prefetch Buffer (sec)', help: 'Bounds ahead-of-time decoded audio (1–30s); does not truncate long tracks.' },
+  'voice.state_file': { label: 'Playback State File' },
+  'voice.driver': { label: 'Voice Driver', help: 'teamspeak uses Rust voice-service (TS3/TS6); discord pairs with docker-compose.discord.yml.' },
+  'voice.discord_token': { label: 'Discord Bot Token', help: 'Create a bot in Discord Developer Portal and enable Message Content Intent.' },
+  'voice.discord_guild_id': { label: 'Discord Guild (Server) ID', help: 'Optional; scopes commands & auto-join to a specific server.' },
+  'voice.discord_voice_channel_id': { label: 'Default Voice Channel ID', help: 'Auto-join on startup, or send !join in Discord text chat.' },
+  'voice.discord_text_channel_id': { label: 'Default Text Channel ID', help: 'Optional; defaults to replying in the channel where a command was sent.' },
+  'voice.discord_command_prefix': { label: 'Discord Command Prefix', help: 'e.g. ! for !play / !skip / !join / !leave (leave blank for prefix-less commands).' },
+}
+
+export function translateTheme(id: string, fallbackName: string, fallbackSummary: string) {
+  if (locale.value !== 'en-US') return { name: fallbackName, summary: fallbackSummary }
+  return THEME_EN[id] ?? { name: fallbackName, summary: fallbackSummary }
+}
+
+export function translateSkin(id: string, fallbackName: string, fallbackSummary: string) {
+  if (locale.value !== 'en-US') return { name: fallbackName, summary: fallbackSummary }
+  return SKIN_EN[id] ?? { name: fallbackName, summary: fallbackSummary }
+}
+
+export function translateLayout(id: string, fallbackName: string, fallbackShort: string, fallbackSummary: string) {
+  if (locale.value !== 'en-US') {
+    return { name: fallbackName, shortName: fallbackShort, summary: fallbackSummary }
+  }
+  return LAYOUT_EN[id] ?? { name: fallbackName, shortName: fallbackShort, summary: fallbackSummary }
+}

@@ -11,6 +11,9 @@ import {
   AlertCircle,
   Loader2
 } from 'lucide-vue-next'
+import { useI18n } from '../i18n'
+
+const { t, bi } = useI18n()
 
 const props = defineProps<{
   isVisible: boolean
@@ -107,18 +110,18 @@ function startStatusPolling() {
             }
           }
         } else {
-          userInfo.value = { uin: 'QQ用户' }
+          userInfo.value = { uin: bi('QQ用户', 'QQ User') }
         }
         
         loginStatus.value = 'success'
         emit('loginSuccess', userInfo.value)
       } else if (result.status === 'expired') {
         loginStatus.value = 'error'
-        errorMessage.value = '二维码已过期，请重新获取'
+        errorMessage.value = bi('二维码已过期，请重新获取', 'QR code expired. Please request a new one.')
         stopStatusPolling()
       } else if (result.status === 'error') {
         loginStatus.value = 'error'
-        errorMessage.value = result.message || '登录失败'
+        errorMessage.value = result.message || bi('登录失败', 'Login failed')
         stopStatusPolling()
       } else if (result.status === 'waiting') {
         // Continue polling
@@ -141,7 +144,7 @@ function stopStatusPolling() {
 // Login with cookie
 async function loginWithCookie() {
   if (!cookieInput.value.trim()) {
-    errorMessage.value = '请输入Cookie'
+    errorMessage.value = bi('请输入Cookie', 'Please enter a cookie')
     return
   }
   
@@ -210,7 +213,7 @@ onUnmounted(() => {
       <div class="flex items-center justify-between p-6 border-b border-gray-200">
         <h2 class="text-xl font-bold text-gray-900 flex items-center gap-2">
           <LogIn :size="24" class="text-blue-600" />
-          QQ音乐登录
+          {{ bi('QQ音乐登录', 'QQ Music Login') }}
         </h2>
         <button
           @click="closeModal"
@@ -235,7 +238,7 @@ onUnmounted(() => {
               ]"
             >
               <QrCode :size="16" class="inline mr-2" />
-              二维码登录
+              {{ bi('二维码登录', 'QR Code') }}
             </button>
             <button
               @click="loginMethod = 'cookie'"
@@ -247,7 +250,7 @@ onUnmounted(() => {
               ]"
             >
               <User :size="16" class="inline mr-2" />
-              Cookie登录
+              {{ bi('Cookie登录', 'Cookie') }}
             </button>
           </div>
         </div>
@@ -257,15 +260,15 @@ onUnmounted(() => {
           <!-- Success State -->
           <div v-if="loginStatus === 'success'" class="text-center py-8">
             <CheckCircle :size="64" class="text-green-500 mx-auto mb-4" />
-            <h3 class="text-lg font-semibold text-gray-900 mb-2">登录成功！</h3>
+            <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('登录成功！', 'Signed in!') }}</h3>
             <p class="text-gray-600 mb-4">
-              用户: {{ userInfo?.uin || 'Unknown' }}
+              {{ bi('用户: ', 'User: ') }}{{ userInfo?.uin || 'Unknown' }}
             </p>
             <button
               @click="closeModal"
               class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors"
             >
-              完成
+              {{ bi('完成', 'Done') }}
             </button>
           </div>
 
@@ -276,16 +279,16 @@ onUnmounted(() => {
             </div>
             
             <div v-if="loginStatus === 'qr_waiting'" class="mb-4">
-              <h3 class="text-lg font-semibold text-gray-900 mb-2">请扫描二维码</h3>
-              <p class="text-gray-600">使用QQ手机版扫描上方二维码</p>
+              <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('请扫描二维码', 'Scan QR Code') }}</h3>
+              <p class="text-gray-600">{{ bi('使用QQ手机版扫描上方二维码', 'Scan the QR code above with the mobile QQ app') }}</p>
             </div>
             
             <div v-else-if="loginStatus === 'qr_scanning'" class="mb-4">
               <h3 class="text-lg font-semibold text-blue-600 mb-2 flex items-center justify-center gap-2">
                 <Loader2 :size="20" class="animate-spin" />
-                扫描成功，请确认登录
+                {{ bi('扫描成功，请确认登录', 'Scanned — confirm on phone') }}
               </h3>
-              <p class="text-gray-600">请在手机上确认登录</p>
+              <p class="text-gray-600">{{ bi('请在手机上确认登录', 'Please confirm sign-in on your phone') }}</p>
             </div>
 
             <button
@@ -293,39 +296,39 @@ onUnmounted(() => {
               class="text-blue-600 hover:text-blue-700 text-sm font-medium flex items-center gap-1 mx-auto"
             >
               <RefreshCw :size="16" />
-              刷新二维码
+              {{ bi('刷新二维码', 'Refresh QR code') }}
             </button>
           </div>
 
           <!-- Initial State -->
           <div v-else-if="loginStatus === 'idle'" class="text-center py-8">
             <QrCode :size="64" class="text-gray-400 mx-auto mb-4" />
-            <h3 class="text-lg font-semibold text-gray-900 mb-2">二维码登录</h3>
-            <p class="text-gray-600 mb-6">扫描二维码快速登录QQ音乐</p>
+            <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('二维码登录', 'QR Code Login') }}</h3>
+            <p class="text-gray-600 mb-6">{{ bi('扫描二维码快速登录QQ音乐', 'Scan a QR code to sign in to QQ Music') }}</p>
             <button
               @click="startQRLogin"
               class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-medium transition-colors"
             >
-              获取二维码
+              {{ bi('获取二维码', 'Get QR Code') }}
             </button>
           </div>
 
           <!-- Loading State -->
           <div v-else-if="loginStatus === 'qr_loading'" class="text-center py-8">
             <Loader2 :size="48" class="text-blue-600 mx-auto mb-4 animate-spin" />
-            <h3 class="text-lg font-semibold text-gray-900 mb-2">正在获取二维码...</h3>
+            <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('正在获取二维码...', 'Generating QR code...') }}</h3>
           </div>
 
           <!-- Error State -->
           <div v-else-if="loginStatus === 'error'" class="text-center py-8">
             <AlertCircle :size="64" class="text-red-500 mx-auto mb-4" />
-            <h3 class="text-lg font-semibold text-gray-900 mb-2">登录失败</h3>
+            <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('登录失败', 'Login Failed') }}</h3>
             <p class="text-red-600 mb-6">{{ errorMessage }}</p>
             <button
               @click="startQRLogin"
               class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-medium transition-colors"
             >
-              重试
+              {{ t('common.retry') }}
             </button>
           </div>
         </div>
@@ -335,15 +338,15 @@ onUnmounted(() => {
           <!-- Success State -->
           <div v-if="loginStatus === 'success'" class="text-center py-8">
             <CheckCircle :size="64" class="text-green-500 mx-auto mb-4" />
-            <h3 class="text-lg font-semibold text-gray-900 mb-2">登录成功！</h3>
+            <h3 class="text-lg font-semibold text-gray-900 mb-2">{{ bi('登录成功！', 'Signed in!') }}</h3>
             <p class="text-gray-600 mb-4">
-              用户: {{ userInfo?.uin || 'Unknown' }}
+              {{ bi('用户: ', 'User: ') }}{{ userInfo?.uin || 'Unknown' }}
             </p>
             <button
               @click="closeModal"
               class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors"
             >
-              完成
+              {{ bi('完成', 'Done') }}
             </button>
           </div>
 
@@ -351,15 +354,15 @@ onUnmounted(() => {
           <div v-else>
             <div class="mb-4">
               <label class="block text-sm font-medium text-gray-700 mb-2">
-                QQ音乐 Cookie
+                {{ bi('QQ音乐 Cookie', 'QQ Music Cookie') }}
               </label>
               <textarea
                 v-model="cookieInput"
-                placeholder="请粘贴从浏览器获取的QQ音乐Cookie..."
+                :placeholder="bi('请粘贴从浏览器获取的QQ音乐Cookie...', 'Paste your QQ Music cookie copied from the browser...')"
                 class="w-full h-32 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none text-sm"
               ></textarea>
               <p class="text-xs text-gray-500 mt-2">
-                从浏览器开发者工具中复制QQ音乐的Cookie
+                {{ bi('从浏览器开发者工具中复制QQ音乐的Cookie', 'Copy the QQ Music cookie from browser developer tools') }}
               </p>
             </div>
 
@@ -374,7 +377,7 @@ onUnmounted(() => {
               class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white px-6 py-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
             >
               <Loader2 v-if="loginStatus === 'qr_loading'" :size="16" class="animate-spin" />
-              <span>{{ loginStatus === 'qr_loading' ? '登录中...' : '登录' }}</span>
+              <span>{{ loginStatus === 'qr_loading' ? bi('登录中...', 'Signing in...') : bi('登录', 'Sign In') }}</span>
             </button>
           </div>
         </div>

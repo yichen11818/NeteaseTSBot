@@ -8,6 +8,7 @@ import { loadAppBranding } from '../appConfig'
 import FloatingToast from '../components/FloatingToast.vue'
 import CookieView from './CookieView.vue'
 import AudioPreferencesPanel from '../components/AudioPreferencesPanel.vue'
+import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
 interface SettingField {
@@ -52,9 +53,11 @@ interface ManagedAsset {
 const GROUPS = [
   { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
+  { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、频道与 DAVE 加密', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 Discord 强制 DAVE 端到端加密），支持 !join / !leave 跟随频道。' },
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ 音乐与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
   { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '独立的默认请求音质', description: '使用内建接口。当前支持 M4A、MP3 128 与 MP3 320；请求音质不保证实际格式、完整歌曲或会员权限。' },
+  { id: 'music_universal', label: '通用音源', section: 'common', summary: 'yt-dlp、本地音频与直链策略', description: '配置本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 内网拦截策略，以及 yt-dlp 时长/歌单上限、代理和可选 Cookies。' },
   { id: 'audio', label: '输出音效', section: 'common', summary: '低音、混响、声像与立体声宽度', description: '调整机器人正在发送的音频效果，保存后对所有听众立即生效。' },
   { id: 'music', label: 'B 站与缓存', section: 'common', summary: '点播时长与下载限制', description: '配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
@@ -104,6 +107,24 @@ const GROUP_ALIASES: Record<string, string> = {
   setup: 'teamspeak',
   description: 'teamspeak',
   voice: 'backend',
+}
+
+const { isEn, bi } = useI18n()
+function groupText(group: (typeof GROUPS)[number]) {
+  if (!isEn.value) return group
+  const en = SETTINGS_GROUP_EN[group.id]
+  return en ? { ...group, ...en } : group
+}
+function fieldLabel(field: SettingField): string {
+  if (!isEn.value) return field.label
+  return SETTINGS_FIELD_EN[field.key]?.label || field.label
+}
+function fieldHelp(field: SettingField): string {
+  if (isEn.value) {
+    const enHelp = SETTINGS_FIELD_EN[field.key]?.help
+    if (enHelp) return enHelp
+  }
+  return field.help || FIELD_HELP[field.key] || ''
 }
 
 const router = useRouter()
@@ -312,25 +333,25 @@ onBeforeUnmount(() => {
       <div class="min-w-0">
         <h1 class="text-xl font-bold text-gray-900 flex items-center gap-2">
           <ServerCog :size="22" class="text-blue-600" />
-          设置
+          {{ bi('设置', 'Settings') }}
         </h1>
-        <p class="text-sm text-gray-500 mt-1">按用途管理机器人、音乐账号和运行参数</p>
+        <p class="text-sm text-gray-500 mt-1">{{ bi('按用途管理机器人、音乐账号和运行参数', 'Manage voice drivers, music sources, and runtime configuration') }}</p>
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
         <template v-if="activeGroup !== 'authorization'">
           <button class="btn-secondary settings-header-action" type="button" :disabled="loading || saving || applying" @click="saveConfig">
             <Save :size="17" />
-            {{ saving ? '正在保存' : '保存配置' }}
+            {{ saving ? bi('正在保存', 'Saving...') : bi('保存配置', 'Save Draft') }}
           </button>
           <button class="btn-primary settings-header-action" type="button" :disabled="loading || saving || applying" @click="applyConfig">
             <RefreshCw :size="17" :class="applying ? 'animate-spin' : ''" />
-            {{ applying ? '正在应用' : '应用配置' }}
+            {{ applying ? bi('正在应用', 'Applying...') : bi('应用配置', 'Apply Config') }}
           </button>
         </template>
-        <RouterLink v-if="!DEMO_MODE" to="/change-password" class="p-2 text-gray-500 hover:text-blue-600" title="修改管理员密码">
+        <RouterLink v-if="!DEMO_MODE" to="/change-password" class="p-2 text-gray-500 hover:text-blue-600" :title="bi('修改管理员密码', 'Change admin password')">
           <KeyRound :size="19" />
         </RouterLink>
-        <button v-if="!DEMO_MODE" class="p-2 text-gray-500 hover:text-red-600" title="退出管理员登录" @click="signOut">
+        <button v-if="!DEMO_MODE" class="p-2 text-gray-500 hover:text-red-600" :title="bi('退出管理员登录', 'Sign out')" @click="signOut">
           <LogOut :size="19" />
         </button>
       </div>
@@ -339,7 +360,7 @@ onBeforeUnmount(() => {
     <div class="flex-1 min-h-0 flex flex-col md:flex-row">
       <nav class="theme-settings-nav bg-white border-b md:border-b-0 md:border-r border-gray-200 md:w-56 p-3 overflow-x-auto md:overflow-y-auto flex md:block gap-1">
         <div v-for="section in NAV_SECTIONS" :key="section.id" class="contents md:block md:mb-4">
-          <p class="hidden md:block px-3 pt-2 pb-2 text-xs font-semibold text-gray-400">{{ section.label }}</p>
+          <p class="hidden md:block px-3 pt-2 pb-2 text-xs font-semibold text-gray-400">{{ section.id === 'common' ? bi('常用设置', 'General') : bi('高级设置', 'Advanced') }}</p>
           <button
             v-for="group in section.groups"
             :key="group.id"
@@ -348,23 +369,23 @@ onBeforeUnmount(() => {
             :class="['whitespace-nowrap w-auto md:w-full text-left px-3 py-2.5 rounded-md text-sm font-medium transition-colors', activeGroup === group.id ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-100']"
             @click="selectGroup(group.id)"
           >
-            <span class="block">{{ group.label }}</span>
-            <span class="hidden md:block mt-1 text-xs font-normal opacity-70">{{ group.summary }}</span>
+            <span class="block">{{ groupText(group).label }}</span>
+            <span class="hidden md:block mt-1 text-xs font-normal opacity-70">{{ groupText(group).summary }}</span>
           </button>
         </div>
       </nav>
 
       <main class="theme-settings-workspace flex-1 overflow-y-auto px-4 md:px-8 py-6 pb-8">
         <div class="max-w-3xl mx-auto">
-          <div v-if="loading" class="py-20 text-center text-gray-500">正在加载配置...</div>
+          <div v-if="loading" class="py-20 text-center text-gray-500">{{ bi('正在加载配置...', 'Loading settings...') }}</div>
           <template v-else-if="payload">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <h2 class="text-lg font-semibold text-gray-900">{{ activeCategory.label }}</h2>
-              <span v-if="activeNeedsVoiceRestart" class="theme-settings-restart text-xs px-2 py-1 rounded bg-amber-50 text-amber-700 border border-amber-200">应用时自动重启 Voice</span>
+              <h2 class="text-lg font-semibold text-gray-900">{{ groupText(activeCategory).label }}</h2>
+              <span v-if="activeNeedsVoiceRestart" class="theme-settings-restart text-xs px-2 py-1 rounded bg-amber-50 text-amber-700 border border-amber-200">{{ bi('应用时自动重启 Voice', 'Auto-restarts Voice on apply') }}</span>
             </div>
-            <p class="mb-6 text-sm leading-6 text-gray-500">{{ activeCategory.description }}</p>
+            <p class="mb-6 text-sm leading-6 text-gray-500">{{ groupText(activeCategory).description }}</p>
 
-            <p v-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。</p>
+            <p v-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
             <AudioPreferencesPanel v-else-if="activeGroup === 'audio'" />
 
@@ -401,14 +422,14 @@ onBeforeUnmount(() => {
             <section v-if="activeFields.length" class="theme-settings-panel bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
               <div v-for="field in activeFields" :key="field.key" class="p-4 md:p-5 grid md:grid-cols-[240px_minmax(0,1fr)] gap-2 md:gap-6 items-center">
                 <div>
-                  <label :for="field.key" class="text-sm font-medium text-gray-800">{{ field.label }}</label>
-                  <p v-if="field.help || FIELD_HELP[field.key]" class="text-xs leading-5 text-gray-500 mt-1">{{ field.help || FIELD_HELP[field.key] }}</p>
-                  <p v-if="field.sensitive && field.configured" class="text-xs text-green-600 mt-1 flex items-center gap-1"><Check :size="12" /> 已配置</p>
+                  <label :for="field.key" class="text-sm font-medium text-gray-800">{{ fieldLabel(field) }}</label>
+                  <p v-if="fieldHelp(field)" class="text-xs leading-5 text-gray-500 mt-1">{{ fieldHelp(field) }}</p>
+                  <p v-if="field.sensitive && field.configured" class="text-xs text-green-600 mt-1 flex items-center gap-1"><Check :size="12" /> {{ bi('已配置', 'Configured') }}</p>
                 </div>
 
                 <label v-if="field.type === 'boolean'" class="inline-flex items-center gap-3 cursor-pointer">
                   <input v-model="draft[field.key]" type="checkbox" class="w-4 h-4 accent-blue-600" />
-                  <span class="text-sm text-gray-600">{{ draft[field.key] ? '启用' : '停用' }}</span>
+                  <span class="text-sm text-gray-600">{{ draft[field.key] ? bi('启用', 'Enabled') : bi('停用', 'Disabled') }}</span>
                 </label>
 
                 <select v-else-if="field.type === 'select'" :id="field.key" v-model="draft[field.key]" class="input-field w-full">
@@ -423,17 +444,17 @@ onBeforeUnmount(() => {
                       :id="field.key"
                       v-model="draft[field.key]"
                       :type="revealed[field.key] ? 'text' : 'password'"
-                      :placeholder="field.configured ? '留空表示保持当前值' : '尚未配置'"
+                      :placeholder="field.configured ? bi('留空表示保持当前值', 'Leave blank to keep current value') : bi('尚未配置', 'Not configured')"
                       autocomplete="new-password"
                       :disabled="DEMO_MODE"
                       class="input-field w-full pr-10 font-mono text-sm"
                     />
-                    <button type="button" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700" :title="revealed[field.key] ? '隐藏' : '显示'" @click="revealed[field.key] = !revealed[field.key]">
+                    <button type="button" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700" :title="revealed[field.key] ? bi('隐藏', 'Hide') : bi('显示', 'Show')" @click="revealed[field.key] = !revealed[field.key]">
                       <EyeOff v-if="revealed[field.key]" :size="17" />
                       <Eye v-else :size="17" />
                     </button>
                   </div>
-                  <button v-if="field.configured" type="button" class="px-3 text-sm text-red-600 hover:bg-red-50 rounded-md" @click="clearSecret(field)">清除</button>
+                  <button v-if="field.configured" type="button" class="px-3 text-sm text-red-600 hover:bg-red-50 rounded-md" @click="clearSecret(field)">{{ bi('清除', 'Clear') }}</button>
                 </div>
 
                 <input
@@ -449,7 +470,7 @@ onBeforeUnmount(() => {
             </section>
 
             <section v-if="activeGroup === 'backend'" class="mt-6 border-t border-gray-200 pt-5">
-              <h3 class="text-sm font-semibold text-gray-800 mb-3">启动配置（只读）</h3>
+              <h3 class="text-sm font-semibold text-gray-800 mb-3">{{ bi('启动配置（只读）', 'Bootstrap Configuration (Read-Only)') }}</h3>
               <dl class="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
                 <div v-for="(value, key) in payload.bootstrap" :key="key" class="min-w-0">
                   <dt class="text-gray-500">{{ key }}</dt>

@@ -1,15 +1,20 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
+import { useI18n } from '../i18n'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   size?: number
   text?: string
   fullScreen?: boolean
 }>(), {
   size: 32,
-  text: 'Loading...',
+  text: undefined,
   fullScreen: false
 })
+
+const { t } = useI18n()
+const displayText = computed(() => (props.text === undefined ? t('common.loading') : props.text))
 </script>
 
 <template>
@@ -21,8 +26,8 @@ withDefaults(defineProps<{
       class="animate-spin text-blue-600 mb-3" 
       :size="size"
     />
-    <div v-if="text" class="text-gray-500 text-sm font-medium">
-      {{ text }}
+    <div v-if="displayText" class="text-gray-500 text-sm font-medium">
+      {{ displayText }}
     </div>
   </div>
 </template>

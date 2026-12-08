@@ -24,6 +24,8 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
+import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
+import { useI18n } from '../i18n'
 import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { buildNeteaseQueuePayload } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
@@ -40,7 +42,19 @@ const hotSearches = ref<any[]>([])
 const showSuggestions = ref(false)
 const isSearchFocused = ref(false)
 const defaultKeyword = ref('')
-const selectedPlatform = ref<'netease' | 'qqmusic' | 'bilibili'>('netease')
+const { t, bi } = useI18n()
+const selectedPlatform = ref<'netease' | 'qqmusic' | 'bilibili' | 'ytdlp' | 'url' | 'local'>('netease')
+const isUniversalPlatform = () => selectedPlatform.value === 'ytdlp' || selectedPlatform.value === 'url' || selectedPlatform.value === 'local'
+function onUniversalStatus(msg: string) {
+  status.value = msg
+  error.value = ''
+  setTimeout(() => {
+    if (status.value === msg) status.value = ''
+  }, 3500)
+}
+function onUniversalError(msg: string) {
+  showActionError(msg)
+}
 const qqMusicConfigured = ref(false)
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 
@@ -265,7 +279,7 @@ async function runEnqueue(song: any, playNow: boolean, allPages = false) {
     if (selectedPlatform.value === 'bilibili') {
       const videoId = getBilibiliVideoId(song)
       if (!videoId) {
-        throw new Error('未找到 B 站视频 ID')
+        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
       }
       // Multi-page search hits report the summed duration; queue page 1 so the
       // backend resolves the per-page duration instead. "All pages" must use
@@ -283,7 +297,9 @@ async function runEnqueue(song: any, playNow: boolean, allPages = false) {
         cover_url: getSongArtwork(song),
         duration_ms: getSongDurationMs(song),
       })
-      status.value = allPages ? `已加入 ${res.count} 个分集` : `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
+      status.value = allPages
+        ? bi(`已加入 ${res.count} 个分集`, `Queued ${res.count} parts`)
+        : bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
     } else if (selectedPlatform.value === 'qqmusic') {
       const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/qqmusic', {
         song_mid: String(song.mid || song.songmid),
@@ -294,12 +310,12 @@ async function runEnqueue(song: any, playNow: boolean, allPages = false) {
         album_mid: String(song.album?.mid || song.albummid || ""),
         duration_ms: getSongDurationMs(song),
       })
-      status.value = `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
+      status.value = bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
     } else {
       const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/netease', {
         ...buildNeteaseQueuePayload(song, playNow),
       })
-      status.value = `已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`
+      status.value = bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
     }
     
     // Clear status after 3 seconds
@@ -308,7 +324,7 @@ async function runEnqueue(song: any, playNow: boolean, allPages = false) {
     }, 3000)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(playNow ? `点歌失败: ${msg}` : `添加到队列失败: ${msg}`)
+    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
@@ -326,15 +342,15 @@ function seasonOf(song: any) {
 
 function collectionBadgeLabel(song: any): string {
   const season = seasonOf(song)
-  if (season) return season.count > 0 ? `合集 ${season.count} 集` : '合集'
+  if (season) return season.count > 0 ? bi(`合集 ${season.count} 集`, `Series · ${season.count}`) : bi('合集', 'Series')
   const pages = Number(song?.page_count || 0)
   return pages > 1 ? `${pages}P` : ''
 }
 
 function collectionBadgeTitle(song: any): string {
   const season = seasonOf(song)
-  if (season) return season.title ? `加入合集「${season.title}」` : '加入该视频所在合集'
-  return '加入全部分P'
+  if (season) return season.title ? bi(`加入合集「${season.title}」`, `Queue series "${season.title}"`) : bi('加入该视频所在合集', 'Queue entire series')
+  return bi('加入全部分P', 'Queue all parts')
 }
 
 async function resolveBilibiliCollection() {
@@ -348,7 +364,10 @@ async function resolveBilibiliCollection() {
       `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`
     )
     collectionPreview.value = res
-    collectionStatus.value = `已识别${res.kind === 'fav' ? '收藏夹' : '合集'}「${res.title}」，共 ${res.total} 个视频`
+    collectionStatus.value = bi(
+      `已识别${res.kind === 'fav' ? '收藏夹' : '合集'}「${res.title}」，共 ${res.total} 个视频`,
+      `Resolved ${res.kind === 'fav' ? 'folder' : 'collection'} "${res.title}" (${res.total} videos)`,
+    )
   } catch (e: any) {
     collectionStatus.value = String(e?.message ?? e)
   } finally {
@@ -373,17 +392,17 @@ async function enqueueBilibiliCollection() {
         play_now: false,
         cover_url: '',
       })
-      status.value = `已加入 ${res.count} 个分P`
-      collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+      status.value = bi(`已加入 ${res.count} 个分P`, `Queued ${res.count} parts`)
+      collectionStatus.value = bi(`已入队 #${res.id} 起共 ${res.count} 条`, `Queued ${res.count} items starting at #${res.id}`)
       setTimeout(() => {
         status.value = ''
       }, 4000)
       return
     }
     const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
-    const suffix = res.truncated ? '，已按上限截断' : ''
-    status.value = `已加入 ${res.count} 个视频（${res.title}${suffix}）`
-    collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+    const suffix = res.truncated ? bi('，已按上限截断', ', truncated to limit') : ''
+    status.value = bi(`已加入 ${res.count} 个视频（${res.title}${suffix}）`, `Queued ${res.count} videos (${res.title}${suffix})`)
+    collectionStatus.value = bi(`已入队 #${res.id} 起共 ${res.count} 条`, `Queued ${res.count} items starting at #${res.id}`)
     setTimeout(() => {
       status.value = ''
     }, 4000)
@@ -439,7 +458,7 @@ async function openPagePicker(song: any, playNow = false) {
     if (pagePicker.value) pagePicker.value.pages = res?.pages || []
   } catch (e: any) {
     pagePicker.value = null
-    showActionError(`读取分P失败: ${String(e?.message ?? e)}`)
+    showActionError(bi(`读取分P失败: ${String(e?.message ?? e)}`, `Failed to load parts: ${String(e?.message ?? e)}`))
   } finally {
     pagePickerLoading.value = false
   }
@@ -459,12 +478,12 @@ async function queuePickedPage(page: any) {
       cover_url: picker.cover,
       duration_ms: page.duration_ms,
     })
-    status.value = picker.playNow ? `正在播放 P${page.page}` : `已加入 P${page.page}`
+    status.value = picker.playNow ? bi(`正在播放 P${page.page}`, `Now playing P${page.page}`) : bi(`已加入 P${page.page}`, `Queued P${page.page}`)
     setTimeout(() => {
       status.value = ''
     }, 3000)
   } catch (e: any) {
-    showActionError(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`)
+    showActionError(bi(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`, `Failed to queue P${page.page}: ${String(e?.message ?? e)}`))
   }
 }
 
@@ -481,13 +500,13 @@ async function queueAllPickedPages() {
       play_now: false,
       cover_url: picker.cover,
     })
-    status.value = `已加入 ${res.count} 个分P`
+    status.value = bi(`已加入 ${res.count} 个分P`, `Queued ${res.count} parts`)
     pagePicker.value = null
     setTimeout(() => {
       status.value = ''
     }, 3000)
   } catch (e: any) {
-    showActionError(`批量加入失败: ${String(e?.message ?? e)}`)
+    showActionError(bi(`批量加入失败: ${String(e?.message ?? e)}`, `Failed to queue all parts: ${String(e?.message ?? e)}`))
   }
 }
 
@@ -504,12 +523,12 @@ async function enqueueWholeBilibiliVideo(song: any) {
       url: `https://www.bilibili.com/video/${videoId}`,
       limit: 100,
     })
-    status.value = `已加入合集「${res.title}」共 ${res.count} 个视频`
+    status.value = bi(`已加入合集「${res.title}」共 ${res.count} 个视频`, `Queued collection "${res.title}" (${res.count} videos)`)
     setTimeout(() => {
       status.value = ''
     }, 4000)
   } catch (e: any) {
-    showActionError(`加入整部失败: ${String(e?.message ?? e)}`)
+    showActionError(bi(`加入整部失败: ${String(e?.message ?? e)}`, `Failed to queue collection: ${String(e?.message ?? e)}`))
   }
 }
 
@@ -652,6 +671,19 @@ function getBilibiliMetric(song: any, key: 'likes' | 'favorites' | 'coins'): num
 
 function formatCompactCount(value: number | null): string {
   if (value === null) return '--'
+  if (bi('zh', 'en') === 'en') {
+    if (value < 1000) return String(value)
+    if (value < 1_000_000) {
+      const formatted = (value / 1000).toFixed(value >= 100_000 ? 0 : 1)
+      return `${formatted.replace(/\.0$/, '')}K`
+    }
+    if (value < 1_000_000_000) {
+      const formatted = (value / 1_000_000).toFixed(value >= 100_000_000 ? 0 : 1)
+      return `${formatted.replace(/\.0$/, '')}M`
+    }
+    const formatted = (value / 1_000_000_000).toFixed(value >= 10_000_000_000 ? 0 : 1)
+    return `${formatted.replace(/\.0$/, '')}B`
+  }
   if (value < 10000) return String(value)
   if (value < 100000000) {
     const formatted = (value / 10000).toFixed(value >= 100000 ? 0 : 1)
@@ -681,12 +713,12 @@ function formatSongDuration(song: any): string {
 
 function getSearchPlaceholder(): string {
   if (selectedPlatform.value === 'bilibili') {
-    return '搜索B站视频、UP主或关键词...'
+    return t('search.placeholderBili')
   }
   if (selectedPlatform.value === 'qqmusic') {
-    return '搜索QQ音乐歌曲、歌手或专辑...'
+    return t('search.placeholderQQ')
   }
-  return defaultKeyword.value ? `试试搜索: ${defaultKeyword.value}` : '搜索歌曲、艺术家或专辑...'
+  return defaultKeyword.value ? t('search.placeholderNeteaseDefault', { keyword: defaultKeyword.value }) : t('search.placeholderNetease')
 }
 
 function handleKeyPress(event: KeyboardEvent) {
@@ -736,14 +768,14 @@ onMounted(() => {
     <div class="bg-white/80 backdrop-blur-md border-b border-gray-200 px-6 py-4 sticky top-0 z-30 shadow-sm transition-all duration-300">
       <h1 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-2">
         <Search :size="28" class="text-blue-600" />
-        搜索媒体
+        {{ t('search.title') }}
       </h1>
       
       <!-- Platform selector -->
-      <div class="mb-4 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-medium text-gray-700">媒体平台:</span>
-          <div class="flex bg-gray-100 rounded-lg p-1">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm font-medium text-gray-700">{{ t('search.platformLabel') }}</span>
+          <div class="flex flex-wrap bg-gray-100 rounded-lg p-1 gap-0.5">
             <button
               @click="selectedPlatform = 'netease'"
               :class="[
@@ -753,7 +785,7 @@ onMounted(() => {
                   : 'text-gray-600 hover:text-gray-900'
               ]"
             >
-              网易云音乐
+              {{ t('source.netease') }}
             </button>
             <button
               @click="selectedPlatform = 'qqmusic'"
@@ -764,7 +796,7 @@ onMounted(() => {
                   : 'text-gray-600 hover:text-gray-900'
               ]"
             >
-              QQ音乐
+              {{ t('source.qqmusic') }}
             </button>
             <button
               @click="selectedPlatform = 'bilibili'"
@@ -775,7 +807,40 @@ onMounted(() => {
                   : 'text-gray-600 hover:text-gray-900'
               ]"
             >
-              B站视频
+              {{ t('source.bilibili') }}
+            </button>
+            <button
+              @click="selectedPlatform = 'ytdlp'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'ytdlp' 
+                  ? 'bg-white text-blue-600 shadow-sm' 
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.ytdlp') }}
+            </button>
+            <button
+              @click="selectedPlatform = 'url'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'url' 
+                  ? 'bg-white text-blue-600 shadow-sm' 
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.url') }}
+            </button>
+            <button
+              @click="selectedPlatform = 'local'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'local' 
+                  ? 'bg-white text-blue-600 shadow-sm' 
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.local') }}
             </button>
           </div>
         </div>
@@ -792,7 +857,7 @@ onMounted(() => {
             ]"
           >
             <Library :size="16" />
-            导入收藏夹/合集
+            {{ t('search.importCollection') }}
           </button>
         </div>
 
@@ -800,7 +865,7 @@ onMounted(() => {
         <div v-if="selectedPlatform === 'qqmusic'" class="flex items-center gap-2">
           <div v-if="qqMusicConfigured" class="flex items-center gap-2 text-sm text-green-600">
             <User :size="16" />
-            <span>已配置</span>
+            <span>{{ t('search.configured') }}</span>
           </div>
           <a
             v-else
@@ -808,18 +873,18 @@ onMounted(() => {
             class="flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
           >
             <Settings :size="16" />
-            配置QQ音乐
+            {{ t('search.configureQQ') }}
           </a>
         </div>
       </div>
       
       <!-- Search bar -->
-      <div class="relative max-w-2xl">
+      <div v-if="!isUniversalPlatform()" class="relative max-w-2xl">
         <div class="relative group">
           <Search :size="20" class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" />
           <input
             v-model="keywords"
-            aria-label="搜索关键词"
+            :aria-label="t('search.ariaInput')"
             type="text"
             :placeholder="getSearchPlaceholder()"
             class="w-full pl-10 pr-24 py-3 bg-gray-100/50 border border-gray-200 rounded-xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-500 outline-none transition-all duration-200 placeholder-gray-400 text-sm font-medium"
@@ -834,7 +899,7 @@ onMounted(() => {
             class="absolute right-2 top-1/2 transform -translate-y-1/2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
           >
             <Loader2 v-if="loading" :size="16" class="animate-spin" />
-            <span v-else>搜索</span>
+            <span v-else>{{ t('search.button') }}</span>
           </button>
         </div>
         
@@ -846,7 +911,7 @@ onMounted(() => {
           >
             <!-- Search suggestions -->
             <div v-if="showSuggestions && suggestions.length > 0">
-              <div class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">搜索建议</div>
+              <div class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">{{ bi('搜索建议', 'Suggestions') }}</div>
               <div
                 v-for="suggestion in suggestions"
                 :key="suggestion"
@@ -861,13 +926,13 @@ onMounted(() => {
             <!-- Search history -->
             <div v-if="!keywords.trim() && searchHistory.length > 0">
               <div class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide flex items-center justify-between">
-                <span>搜索历史</span>
+                <span>{{ bi('搜索历史', 'Recent Searches') }}</span>
                 <button 
                   @click="clearSearchHistory"
                   class="text-gray-400 hover:text-red-500 transition-colors"
-                  title="清除历史"
+                  :title="bi('清除历史', 'Clear history')"
                 >
-                  <span class="text-xs">清除</span>
+                  <span class="text-xs">{{ bi('清除', 'Clear') }}</span>
                 </button>
               </div>
               <div
@@ -885,21 +950,33 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Universal Source Content (yt-dlp / Direct URL / Local Library) -->
+    <div v-if="selectedPlatform === 'ytdlp' || selectedPlatform === 'url' || selectedPlatform === 'local'" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
+      <div v-if="status" class="mx-6 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+        {{ status }}
+      </div>
+      <UniversalSourcePanel
+        :mode="selectedPlatform"
+        @status="onUniversalStatus"
+        @error="onUniversalError"
+      />
+    </div>
+
     <!-- Content -->
-    <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
+    <div v-else class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
       <!-- Bilibili favourite folder / UGC season import (collapsed by default) -->
       <div
         v-if="showImportPanel && selectedPlatform === 'bilibili'"
         class="mb-4 rounded-xl border border-gray-200 bg-white p-4"
       >
         <div class="flex items-center gap-2 mb-2">
-          <h3 class="text-sm font-bold text-gray-900">导入收藏夹 / 合集</h3>
-          <span class="text-[11px] text-gray-400">list/ml · favlist · collectiondetail · 合集内任意视频</span>
+          <h3 class="text-sm font-bold text-gray-900">{{ bi('导入收藏夹 / 合集', 'Import Collection / Folder') }}</h3>
+          <span class="text-[11px] text-gray-400">{{ bi('list/ml · favlist · collectiondetail · 合集内任意视频', 'list/ml · favlist · collectiondetail · any video in a collection') }}</span>
           <button
             @click="showImportPanel = false"
             class="ml-auto text-xs text-gray-400 hover:text-gray-600"
           >
-            收起
+            {{ bi('收起', 'Collapse') }}
           </button>
         </div>
 
@@ -907,8 +984,8 @@ onMounted(() => {
           <input
             v-model="collectionUrl"
             type="text"
-            aria-label="B站收藏夹或合集链接"
-            placeholder="粘贴收藏夹 / 合集 / 合集内视频链接"
+            :aria-label="bi('B站收藏夹或合集链接', 'Bilibili folder or collection URL')"
+            :placeholder="bi('粘贴收藏夹 / 合集 / 合集内视频链接', 'Paste a folder, collection, or video URL')"
             class="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:bg-white focus:border-[#fb7299] transition-all"
             @keypress.enter="resolveBilibiliCollection"
           />
@@ -919,7 +996,7 @@ onMounted(() => {
               class="px-3 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
             >
               <Loader2 v-if="collectionBusy" :size="14" class="animate-spin" />
-              <span v-else>识别</span>
+              <span v-else>{{ bi('识别', 'Resolve') }}</span>
             </button>
             <button
               @click="enqueueBilibiliCollection"
@@ -927,7 +1004,7 @@ onMounted(() => {
               class="px-3 py-2 bg-[#fb7299] hover:bg-[#e45f87] text-white rounded-lg text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
             >
               <ListPlus :size="14" />
-              全部加入
+              {{ bi('全部加入', 'Queue All') }}
             </button>
           </div>
         </div>
@@ -953,7 +1030,7 @@ onMounted(() => {
 
       <!-- Status messages -->
       <div v-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
-        <div class="font-medium">搜索失败</div>
+        <div class="font-medium">{{ bi('搜索失败', 'Search failed') }}</div>
         <div class="text-sm opacity-90 border-l border-red-200 pl-3">{{ error }}</div>
       </div>
       
@@ -963,16 +1040,16 @@ onMounted(() => {
       
       <!-- Loading state -->
       <div v-if="loading" class="h-64 flex items-center justify-center">
-         <LoadingSpinner :size="40" text="正在搜索..." />
+         <LoadingSpinner :size="40" :text="bi('正在搜索...', 'Searching...')" />
       </div>
       
       <!-- Empty state -->
       <EmptyState
         v-else-if="!songs.length && !error && keywords && !loading"
         :icon="Music"
-        title="未找到相关内容"
-        description="尝试使用不同的关键词重新搜索"
-        action-text="清除搜索条件"
+        :title="bi('未找到相关内容', 'No results found')"
+        :description="bi('尝试使用不同的关键词重新搜索', 'Try searching with different keywords')"
+        :action-text="bi('清除搜索条件', 'Clear search')"
         @action="keywords = ''"
       />
       
@@ -982,15 +1059,15 @@ onMounted(() => {
            <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4 text-blue-500">
              <Search :size="32" />
            </div>
-           <h2 class="text-lg font-bold text-gray-900">开始搜索内容</h2>
-           <p class="text-gray-500 text-sm mt-1">点歌、找视频、直接播放</p>
+           <h2 class="text-lg font-bold text-gray-900">{{ bi('开始搜索内容', 'Start Searching') }}</h2>
+           <p class="text-gray-500 text-sm mt-1">{{ bi('点歌、找视频、直接播放', 'Request songs, find videos, and play right away') }}</p>
         </div>
         
         <!-- Hot searches -->
         <div v-if="selectedPlatform === 'netease' && hotSearches.length > 0">
           <h3 class="text-sm font-bold text-gray-900 uppercase tracking-wider mb-4 flex items-center gap-2">
             <span class="w-1 h-4 bg-red-500 rounded-full"></span>
-            热门搜索
+            {{ bi('热门搜索', 'Trending Searches') }}
           </h3>
           <div class="flex flex-wrap gap-2">
             <button
@@ -1009,7 +1086,7 @@ onMounted(() => {
       <!-- Search results -->
       <div v-else class="max-w-6xl mx-auto space-y-4 fade-in">
         <div class="flex items-center justify-between px-1">
-          <h3 class="text-lg font-bold text-gray-900">搜索结果</h3>
+          <h3 class="text-lg font-bold text-gray-900">{{ bi('搜索结果', 'Search Results') }}</h3>
           <span class="text-sm text-gray-500 bg-gray-100 px-2 py-1 rounded-md font-mono">
             {{ songs.length }} results
           </span>
@@ -1089,15 +1166,15 @@ onMounted(() => {
 
               <!-- Metrics -->
               <div class="flex items-center gap-4 text-[11px] text-gray-400 mb-5 border-t border-gray-50 pt-3">
-                <div class="flex items-center gap-1.5 hover:text-[#fb7299] transition-colors" title="点赞">
+                <div class="flex items-center gap-1.5 hover:text-[#fb7299] transition-colors" :title="bi('点赞', 'Likes')">
                   <ThumbsUp :size="12" />
                   <span>{{ formatCompactCount(getBilibiliMetric(song, 'likes')) }}</span>
                 </div>
-                <div class="flex items-center gap-1.5 hover:text-yellow-500 transition-colors" title="收藏">
+                <div class="flex items-center gap-1.5 hover:text-yellow-500 transition-colors" :title="bi('收藏', 'Favorites')">
                   <Star :size="12" />
                   <span>{{ formatCompactCount(getBilibiliMetric(song, 'favorites')) }}</span>
                 </div>
-                <div class="flex items-center gap-1.5 hover:text-blue-400 transition-colors" title="投币">
+                <div class="flex items-center gap-1.5 hover:text-blue-400 transition-colors" :title="bi('投币', 'Coins')">
                   <Coins :size="12" />
                   <span>{{ formatCompactCount(getBilibiliMetric(song, 'coins')) }}</span>
                 </div>
@@ -1110,14 +1187,14 @@ onMounted(() => {
                   class="flex-1 bg-gray-900 hover:bg-[#fb7299] text-white py-2.5 rounded-xl text-xs font-bold transition-all duration-300 flex items-center justify-center gap-2 shadow-sm active:scale-95"
                 >
                   <Play :size="14" fill="currentColor" />
-                  立即播放
+                  {{ bi('立即播放', 'Play Now') }}
                 </button>
                 
                 <div class="flex gap-2">
                   <button
                     @click="enqueue(song, false)"
                     class="p-2.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
-                    title="添加到队列"
+                    :title="bi('添加到队列', 'Add to queue')"
                   >
                     <Plus :size="18" />
                   </button>
@@ -1129,7 +1206,7 @@ onMounted(() => {
                     rel="noreferrer noopener"
                     @click.stop
                     class="p-2.5 text-gray-500 hover:text-[#fb7299] hover:bg-pink-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
-                    title="查看原视频"
+                    :title="bi('查看原视频', 'Open original video')"
                   >
                     <ExternalLink :size="18" />
                   </a>
@@ -1142,7 +1219,7 @@ onMounted(() => {
                         ? 'bg-pink-50 text-pink-600 border-pink-100'
                         : 'text-gray-500 hover:text-pink-600 hover:bg-pink-50'
                     ]"
-                    :title="isLocalFav(song) ? '取消本地收藏' : '本地收藏'"
+                    :title="isLocalFav(song) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                   >
                     <Heart :size="18" :fill="isLocalFav(song) ? 'currentColor' : 'none'" />
                   </button>
@@ -1157,10 +1234,10 @@ onMounted(() => {
             <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
               <tr>
                 <th class="px-3 md:px-6 py-4 font-medium w-16">#</th>
-                <th class="px-3 md:px-6 py-4 font-medium">标题</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden md:table-cell">歌手</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden lg:table-cell">专辑</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24 text-right">时长</th>
+                <th class="px-3 md:px-6 py-4 font-medium">{{ bi('标题', 'Title') }}</th>
+                <th class="px-3 md:px-6 py-4 font-medium hidden md:table-cell">{{ bi('歌手', 'Artist') }}</th>
+                <th class="px-3 md:px-6 py-4 font-medium hidden lg:table-cell">{{ bi('专辑', 'Album') }}</th>
+                <th class="px-3 md:px-6 py-4 font-medium w-24 text-right">{{ bi('时长', 'Duration') }}</th>
                 <th class="px-3 md:px-6 py-4 font-medium w-24"></th>
               </tr>
             </thead>
@@ -1223,7 +1300,7 @@ onMounted(() => {
                       rel="noreferrer noopener"
                       @click.stop
                       class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="打开原页"
+                      :title="bi('打开原页', 'Open original page')"
                     >
                       <ExternalLink :size="18" />
                     </a>
@@ -1231,7 +1308,7 @@ onMounted(() => {
                     <button
                       @click="enqueue(song, false)"
                       class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="添加到队列"
+                      :title="bi('添加到队列', 'Add to queue')"
                     >
                       <Plus :size="18" />
                     </button>
@@ -1244,7 +1321,7 @@ onMounted(() => {
                           ? 'text-pink-600 bg-pink-50 hover:bg-pink-100'
                           : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'
                       ]"
-                      :title="isLocalFav(song) ? '取消本地收藏' : '本地收藏'"
+                      :title="isLocalFav(song) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                     >
                       <Heart :size="18" :fill="isLocalFav(song) ? 'currentColor' : 'none'" />
                     </button>
@@ -1263,14 +1340,14 @@ onMounted(() => {
             class="px-6 py-3 bg-white border border-gray-200 rounded-xl text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all duration-200 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             <Loader2 v-if="loadingMore" :size="16" class="animate-spin" />
-            <span>{{ loadingMore ? '加载中...' : '加载更多' }}</span>
+            <span>{{ loadingMore ? t('common.loading') : bi('加载更多', 'Load more') }}</span>
           </button>
         </div>
         
         <!-- Results info -->
         <div v-if="songs.length > 0" class="mt-4 text-center text-sm text-gray-500">
-          已显示 {{ songs.length }} 条结果
-          <span v-if="!hasMore">（已全部加载）</span>
+          {{ bi(`已显示 ${songs.length} 条结果`, `Showing ${songs.length} results`) }}
+          <span v-if="!hasMore">{{ bi('（已全部加载）', ' (all loaded)') }}</span>
         </div>
       </div>
     </div>
@@ -1283,7 +1360,7 @@ onMounted(() => {
     <div class="absolute inset-0 bg-black/40" @click="pageChoice = null"></div>
     <div class="relative w-full max-w-sm bg-white rounded-2xl shadow-2xl p-5">
       <p class="text-sm font-bold text-gray-900">
-        这个视频有 {{ pageChoice.pages }} 个分P
+        {{ bi(`这个视频有 ${pageChoice.pages} 个分P`, `This video has ${pageChoice.pages} parts`) }}
       </p>
       <p class="mt-1 text-xs text-gray-500 line-clamp-2">{{ pageChoice.title }}</p>
 
@@ -1293,27 +1370,27 @@ onMounted(() => {
           class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
         >
           <span class="text-sm font-medium text-gray-800">
-            只{{ pageChoice.playNow ? '播放' : '加入' }}当前 P1
+            {{ pageChoice.playNow ? bi('只播放当前 P1', 'Play P1 only') : bi('只加入当前 P1', 'Queue P1 only') }}
           </span>
-          <span class="text-[11px] text-gray-400">仅这一集</span>
+          <span class="text-[11px] text-gray-400">{{ bi('仅这一集', 'Single part') }}</span>
         </button>
         <button
           @click="chooseAllPages"
           class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
         >
           <span class="text-sm font-medium text-gray-800">
-            全部 {{ pageChoice.pages }} 个分P
+            {{ bi(`全部 ${pageChoice.pages} 个分P`, `All ${pageChoice.pages} parts`) }}
           </span>
           <span class="text-[11px] text-gray-400">
-            从第一P{{ pageChoice.playNow ? '开始播放' : '排队' }}
+            {{ pageChoice.playNow ? bi('从第一P开始播放', 'Start playing from P1') : bi('从第一P排队', 'Queue starting from P1') }}
           </span>
         </button>
         <button
           @click="chooseSpecificPage"
           class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-gray-200 hover:border-[#fb7299] hover:bg-pink-50/60 text-left transition-colors"
         >
-          <span class="text-sm font-medium text-gray-800">选择其他分P…</span>
-          <span class="text-[11px] text-gray-400">打开分P列表</span>
+          <span class="text-sm font-medium text-gray-800">{{ bi('选择其他分P…', 'Choose another part…') }}</span>
+          <span class="text-[11px] text-gray-400">{{ bi('打开分P列表', 'Open part list') }}</span>
         </button>
       </div>
 
@@ -1321,7 +1398,7 @@ onMounted(() => {
         @click="pageChoice = null"
         class="mt-3 w-full py-2 text-xs text-gray-400 hover:text-gray-600 transition-colors"
       >
-        取消
+        {{ t('common.cancel') }}
       </button>
     </div>
   </div>
@@ -1338,18 +1415,18 @@ onMounted(() => {
       <div class="flex items-center gap-3 px-4 py-3 border-b border-gray-100">
         <div class="min-w-0">
           <p class="text-sm font-bold text-gray-900 truncate">{{ pagePicker.title }}</p>
-          <p class="text-xs text-gray-500">{{ pagePicker.pages.length }} 个分P</p>
+          <p class="text-xs text-gray-500">{{ bi(`${pagePicker.pages.length} 个分P`, `${pagePicker.pages.length} parts`) }}</p>
         </div>
         <button
           @click="queueAllPickedPages"
           class="ml-auto px-3 py-1.5 bg-[#fb7299] text-white text-xs font-bold rounded-lg hover:bg-[#e45f87] transition-colors"
         >
-          全部加入
+          {{ bi('全部加入', 'Queue All') }}
         </button>
         <button
           @click="pagePicker = null"
           class="p-1.5 text-gray-400 hover:text-gray-600 transition-colors"
-          aria-label="关闭"
+          :aria-label="t('common.close')"
         >
           <X :size="18" />
         </button>

@@ -9,9 +9,9 @@
               <ListMusic :size="18" />
             </div>
             <div class="flex items-center gap-3 min-w-0">
-              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">播放队列</h1>
+              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ t('queue.title') }}</h1>
               <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 whitespace-nowrap">
-                拖拽排序并管理当前频道待播曲目
+                {{ bi('拖拽排序并管理当前频道待播曲目', 'Drag to reorder and manage upcoming tracks for this channel') }}
               </span>
             </div>
           </div>
@@ -22,7 +22,7 @@
               :disabled="loading"
             >
               <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-              <span class="hidden sm:inline">刷新</span>
+              <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
             </button>
             <button
               @click="clearAllTracks"
@@ -30,11 +30,11 @@
               :disabled="loading || !tracks.length"
             >
               <Trash2 :size="16" />
-              <span class="hidden sm:inline">全部删除</span>
+              <span class="hidden sm:inline">{{ bi('全部删除', 'Clear All') }}</span>
             </button>
             <button class="btn-primary text-sm py-1.5 px-3 shadow-sm">
               <Plus :size="16" />
-              <span class="hidden sm:inline">添加歌曲</span>
+              <span class="hidden sm:inline">{{ bi('添加歌曲', 'Add Tracks') }}</span>
             </button>
           </div>
         </div>
@@ -45,8 +45,8 @@
           <input
             v-model="searchQuery"
             type="text"
-            aria-label="在队列中搜索"
-            placeholder="在队列中搜索..."
+            :aria-label="bi('在队列中搜索', 'Search in queue')"
+            :placeholder="bi('在队列中搜索...', 'Search in queue...')"
             class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-lg text-sm transition-all duration-200 outline-none"
           />
         </div>
@@ -57,7 +57,7 @@
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
       <!-- Loading state -->
       <div v-if="loading && !tracks.length" class="flex items-center justify-center h-64">
-        <LoadingSpinner text="加载队列中..." />
+        <LoadingSpinner :text="bi('加载队列中...', 'Loading queue...')" />
       </div>
 
       <!-- Error state -->
@@ -65,7 +65,7 @@
         <div class="bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
           <AlertCircle :size="20" />
           <div>
-            <div class="font-medium">加载失败</div>
+            <div class="font-medium">{{ bi('加载失败', 'Failed to load') }}</div>
             <div class="text-sm mt-1 opacity-90">{{ error }}</div>
           </div>
         </div>
@@ -75,16 +75,16 @@
       <EmptyState
         v-else-if="!tracks.length"
         :icon="Music"
-        title="播放列表为空"
-        description="添加一些歌曲开始播放吧"
+        :title="bi('播放列表为空', 'Queue is empty')"
+        :description="bi('添加一些歌曲开始播放吧', 'Add some tracks to start playing')"
       />
 
       <!-- Empty search result -->
       <EmptyState
         v-else-if="!filteredTracks.length"
         :icon="Search"
-        title="没有找到匹配的歌曲"
-        description="换个关键词试试"
+        :title="bi('没有找到匹配的歌曲', 'No matching tracks')"
+        :description="bi('换个关键词试试', 'Try a different keyword')"
       />
 
       <!-- Playlist card -->
@@ -97,22 +97,22 @@
               @click="selectAll"
               class="hover:text-blue-600 transition-colors font-medium"
             >
-              {{ selectedTracks.size === filteredTracks.length ? '取消全选' : '全选' }}
+              {{ selectedTracks.size === filteredTracks.length ? bi('取消全选', 'Deselect all') : bi('全选', 'Select all') }}
             </button>
             <span class="border-l border-gray-200 pl-3">
-              共 {{ filteredTracks.length }} 首歌曲
+              {{ bi(`共 ${filteredTracks.length} 首歌曲`, filteredTracks.length === 1 ? '1 track' : `${filteredTracks.length} tracks`) }}
             </span>
           </div>
 
           <div v-if="selectedTracks.size > 0" class="flex items-center gap-3 animate-fade-in">
-            <span class="font-medium text-gray-700">已选择 {{ selectedTracks.size }} 首</span>
+            <span class="font-medium text-gray-700">{{ bi(`已选择 ${selectedTracks.size} 首`, `${selectedTracks.size} selected`) }}</span>
             <button
               type="button"
               @click.stop="deleteSelected"
               class="text-red-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition-colors flex items-center gap-1"
             >
               <Trash2 :size="14" />
-              删除
+              {{ t('common.delete') }}
             </button>
           </div>
         </div>
@@ -120,11 +120,11 @@
         <!-- Column Header -->
         <div class="music-list-head hidden lg:grid music-grid-queue px-4 py-2.5 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
           <span class="text-center">#</span>
-          <span>标题</span>
-          <span>歌手</span>
-          <span>专辑</span>
-          <span class="text-right">时长</span>
-          <span class="text-right">操作</span>
+          <span>{{ bi('标题', 'Title') }}</span>
+          <span>{{ bi('歌手', 'Artist') }}</span>
+          <span>{{ bi('专辑', 'Album') }}</span>
+          <span class="text-right">{{ bi('时长', 'Duration') }}</span>
+          <span class="text-right">{{ bi('操作', 'Actions') }}</span>
         </div>
 
         <!-- Track rows -->
@@ -154,7 +154,7 @@
               <input
                 type="checkbox"
                 :checked="selectedTracks.has(track.id)"
-                :aria-label="`选择 ${track.title}`"
+                :aria-label="bi(`选择 ${track.title}`, `Select ${track.title}`)"
                 class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
                 @change="toggleTrackSelection(track.id)"
               />
@@ -225,7 +225,7 @@
                 type="button"
                 @click.stop="playTrack(track)"
                 class="music-list-action"
-                title="立即播放"
+                :title="bi('立即播放', 'Play now')"
               >
                 <Play :size="16" />
               </button>
@@ -237,7 +237,7 @@
                   'music-list-action',
                   track.isLiked ? 'music-list-action--liked' : ''
                 ]"
-                :title="track.isLiked ? '取消本地收藏' : '本地收藏'"
+                :title="track.isLiked ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
               >
                 <Heart :size="16" :fill="track.isLiked ? 'currentColor' : 'none'" />
               </button>
@@ -246,7 +246,7 @@
                 type="button"
                 @click.stop="removeTrack(track.id)"
                 class="music-list-action music-list-action--danger"
-                title="从队列移除"
+                :title="bi('从队列移除', 'Remove from queue')"
               >
                 <Trash2 :size="16" />
               </button>
@@ -283,6 +283,9 @@ import EmptyState from './EmptyState.vue'
 import FloatingErrorToast from './FloatingErrorToast.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
+import { useI18n } from '../i18n'
+
+const { t, bi } = useI18n()
 
 interface Track {
   id: number
@@ -341,9 +344,9 @@ async function loadTracks() {
 }
 
 function markQueueFavorites(list: Track[]): Track[] {
-  return list.map((t) => ({
-    ...t,
-    isLiked: isFavoriteSong(t.id),
+  return list.map((item) => ({
+    ...item,
+    isLiked: isFavoriteSong(item.id),
   }))
 }
 
@@ -383,7 +386,8 @@ async function playTrack(track: Track) {
     await apiPost(`/queue/${track.id}/play`, {})
     currentPlayingId.value = track.id
   } catch (e: any) {
-    showActionError(`播放失败: ${String(e?.message ?? e)}`)
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`播放失败: ${msg}`, `Failed to play: ${msg}`))
   }
 }
 
@@ -396,7 +400,8 @@ async function removeTrack(trackId: number) {
         selectedTracks.value.delete(trackId)
     }
   } catch (e: any) {
-    showActionError(`移除失败: ${String(e?.message ?? e)}`)
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`移除失败: ${msg}`, `Failed to remove: ${msg}`))
   }
 }
 
@@ -409,7 +414,8 @@ async function deleteSelected() {
     
     await Promise.all(ids.map(id => apiDelete(`/queue/${id}`)))
   } catch (e: any) {
-    showActionError(`批量删除失败: ${String(e?.message ?? e)}`)
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`批量删除失败: ${msg}`, `Failed to delete selected: ${msg}`))
     void loadTracks()
   }
 }
@@ -418,9 +424,12 @@ async function clearAllTracks() {
   const total = tracks.value.length
   if (!total) return
 
-  const confirmed = confirm(`确定要删除播放队列中的全部 ${total} 首歌曲吗？
-
-当前播放中的歌曲也会停止。`)
+  const confirmed = confirm(
+    bi(
+      `确定要删除播放队列中的全部 ${total} 首歌曲吗？\n\n当前播放中的歌曲也会停止。`,
+      `Remove all ${total} tracks from the play queue?\n\nThe currently playing track will also stop.`,
+    ),
+  )
   if (!confirmed) {
     return
   }
@@ -438,7 +447,8 @@ async function clearAllTracks() {
     tracks.value = previousTracks
     selectedTracks.value = previousSelected
     currentPlayingId.value = previousCurrentPlayingId
-    showActionError(`清空队列失败: ${String(e?.message ?? e)}`)
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`清空队列失败: ${msg}`, `Failed to clear queue: ${msg}`))
   }
 }
 
@@ -471,7 +481,8 @@ async function onDragEnd() {
     const trackIds = tracks.value.map(t => t.id)
     await apiPost('/queue/reorder', { track_ids: trackIds })
   } catch (e: any) {
-    showActionError(`保存顺序失败: ${String(e?.message ?? e)}`)
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`保存顺序失败: ${msg}`, `Failed to save order: ${msg}`))
     await loadTracks()
   } finally {
     savingOrder.value = false

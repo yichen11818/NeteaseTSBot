@@ -145,16 +145,23 @@ let history = initialHistory()
 let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
 
 const initialSettings = () => ({
-  'web.app_name': 'TSBot 在线体验',
+  'web.app_name': 'TSBot',
   'backend.voice_grpc_addr': 'voice-service:50051',
   'backend.netease_api_base': 'http://netease-api:3000/',
   'backend.netease_default_quality': 'auto',
   'backend.qqmusic_default_quality': '320',
+  'backend.local_music_dir': '/app/music',
+  'backend.ytdlp_max_duration_minutes': 180,
+  'backend.ytdlp_max_playlist_items': 50,
+  'voice.driver': 'teamspeak',
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
   'voice.ts3_nickname': 'TSBot Demo',
   'voice.ts3_channel_id': '',
-  'voice.ts3_channel_path': '一起听歌',
+  'voice.ts3_channel_path': 'Music Lounge',
+  'voice.discord_guild_id': '',
+  'voice.discord_voice_channel_id': '',
+  'voice.discord_command_prefix': '!',
 })
 let settings: Record<string, string | number> = initialSettings()
 let applyPending = false
@@ -163,11 +170,18 @@ const labels: Record<string, string> = {
   'web.app_name': '界面名称',
   'backend.voice_grpc_addr': 'Voice gRPC 地址',
   'backend.netease_api_base': '网易云 API 地址',
+  'backend.local_music_dir': '本地音频目录',
+  'backend.ytdlp_max_duration_minutes': 'yt-dlp 最大单曲时长（分钟）',
+  'backend.ytdlp_max_playlist_items': 'yt-dlp 单次歌单导入上限',
+  'voice.driver': '语音驱动类型',
   'voice.ts3_host': 'TeamSpeak 服务器',
   'voice.ts3_port': 'TeamSpeak 端口',
   'voice.ts3_nickname': '机器人昵称',
   'voice.ts3_channel_id': '频道 ID',
   'voice.ts3_channel_path': '频道路径',
+  'voice.discord_guild_id': 'Discord 服务器 (Guild) ID',
+  'voice.discord_voice_channel_id': 'Discord 默认语音频道 ID',
+  'voice.discord_command_prefix': 'Discord 指令前缀',
   'backend.netease_default_quality': '默认请求音质',
   'backend.qqmusic_default_quality': '默认请求音质',
 }
@@ -186,6 +200,7 @@ const qualityOptions: Record<string, string[]> = {
     'jymaster',
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
+  'voice.driver': ['teamspeak', 'discord'],
 }
 
 export function resetDemo() {
@@ -247,11 +262,15 @@ function payload() {
         ? 'music_netease'
         : key.includes('qqmusic_')
           ? 'music_qqmusic'
-          : key.startsWith('voice.')
-            ? 'teamspeak'
-            : key.startsWith('web.')
-              ? 'web'
-              : 'backend',
+          : key.includes('ytdlp_') || key.includes('local_music') || key.includes('direct_url')
+            ? 'music_universal'
+            : key === 'voice.driver' || key.startsWith('voice.discord_')
+              ? 'discord'
+              : key.startsWith('voice.')
+                ? 'teamspeak'
+                : key.startsWith('web.')
+                  ? 'web'
+                  : 'backend',
       type: qualityOptions[key]
         ? 'select'
         : typeof value === 'number'
@@ -479,6 +498,142 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         }))
       result = { songs }
     }
+  } else if (route === '/sources/ytdlp/search' && method === 'GET') {
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const samples = [
+      {
+        track_id: 'ytdlp:demo0001',
+        source: 'ytdlp',
+        video_id: 'jfKfPfyJRdk',
+        extractor: 'Youtube',
+        title: 'lofi hip hop radio - beats to relax/study to',
+        artist: 'Lofi Girl',
+        album: 'YouTube Live',
+        duration_ms: null,
+        is_live: true,
+        cover_url: fallbackCover,
+        webpage_url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
+      },
+      {
+        track_id: 'ytdlp:demo0002',
+        source: 'ytdlp',
+        video_id: 'MVPTGNGiI-4',
+        extractor: 'Youtube',
+        title: 'Midnight Synthwave Drive (Analog Mix)',
+        artist: 'RetroFM Demo',
+        album: 'YouTube',
+        duration_ms: 264000,
+        is_live: false,
+        cover_url: fallbackCover,
+        webpage_url: 'https://www.youtube.com/watch?v=MVPTGNGiI-4',
+      },
+      {
+        track_id: 'ytdlp:demo0003',
+        source: 'ytdlp',
+        video_id: 'sc-ambient-01',
+        extractor: 'Soundcloud',
+        title: 'Northern Lights — Ambient Piano Session',
+        artist: 'Nordic Keys',
+        album: 'SoundCloud',
+        duration_ms: 218000,
+        is_live: false,
+        cover_url: fallbackCover,
+        webpage_url: 'https://soundcloud.com/demo/northern-lights',
+      },
+    ]
+    const matched = keyword
+      ? samples.filter((s) => `${s.title} ${s.artist} ${s.extractor}`.toLowerCase().includes(keyword))
+      : samples
+    const items = matched.length ? matched : samples
+    result = { ok: true, items, count: items.length }
+  } else if (route === '/sources/ytdlp/resolve' && method === 'POST') {
+    const targetUrl = String(body.url || '').trim()
+    result = {
+      ok: true,
+      is_playlist: Boolean(body.allow_playlist),
+      playlist_title: body.allow_playlist ? 'Demo Playlist' : '',
+      items: [
+        {
+          track_id: `ytdlp:demo${Date.now()}`,
+          source: 'ytdlp',
+          extractor: 'yt-dlp',
+          title: `Resolved Stream (${targetUrl.slice(0, 42)})`,
+          artist: 'yt-dlp Demo',
+          album: 'Universal',
+          duration_ms: 215000,
+          is_live: false,
+          cover_url: fallbackCover,
+          webpage_url: targetUrl,
+        },
+      ],
+      skipped: 0,
+      truncated: false,
+    }
+  } else if (route === '/queue/ytdlp' && method === 'POST') {
+    const id = nextId++
+    queue.push({
+      id,
+      title: String(body.title || body.url || 'yt-dlp Track'),
+      artist: String(body.artist || 'YouTube / yt-dlp'),
+      album: String(body.album || 'yt-dlp'),
+      artwork: String(body.cover_url || fallbackCover),
+      duration: body.duration_ms ? Math.round(Number(body.duration_ms) / 1000) : 210,
+      track_id: `ytdlp:demo${id}`,
+    })
+    if (body.play_now) choose(id)
+    result = { ok: true, id, ids: [id], count: 1, skipped: 0, truncated: false, playlist_title: '' }
+  } else if (route === '/queue/url' && method === 'POST') {
+    const id = nextId++
+    const title = String(body.title || body.url || 'Direct Stream')
+    queue.push({
+      id,
+      title,
+      artist: String(body.artist || 'Internet Radio'),
+      album: 'Direct Stream',
+      artwork: fallbackCover,
+      duration: 0,
+      track_id: `url:demo${id}`,
+    })
+    if (body.play_now) choose(id)
+    result = { ok: true, id, title, source: 'url' }
+  } else if (route === '/sources/local' && method === 'GET') {
+    const subdir = (url.searchParams.get('dir') || '').trim()
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+    const allLocal = [
+      { track_id: 'local:demo1', source: 'local', path: 'OST/01 - Joe Hisaishi - Summer.flac', filename: '01 - Joe Hisaishi - Summer.flac', ext: 'flac', size_bytes: 28400120, title: 'Summer', artist: 'Joe Hisaishi', album: 'OST', duration_ms: 194000, has_lyrics: true },
+      { track_id: 'local:demo2', source: 'local', path: 'Chill/Night Coffee.mp3', filename: 'Night Coffee.mp3', ext: 'mp3', size_bytes: 8420100, title: 'Night Coffee', artist: 'LoFi Lab', album: 'Chill', duration_ms: 212000, has_lyrics: false },
+      { track_id: 'local:demo3', source: 'local', path: 'Ambient Rain.opus', filename: 'Ambient Rain.opus', ext: 'opus', size_bytes: 5120400, title: 'Ambient Rain', artist: 'Studio Demo', album: 'Local', duration_ms: 245000, has_lyrics: true },
+    ]
+    const filtered = q
+      ? allLocal.filter((i) => `${i.title} ${i.artist} ${i.path}`.toLowerCase().includes(q))
+      : subdir
+        ? allLocal.filter((i) => i.path.startsWith(`${subdir}/`))
+        : allLocal.filter((i) => !i.path.includes('/'))
+    result = {
+      ok: true,
+      exists: true,
+      subdir,
+      parent: '',
+      directories: !subdir && !q ? [{ name: 'OST', path: 'OST' }, { name: 'Chill', path: 'Chill' }] : [],
+      items: filtered,
+      total: filtered.length,
+      has_more: false,
+    }
+  } else if (route === '/queue/local' && method === 'POST') {
+    const id = nextId++
+    const p = String(body.path || 'Local Track')
+    const base = p.split('/').pop() || p
+    queue.push({
+      id,
+      title: base.replace(/\.[^.]+$/, ''),
+      artist: 'Local Library',
+      album: 'Local',
+      artwork: fallbackCover,
+      duration: 210,
+      track_id: `local:demo${id}`,
+    })
+    if (body.play_now) choose(id)
+    result = { ok: true, id, ids: [id], count: 1, source: 'local' }
   } else if (route === '/bilibili/search/videos' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
     const items = data.bilibiliVideos

@@ -27,7 +27,9 @@ import {
   type FavoritePlaylist,
   type FavoriteSong,
 } from '../utils/favorites'
+import { formatSourceBadge, useI18n } from '../i18n'
 
+const { t, bi } = useI18n()
 const router = useRouter()
 
 const activeTab = ref<'songs' | 'playlists'>('songs')
@@ -78,9 +80,13 @@ function getSongWebpageUrl(song: FavoriteSong): string {
 }
 
 function getSongSourceLabel(song: FavoriteSong): string {
-  if (isBilibiliSong(song)) return 'B站'
-  if (song.source === 'qqmusic') return 'QQ音乐'
-  return '网易云'
+  if (isBilibiliSong(song)) return formatSourceBadge('bilibili')
+  if (song.source) return formatSourceBadge(song.source)
+  const tid = String(song.track_id || '').toLowerCase()
+  for (const prefix of ['qqmusic', 'ytdlp', 'url', 'local']) {
+    if (tid.startsWith(`${prefix}:`)) return formatSourceBadge(prefix)
+  }
+  return formatSourceBadge('netease')
 }
 
 function getBilibiliVideoId(song: FavoriteSong): string {
@@ -96,7 +102,7 @@ async function playSong(song: FavoriteSong) {
     if (isBilibiliSong(song)) {
       const videoId = getBilibiliVideoId(song)
       if (!videoId) {
-        throw new Error('未找到 B 站视频 ID')
+        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
       }
 
       await apiPost('/queue/bilibili', {
@@ -114,7 +120,7 @@ async function playSong(song: FavoriteSong) {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(song, true))
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`点歌失败: ${msg}`)
+    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
   }
 }
 
@@ -123,7 +129,7 @@ async function addToQueue(song: FavoriteSong) {
     if (isBilibiliSong(song)) {
       const videoId = getBilibiliVideoId(song)
       if (!videoId) {
-        throw new Error('未找到 B 站视频 ID')
+        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
       }
 
       await apiPost('/queue/bilibili', {
@@ -141,7 +147,7 @@ async function addToQueue(song: FavoriteSong) {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(song, false))
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`添加到队列失败: ${msg}`)
+    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
@@ -176,14 +182,14 @@ onMounted(refresh)
             <Bookmark :size="18" />
           </div>
           <div class="flex items-center gap-3 min-w-0">
-            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">本地收藏</h1>
+            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ t('nav.favorites') }}</h1>
             <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              仅保存在当前浏览器本地的歌曲与歌单
+              {{ bi('仅保存在当前浏览器本地的歌曲与歌单', 'Songs and playlists saved locally in this browser only') }}
             </span>
           </div>
         </div>
 
-        <div class="theme-filter-group inline-flex shrink-0 rounded-xl p-1" role="tablist" aria-label="本地收藏分类">
+        <div class="theme-filter-group inline-flex shrink-0 rounded-xl p-1" role="tablist" :aria-label="bi('本地收藏分类', 'Bookmark categories')">
           <button
             type="button"
             role="tab"
@@ -193,7 +199,7 @@ onMounted(refresh)
             @click="activeTab = 'songs'"
           >
             <Music :size="14" />
-            <span>歌曲</span>
+            <span>{{ bi('歌曲', 'Songs') }}</span>
             <span class="opacity-60">{{ sortedSongs.length }}</span>
           </button>
 
@@ -206,7 +212,7 @@ onMounted(refresh)
             @click="activeTab = 'playlists'"
           >
             <ListMusic :size="14" />
-            <span>歌单</span>
+            <span>{{ bi('歌单', 'Playlists') }}</span>
             <span class="opacity-60">{{ sortedPlaylists.length }}</span>
           </button>
         </div>
@@ -218,18 +224,18 @@ onMounted(refresh)
         <EmptyState
           v-if="sortedSongs.length === 0"
           :icon="Music"
-          title="暂无本地收藏歌曲"
-          description="你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地"
+          :title="bi('暂无本地收藏歌曲', 'No bookmarked songs yet')"
+          :description="bi('你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地', 'Click the heart icon on Netease, QQ Music, or Bilibili search results to bookmark tracks locally')"
         />
 
         <div v-else class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden max-w-6xl mx-auto fade-in">
           <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
             <span class="text-center">#</span>
-            <span>标题</span>
-            <span>歌手</span>
-            <span>专辑</span>
-            <span class="text-right">时长</span>
-            <span class="text-right">操作</span>
+            <span>{{ bi('标题', 'Title') }}</span>
+            <span>{{ bi('歌手', 'Artist') }}</span>
+            <span>{{ bi('专辑', 'Album') }}</span>
+            <span class="text-right">{{ bi('时长', 'Duration') }}</span>
+            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
           </div>
 
           <div class="divide-y divide-gray-100">
@@ -272,13 +278,13 @@ onMounted(refresh)
                     </span>
                   </div>
                   <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
-                    {{ getSongArtists(song) || '未知作者' }}
+                    {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
                   </div>
                 </div>
               </div>
 
               <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="getSongArtists(song)">
-                {{ getSongArtists(song) || '未知作者' }}
+                {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
               </div>
 
               <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="getSongAlbum(song)">
@@ -296,7 +302,7 @@ onMounted(refresh)
                   target="_blank"
                   rel="noreferrer noopener"
                   class="music-list-action"
-                  title="打开原视频"
+                  :title="bi('打开原视频', 'Open original video')"
                 >
                   <ExternalLink :size="16" />
                 </a>
@@ -304,7 +310,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action"
-                  title="添加到队列"
+                  :title="bi('添加到队列', 'Add to queue')"
                   @click="addToQueue(song)"
                 >
                   <Plus :size="16" />
@@ -313,7 +319,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action"
-                  title="立即播放"
+                  :title="bi('立即播放', 'Play now')"
                   @click="playSong(song)"
                 >
                   <Play :size="16" />
@@ -322,7 +328,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action music-list-action--danger"
-                  title="取消收藏"
+                  :title="bi('取消收藏', 'Remove bookmark')"
                   @click="unfavSong(song)"
                 >
                   <Trash2 :size="16" />
@@ -337,8 +343,8 @@ onMounted(refresh)
         <EmptyState
           v-if="sortedPlaylists.length === 0"
           :icon="ListMusic"
-          title="暂无本地收藏歌单"
-          description="你可以在歌单广场或歌单详情页点击心形收藏到本地"
+          :title="bi('暂无本地收藏歌单', 'No bookmarked playlists yet')"
+          :description="bi('你可以在歌单广场或歌单详情页点击心形收藏到本地', 'Click the heart icon in Playlists or a playlist detail page to bookmark it locally')"
         />
 
         <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6 max-w-6xl mx-auto">
@@ -375,18 +381,18 @@ onMounted(refresh)
                 class="btn-secondary text-xs py-1 px-2 flex-1 justify-center"
                 @click="openPlaylist(pl)"
               >
-                查看
+                {{ bi('查看', 'View') }}
               </button>
               <button
                 class="btn-secondary text-xs py-1 px-2"
-                title="取消收藏"
+                :title="bi('取消收藏', 'Remove bookmark')"
                 @click="unfavPlaylist(pl.id)"
               >
                 <Trash2 :size="14" />
               </button>
               <button
                 class="btn-secondary text-xs py-1 px-2 text-red-500"
-                title="已收藏"
+                :title="bi('已收藏', 'Bookmarked')"
                 @click="togglePlaylist(pl)"
               >
                 <Heart :size="14" fill="currentColor" />

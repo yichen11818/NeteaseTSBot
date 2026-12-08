@@ -17,7 +17,9 @@ import { useTransientMessage } from '../composables/useTransientMessage'
 import { useNeteaseLikes } from '../composables/useNeteaseLikes'
 import LikesSortSelector from '../components/LikesSortSelector.vue'
 import { isNearLikesBottom, useLikesDisplay, type LikesSortMode } from '../composables/useLikesDisplay'
+import { useI18n } from '../i18n'
 
+const { bi } = useI18n()
 const SORT_STORAGE_KEY = 'tsbot:likes:sort'
 
 type SortMode = LikesSortMode
@@ -76,7 +78,7 @@ async function playTrack(song: any) {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(song, true))
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`点歌失败: ${msg}`)
+    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
   }
 }
 
@@ -85,7 +87,7 @@ async function addToQueue(song: any) {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(song, false))
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`添加到队列失败: ${msg}`)
+    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
@@ -115,9 +117,9 @@ onUnmounted(() => {
               <Heart :size="18" />
             </div>
             <div class="flex items-center gap-3 min-w-0">
-              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">我的喜欢</h1>
+              <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ bi('我的喜欢', 'Liked Songs') }}</h1>
               <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-                显示您在网易云音乐中收藏的歌曲
+                {{ bi('显示您在网易云音乐中收藏的歌曲', 'Songs liked in your Netease Cloud Music account') }}
               </span>
             </div>
           </div>
@@ -125,12 +127,12 @@ onUnmounted(() => {
             <LikesSortSelector :model-value="sortMode" @update:model-value="selectSort" />
             <button
               @click="() => load(true)"
-              aria-label="刷新"
+              :aria-label="bi('刷新', 'Refresh')"
               :disabled="loading"
               class="btn-secondary text-sm py-1.5 px-3"
             >
               <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-              <span class="hidden sm:inline">刷新</span>
+              <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
             </button>
           </div>
         </div>
@@ -140,8 +142,8 @@ onUnmounted(() => {
           <input
             v-model="searchQuery"
             type="text"
-            aria-label="搜索我的喜欢"
-            placeholder="在我喜欢中搜索..."
+            :aria-label="bi('搜索我的喜欢', 'Search liked songs')"
+            :placeholder="bi('在我喜欢中搜索...', 'Search in liked songs...')"
             class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-lg text-sm transition-all duration-200 outline-none"
           />
         </div>
@@ -155,18 +157,18 @@ onUnmounted(() => {
       <div v-if="loading && (!likes || !likes.songs)" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
-          <div class="text-sm text-gray-500 font-medium">加载收藏中...</div>
+          <div class="text-sm text-gray-500 font-medium">{{ bi('加载收藏中...', 'Loading liked songs...') }}</div>
         </div>
       </div>
 
       <div v-else-if="error" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
         <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
           <AlertCircle :size="18" />
-          加载失败
+          {{ bi('加载失败', 'Failed to load') }}
         </div>
         <div class="text-red-600 text-sm">{{ error }}</div>
         <div v-if="error.includes('Cookie')" class="mt-3">
-          <RouterLink to="/cookie" class="btn-secondary text-xs bg-white text-red-600 border-red-200 hover:bg-red-50">前往设置页面配置 Cookie</RouterLink>
+          <RouterLink to="/cookie" class="btn-secondary text-xs bg-white text-red-600 border-red-200 hover:bg-red-50">{{ bi('前往设置页面配置 Cookie', 'Go to Settings to configure Cookie') }}</RouterLink>
         </div>
       </div>
 
@@ -174,27 +176,27 @@ onUnmounted(() => {
         <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-5 text-blue-600 border border-blue-200">
           <Heart :size="30" />
         </div>
-        <div class="text-gray-900 text-lg font-semibold mb-1.5">暂无收藏歌曲</div>
-        <div class="text-sm text-gray-500">去搜索页面发现更多音乐吧</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('暂无收藏歌曲', 'No liked songs yet') }}</div>
+        <div class="text-sm text-gray-500">{{ bi('去搜索页面发现更多音乐吧', 'Head to Search to discover more music') }}</div>
       </div>
 
       <div v-else-if="likes?.songs && visibleSongs.length === 0" class="empty-state">
         <div class="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mb-5 text-gray-400">
           <Search :size="30" />
         </div>
-        <div class="text-gray-900 text-lg font-semibold mb-1.5">没有找到匹配的收藏歌曲</div>
-        <div class="text-sm text-gray-500">换个关键词试试</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('没有找到匹配的收藏歌曲', 'No matching liked songs') }}</div>
+        <div class="text-sm text-gray-500">{{ bi('换个关键词试试', 'Try a different keyword') }}</div>
       </div>
 
       <div v-else-if="likes?.songs" class="max-w-6xl mx-auto space-y-4 fade-in">
         <div class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
             <span class="text-center">#</span>
-            <span>标题</span>
-            <span>歌手</span>
-            <span>专辑</span>
-            <span class="text-right">时长</span>
-            <span class="text-right">操作</span>
+            <span>{{ bi('标题', 'Title') }}</span>
+            <span>{{ bi('歌手', 'Artist') }}</span>
+            <span>{{ bi('专辑', 'Album') }}</span>
+            <span class="text-right">{{ bi('时长', 'Duration') }}</span>
+            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
           </div>
 
           <div class="divide-y divide-gray-100">
@@ -254,7 +256,7 @@ onUnmounted(() => {
                   type="button"
                   @click="addToQueue(song)"
                   class="music-list-action"
-                  title="添加到队列"
+                  :title="bi('添加到队列', 'Add to queue')"
                 >
                   <Plus :size="16" />
                 </button>
@@ -263,7 +265,7 @@ onUnmounted(() => {
                   type="button"
                   @click="playTrack(song)"
                   class="music-list-action"
-                  title="立即播放"
+                  :title="bi('立即播放', 'Play now')"
                 >
                   <Play :size="16" />
                 </button>
@@ -275,7 +277,7 @@ onUnmounted(() => {
                     'music-list-action',
                     isLocalFavorite(song) ? 'music-list-action--liked' : ''
                   ]"
-                  :title="isLocalFavorite(song) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFavorite(song) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="16" :fill="isLocalFavorite(song) ? 'currentColor' : 'none'" />
                 </button>
@@ -287,10 +289,10 @@ onUnmounted(() => {
         <div class="flex items-center justify-center py-4">
           <div v-if="hasMore" class="flex items-center gap-2 text-xs text-gray-400">
             <RefreshCw :size="14" :class="{ 'animate-spin': loadingMore }" />
-            <span>{{ loadingMore ? '正在加载更多...' : '继续下拉加载更多' }}</span>
+            <span>{{ loadingMore ? bi('正在加载更多...', 'Loading more...') : bi('继续下拉加载更多', 'Scroll down to load more') }}</span>
           </div>
           <div v-else class="text-xs text-gray-400">
-            已加载全部（{{ likes?.total ?? (likes?.songs?.length ?? 0) }}）
+            {{ bi(`已加载全部（${likes?.total ?? (likes?.songs?.length ?? 0)}）`, `All loaded (${likes?.total ?? (likes?.songs?.length ?? 0)})`) }}
           </div>
         </div>
       </div>

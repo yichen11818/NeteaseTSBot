@@ -11,6 +11,7 @@ import AudioEffectsCard from '../components/AudioEffectsCard.vue'
 import VinylTurntable from '../components/VinylTurntable.vue'
 import CassetteDeck from '../components/CassetteDeck.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { useI18n } from '../i18n'
 import {
   applyCoverSync,
   applyPlayerLayout,
@@ -52,6 +53,7 @@ import {
 } from 'lucide-vue-next'
 
 const router = useRouter()
+const { t, bi, toggleLocale } = useI18n()
 const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
 const isDemoMode = import.meta.env.MODE === 'demo'
 
@@ -226,17 +228,19 @@ const playbackMode = computed<PlaybackMode>(() => {
 const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
-      return repeatMode.value === 'all' ? '随机循环' : '随机播放'
+      return repeatMode.value === 'all' ? bi('随机循环', 'Shuffle loop') : t('player.modeShuffle')
     case 'repeat_all':
-      return '列表循环'
+      return t('player.modeRepeatAll')
     case 'repeat_one':
-      return '单曲循环'
+      return t('player.modeRepeatOne')
     default:
-      return '顺序播放'
+      return t('player.modeOrder')
   }
 })
 
-const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
+const playbackModeTitle = computed(() =>
+  bi(`播放模式：${playbackModeLabel.value}，点击切换`, `Playback mode: ${playbackModeLabel.value} (click to switch)`),
+)
 
 const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
@@ -360,7 +364,7 @@ const activeSkin = computed(() => {
   }
   return {
     ...base,
-    presetName: '封面取色 · Cover Sync',
+    presetName: bi('封面取色 · Cover Sync', 'Cover Sync'),
     stops: coverPalette.value.stops,
     lightText: coverPalette.value.lightText,
     ink: coverPalette.value.ink,
@@ -559,32 +563,44 @@ onBeforeUnmount(() => {
           :animate="true"
         />
 
-        <!-- Minimal Top Navigation Bar: Back (Top-Left) · Theme Studio Button (Top-Right) -->
+        <!-- Minimal Top Navigation Bar: Back (Top-Left) · Language & Theme Studio Buttons (Top-Right) -->
         <header class="relative z-30 flex flex-shrink-0 items-center justify-between gap-2 px-4 pt-3.5 md:px-6 md:pt-4">
           <button
             type="button"
             class="canvas-pill grid h-9 w-9 shrink-0 place-items-center rounded-full backdrop-blur transition-transform hover:scale-105 active:scale-95"
-            aria-label="返回"
-            title="返回"
+            :aria-label="bi('返回', 'Back')"
+            :title="bi('返回', 'Back')"
             @click="goBack"
           >
             <ArrowLeft :size="16" />
           </button>
 
-          <button
-            type="button"
-            class="canvas-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur transition-transform hover:scale-105 active:scale-95"
-            :data-active="studioOpen ? 'true' : undefined"
-            :aria-expanded="studioOpen"
-            aria-label="打开主题与布局工坊"
-            title="切换主题、布局与封面取色"
-            @click="toggleStudio"
-          >
-            <Palette :size="14" />
-            <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15" :style="conicStopsStyle(activeSkin.stops)" />
-            <span>主题</span>
-            <Sparkles v-if="coverSync" :size="11" class="opacity-80" />
-          </button>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              class="canvas-pill inline-flex h-9 min-w-[2.25rem] shrink-0 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold tracking-wide backdrop-blur transition-transform hover:scale-105 active:scale-95"
+              :aria-label="t('lang.switchTo')"
+              :title="t('lang.switchTo')"
+              @click="toggleLocale"
+            >
+              {{ t('lang.shortSwitch') }}
+            </button>
+
+            <button
+              type="button"
+              class="canvas-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur transition-transform hover:scale-105 active:scale-95"
+              :data-active="studioOpen ? 'true' : undefined"
+              :aria-expanded="studioOpen"
+              :aria-label="bi('打开主题与布局工坊', 'Open theme and layout studio')"
+              :title="bi('切换主题、布局与封面取色', 'Switch theme, layout & cover sync')"
+              @click="toggleStudio"
+            >
+              <Palette :size="14" />
+              <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15" :style="conicStopsStyle(activeSkin.stops)" />
+              <span>{{ t('lyrics.theme') }}</span>
+              <Sparkles v-if="coverSync" :size="11" class="opacity-80" />
+            </button>
+          </div>
         </header>
 
       <!-- ── Layout 1: split (经典两栏) ────────────────────────────────── -->
@@ -616,10 +632,10 @@ onBeforeUnmount(() => {
 
             <div class="text-center lg:hidden">
               <h1 class="truncate font-serif text-xl font-semibold tracking-tight sm:text-2xl" :style="{ color: activeSkin.ink }">
-                {{ title || '暂无播放' }}
+                {{ title || bi('暂无播放', 'Nothing playing') }}
               </h1>
               <p class="mt-0.5 truncate text-xs uppercase tracking-[0.2em]" :style="secondaryInkStyle">
-                {{ artist || '选择一首歌开始' }}
+                {{ artist || bi('选择一首歌开始', 'Choose a track to play') }}
               </p>
             </div>
           </div>
@@ -657,10 +673,10 @@ onBeforeUnmount(() => {
               :class="activeSkin.lightText ? 'drop-shadow-[0_2px_22px_rgba(0,0,0,0.4)]' : 'drop-shadow-[0_1px_16px_rgba(255,255,255,0.28)]'"
               :style="{ color: activeSkin.ink }"
             >
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </h1>
             <p class="mt-2 truncate text-xs uppercase tracking-[0.26em]" :style="secondaryInkStyle">
-              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
             </p>
           </div>
 
@@ -702,10 +718,10 @@ onBeforeUnmount(() => {
               :class="activeSkin.lightText ? 'drop-shadow-[0_2px_24px_rgba(0,0,0,0.4)]' : 'drop-shadow-[0_1px_18px_rgba(255,255,255,0.28)]'"
               :style="{ color: activeSkin.ink }"
             >
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </h1>
             <p class="mt-1.5 truncate text-[11px] uppercase tracking-[0.26em]" :style="secondaryInkStyle">
-              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
             </p>
           </div>
         </div>
@@ -786,10 +802,10 @@ onBeforeUnmount(() => {
 
             <div class="text-center lg:text-left">
               <h1 class="line-clamp-2 font-serif text-xl font-bold leading-tight tracking-tight sm:text-2xl" :style="{ color: activeSkin.ink }">
-                {{ title || '暂无播放' }}
+                {{ title || bi('暂无播放', 'Nothing playing') }}
               </h1>
               <p class="mt-1 truncate text-xs uppercase tracking-[0.22em]" :style="secondaryInkStyle">
-                {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+                {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
               </p>
             </div>
           </div>
@@ -861,10 +877,10 @@ onBeforeUnmount(() => {
                 :class="activeSkin.lightText ? 'drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)]' : 'drop-shadow-[0_1px_12px_rgba(255,255,255,0.35)]'"
                 :style="{ color: activeSkin.ink }"
               >
-                {{ title || '暂无播放' }}
+                {{ title || bi('暂无播放', 'Nothing playing') }}
               </h1>
               <p class="mt-0.5 truncate text-xs uppercase tracking-[0.22em]" :style="secondaryInkStyle">
-                {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+                {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
               </p>
             </div>
           </div>
@@ -902,10 +918,10 @@ onBeforeUnmount(() => {
               :class="activeSkin.lightText ? 'drop-shadow-[0_2px_18px_rgba(0,0,0,0.55)]' : 'drop-shadow-[0_1px_12px_rgba(255,255,255,0.35)]'"
               :style="{ color: activeSkin.ink }"
             >
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </h1>
             <p class="mt-1.5 truncate text-xs uppercase tracking-[0.24em]" :style="secondaryInkStyle">
-              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
             </p>
           </div>
 
@@ -975,10 +991,10 @@ onBeforeUnmount(() => {
         <section class="order-2 flex min-h-0 min-w-0 flex-1 flex-col lg:order-none">
           <div class="hidden flex-shrink-0 pb-2 lg:block">
             <h1 class="truncate font-serif text-3xl font-semibold tracking-tight xl:text-4xl" :style="{ color: activeSkin.ink }">
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </h1>
             <p class="mt-1.5 truncate text-xs uppercase tracking-[0.24em]" :style="secondaryInkStyle">
-              {{ artist || '选择一首歌开始' }} <span v-if="album">· {{ album }}</span>
+              {{ artist || bi('选择一首歌开始', 'Choose a track to play') }} <span v-if="album">· {{ album }}</span>
             </p>
           </div>
 
@@ -1028,8 +1044,8 @@ onBeforeUnmount(() => {
         <button
           @click="goBack"
           class="group grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white/90 backdrop-blur-md transition-all duration-300 hover:bg-white/20 hover:text-white"
-          aria-label="返回"
-          title="返回"
+          :aria-label="bi('返回', 'Back')"
+          :title="bi('返回', 'Back')"
         >
           <ArrowLeft :size="16" class="transition-transform group-hover:-translate-x-0.5" />
         </button>
@@ -1038,18 +1054,28 @@ onBeforeUnmount(() => {
           <div class="text-xs font-semibold uppercase tracking-wider text-white">Now Playing</div>
         </div>
 
-        <div class="lyrics-canvas shrink-0" data-skin-tone="dark">
+        <div class="lyrics-canvas flex shrink-0 items-center gap-1.5" data-skin-tone="dark">
+          <button
+            type="button"
+            class="canvas-pill inline-flex h-9 min-w-[2.25rem] shrink-0 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold tracking-wide backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
+            :aria-label="t('lang.switchTo')"
+            :title="t('lang.switchTo')"
+            @click="toggleLocale"
+          >
+            {{ t('lang.shortSwitch') }}
+          </button>
+
           <button
             type="button"
             class="canvas-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
             :data-active="studioOpen ? 'true' : undefined"
             :aria-expanded="studioOpen"
-            aria-label="打开主题与布局工坊"
-            title="切换主题、布局与背景皮肤"
+            :aria-label="bi('打开主题与布局工坊', 'Open theme and layout studio')"
+            :title="bi('切换主题、布局与背景皮肤', 'Switch theme, layout & backdrop skin')"
             @click="toggleStudio"
           >
             <Palette :size="14" />
-            <span>主题</span>
+            <span>{{ t('lyrics.theme') }}</span>
           </button>
         </div>
       </header>
@@ -1074,7 +1100,7 @@ onBeforeUnmount(() => {
 
           <div class="flex-shrink-0 space-y-1">
             <h1 class="line-clamp-2 text-2xl font-bold leading-tight tracking-tight text-white lg:text-3xl">
-              {{ title || '暂无播放' }}
+              {{ title || bi('暂无播放', 'Nothing playing') }}
             </h1>
             <div class="line-clamp-1 text-base font-medium text-white/60 lg:text-lg">
               {{ artist }}
@@ -1104,7 +1130,7 @@ onBeforeUnmount(() => {
                     playbackMode !== 'list' ? 'bg-white/10 text-blue-400' : 'text-white/40 hover:text-white',
                   ]"
                   :title="playbackModeTitle"
-                  aria-label="播放模式"
+                  :aria-label="bi('播放模式', 'Playback mode')"
                 >
                   <component :is="playbackModeIcon" :size="18" />
                 </button>
@@ -1116,23 +1142,23 @@ onBeforeUnmount(() => {
                     'rounded-full p-2 transition-colors hover:bg-white/10 active:scale-95',
                     isLiked ? 'text-red-500' : 'text-white/40 hover:text-white',
                   ]"
-                  title="收藏"
+                  :title="bi('收藏', 'Bookmark')"
                 >
                   <Heart :size="18" :fill="isLiked ? 'currentColor' : 'none'" />
                 </button>
               </div>
 
               <div class="flex items-center gap-4">
-                <button @click="skipBackward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" aria-label="上一首">
+                <button @click="skipBackward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" :aria-label="t('player.prev')">
                   <SkipBack :size="24" fill="currentColor" />
                 </button>
 
-                <button @click="togglePlayPause" class="rounded-full bg-white p-3.5 text-black shadow-lg transition-all hover:scale-105 active:scale-95" :aria-label="isPlaying ? '暂停' : '播放'">
+                <button @click="togglePlayPause" class="rounded-full bg-white p-3.5 text-black shadow-lg transition-all hover:scale-105 active:scale-95" :aria-label="isPlaying ? t('player.pause') : t('player.play')">
                   <Play v-if="!isPlaying" :size="24" fill="currentColor" class="ml-0.5" />
                   <Pause v-else :size="24" fill="currentColor" />
                 </button>
 
-                <button @click="skipForward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" aria-label="下一首">
+                <button @click="skipForward" class="transform p-2 text-white/70 transition-colors duration-200 hover:scale-110 hover:text-white active:scale-95" :aria-label="t('player.next')">
                   <SkipForward :size="24" fill="currentColor" />
                 </button>
               </div>
@@ -1146,8 +1172,8 @@ onBeforeUnmount(() => {
                     'rounded-full p-2 transition-colors hover:bg-white/10 active:scale-95',
                     fxOpen ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
                   ]"
-                  aria-label="输出音效"
-                  title="输出音效"
+                  :aria-label="t('player.fx')"
+                  :title="t('player.fx')"
                 >
                   <SlidersHorizontal :size="18" />
                 </button>
@@ -1201,18 +1227,18 @@ onBeforeUnmount(() => {
                     playbackMode !== 'list' ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
                   ]"
                   :title="playbackModeTitle"
-                  aria-label="播放模式"
+                  :aria-label="bi('播放模式', 'Playback mode')"
                 >
                   <component :is="playbackModeIcon" :size="20" />
                 </button>
-                <button @click="skipBackward" class="p-2 text-white/80 transition-transform active:scale-95" aria-label="上一首">
+                <button @click="skipBackward" class="p-2 text-white/80 transition-transform active:scale-95" :aria-label="t('player.prev')">
                   <SkipBack :size="24" fill="currentColor" />
                 </button>
-                <button @click="togglePlayPause" class="rounded-full bg-white p-3 text-black shadow-lg transition-transform active:scale-95" :aria-label="isPlaying ? '暂停' : '播放'">
+                <button @click="togglePlayPause" class="rounded-full bg-white p-3 text-black shadow-lg transition-transform active:scale-95" :aria-label="isPlaying ? t('player.pause') : t('player.play')">
                   <Play v-if="!isPlaying" :size="24" fill="currentColor" class="ml-0.5" />
                   <Pause v-else :size="24" fill="currentColor" />
                 </button>
-                <button @click="skipForward" class="p-2 text-white/80 transition-transform active:scale-95" aria-label="下一首">
+                <button @click="skipForward" class="p-2 text-white/80 transition-transform active:scale-95" :aria-label="t('player.next')">
                   <SkipForward :size="24" fill="currentColor" />
                 </button>
                 <button
@@ -1223,8 +1249,8 @@ onBeforeUnmount(() => {
                     'rounded-full p-2 transition-colors active:scale-95',
                     fxOpen ? 'bg-white/10 text-blue-400' : 'text-white/50 hover:text-white',
                   ]"
-                  aria-label="输出音效"
-                  title="输出音效"
+                  :aria-label="t('player.fx')"
+                  :title="t('player.fx')"
                 >
                   <SlidersHorizontal :size="20" />
                 </button>

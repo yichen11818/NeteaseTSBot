@@ -17,7 +17,9 @@ import {
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { useI18n } from '../i18n'
 
+const { bi, isEn, locale } = useI18n()
 const error = ref('')
 const history = ref<any[]>([])
 const loading = ref(false)
@@ -53,7 +55,7 @@ async function playTrack(track: any) {
     await apiPost(`/history/${track.id}/replay?${replayQuery(track, true)}`, {})
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`点歌失败: ${msg}`)
+    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
   }
 }
 
@@ -62,16 +64,27 @@ async function addToQueue(track: any) {
     await apiPost(`/history/${track.id}/replay?${replayQuery(track, false)}`, {})
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`添加到队列失败: ${msg}`)
+    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
 function formatDateTime(dateString: string): string {
   const date = new Date(dateString)
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(locale.value, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+function formatTime(dateString: string): string {
+  if (!isEn.value) {
+    return formatDateTime(dateString).split(' ')[1] || ''
+  }
+  const date = new Date(dateString)
+  return date.toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit'
   })
@@ -84,9 +97,9 @@ function getRelativeTime(dateString: string): string {
   const diffHours = Math.floor(diffMs / (1000 * 60 * 60))
   const diffDays = Math.floor(diffHours / 24)
   
-  if (diffHours < 1) return '刚刚'
-  if (diffHours < 24) return `${diffHours}小时前`
-  if (diffDays < 7) return `${diffDays}天前`
+  if (diffHours < 1) return bi('刚刚', 'Just now')
+  if (diffHours < 24) return bi(`${diffHours}小时前`, `${diffHours}h ago`)
+  if (diffDays < 7) return bi(`${diffDays}天前`, `${diffDays}d ago`)
   return formatDateTime(dateString)
 }
 
@@ -135,9 +148,9 @@ onMounted(() => {
             <Clock :size="18" />
           </div>
           <div class="flex items-center gap-3 min-w-0">
-            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">最近播放</h1>
+            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ bi('最近播放', 'Recently Played') }}</h1>
             <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              记录您最近收听的 200 首歌曲
+              {{ bi('记录您最近收听的 200 首歌曲', 'Your 200 most recently played tracks') }}
             </span>
           </div>
         </div>
@@ -147,7 +160,7 @@ onMounted(() => {
           class="btn-secondary text-sm py-1.5 px-3 shrink-0"
         >
           <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-          <span class="hidden sm:inline">刷新</span>
+          <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
         </button>
       </div>
     </div>
@@ -158,7 +171,7 @@ onMounted(() => {
       <div v-if="loading && !history.length" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-600 border-t-transparent"></div>
-          <div class="text-sm text-gray-500 font-medium">加载记录中...</div>
+          <div class="text-sm text-gray-500 font-medium">{{ bi('加载记录中...', 'Loading history...') }}</div>
         </div>
       </div>
 
@@ -166,7 +179,7 @@ onMounted(() => {
       <div v-else-if="error" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
         <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
           <AlertCircle :size="18" />
-          加载失败
+          {{ bi('加载失败', 'Failed to load') }}
         </div>
         <div class="text-red-600 text-sm">{{ error }}</div>
       </div>
@@ -176,8 +189,8 @@ onMounted(() => {
         <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-5 text-blue-600 border border-blue-200">
           <Clock :size="30" />
         </div>
-        <div class="text-gray-900 text-lg font-semibold mb-1.5">暂无播放记录</div>
-        <div class="text-sm text-gray-500">开始播放音乐后，这里会显示您的播放历史</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('暂无播放记录', 'No playback history yet') }}</div>
+        <div class="text-sm text-gray-500">{{ bi('开始播放音乐后，这里会显示您的播放历史', 'Tracks you play will appear here') }}</div>
       </div>
 
       <!-- History content -->
@@ -185,11 +198,11 @@ onMounted(() => {
         <div class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div class="music-list-head hidden lg:grid music-grid-history px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
             <span class="text-center">#</span>
-            <span>标题</span>
-            <span>歌手</span>
-            <span>专辑</span>
-            <span class="text-right">播放时间</span>
-            <span class="text-right">操作</span>
+            <span>{{ bi('标题', 'Title') }}</span>
+            <span>{{ bi('歌手', 'Artist') }}</span>
+            <span>{{ bi('专辑', 'Album') }}</span>
+            <span class="text-right">{{ bi('播放时间', 'Played') }}</span>
+            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
           </div>
 
           <div class="divide-y divide-gray-100">
@@ -243,7 +256,7 @@ onMounted(() => {
 
               <div class="hidden lg:flex flex-col items-end whitespace-nowrap">
                 <span class="text-xs font-medium text-gray-600">{{ getRelativeTime(track.played_at) }}</span>
-                <span class="text-[10px] text-gray-400 font-mono mt-0.5">{{ formatDateTime(track.played_at).split(' ')[1] || '' }}</span>
+                <span class="text-[10px] text-gray-400 font-mono mt-0.5">{{ formatTime(track.played_at) }}</span>
               </div>
 
               <div class="flex items-center justify-end gap-1">
@@ -253,7 +266,7 @@ onMounted(() => {
                   target="_blank"
                   rel="noreferrer noopener"
                   class="music-list-action"
-                  title="查看原视频"
+                  :title="bi('查看原视频', 'Open original video')"
                 >
                   <ExternalLink :size="16" />
                 </a>
@@ -261,7 +274,7 @@ onMounted(() => {
                   type="button"
                   @click="addToQueue(track)"
                   class="music-list-action"
-                  title="添加到队列"
+                  :title="bi('添加到队列', 'Add to queue')"
                 >
                   <Plus :size="16" />
                 </button>
@@ -269,7 +282,7 @@ onMounted(() => {
                   type="button"
                   @click="playTrack(track)"
                   class="music-list-action"
-                  title="立即播放"
+                  :title="bi('立即播放', 'Play now')"
                 >
                   <Play :size="16" />
                 </button>
@@ -280,7 +293,7 @@ onMounted(() => {
                     'music-list-action',
                     isLocalFav(track) ? 'music-list-action--liked' : ''
                   ]"
-                  :title="isLocalFav(track) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFav(track) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="16" :fill="isLocalFav(track) ? 'currentColor' : 'none'" />
                 </button>

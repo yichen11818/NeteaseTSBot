@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { artworkUrl } from '../utils/artwork'
+import { useI18n } from '../i18n'
+
+const { bi } = useI18n()
 
 const props = defineProps<{
   artwork: string
@@ -37,8 +40,8 @@ watch(() => props.artwork, () => {
     <button
       type="button"
       class="group relative aspect-square w-full cursor-pointer rounded-full p-2.5 focus:outline-none"
-      :aria-label="isPlaying ? '暂停黑胶播放' : '开始黑胶播放'"
-      :title="isPlaying ? '点击黑胶盘面暂停' : '点击黑胶盘面播放'"
+      :aria-label="isPlaying ? bi('暂停黑胶播放', 'Pause vinyl playback') : bi('开始黑胶播放', 'Start vinyl playback')"
+      :title="isPlaying ? bi('点击黑胶盘面暂停', 'Click record to pause') : bi('点击黑胶盘面播放', 'Click record to play')"
       @click="emit('toggle-play')"
     >
       <!-- Outer chrome bezel -->

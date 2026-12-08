@@ -22,7 +22,7 @@
       
       <div v-if="recovery.pending" role="status" aria-live="polite" class="mt-2 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
         <span>{{ pendingRecoveryMessage }}</span>
-        <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">停止并取消重试</button>
+        <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">{{ bi('停止并取消重试', 'Stop & cancel retry') }}</button>
       </div>
 
       <!-- Main player content -->
@@ -32,7 +32,7 @@
           <button
             @click="openLyrics"
             class="relative w-10 h-10 sm:w-12 sm:h-12 rounded-lg flex-shrink-0 overflow-hidden group shadow-sm ring-1 ring-black/5"
-            title="查看歌词"
+            :title="bi('查看歌词', 'View lyrics')"
           >
             <img 
               v-if="currentTrack?.artwork" 
@@ -53,7 +53,7 @@
           
           <div class="min-w-0 flex-1 flex flex-col justify-center">
             <div class="font-semibold text-gray-900 truncate text-sm leading-tight hover:underline cursor-pointer" @click="openLyrics">
-              {{ currentTrack?.title || '未播放' }}
+              {{ currentTrack?.title || bi('未播放', 'Not playing') }}
             </div>
             <div class="text-xs text-gray-500 truncate mt-0.5">
               {{ currentTrack?.artist || 'Ready to play' }}
@@ -86,7 +86,7 @@
                   : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
               ]"
               :title="playbackModeTitle"
-              aria-label="播放模式"
+              :aria-label="bi('播放模式', 'Playback mode')"
             >
               <component :is="playbackModeIcon" :size="18" />
               <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
@@ -94,7 +94,7 @@
             
             <button 
               @click="skipBackward"
-              aria-label="上一首"
+              :aria-label="t('player.prev')"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
               <SkipBack :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
@@ -102,7 +102,7 @@
             
             <button 
               @click="togglePlayPause"
-              :aria-label="playerState.isPlaying ? '暂停' : '播放'"
+              :aria-label="playerState.isPlaying ? t('player.pause') : t('player.play')"
               class="theme-player-play-btn p-2 sm:p-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11"
             >
               <Play v-if="!playerState.isPlaying" :size="18" class="sm:w-5 sm:h-5 ml-0.5" fill="currentColor" />
@@ -111,7 +111,7 @@
             
             <button 
               @click="skipForward"
-              aria-label="下一首"
+              :aria-label="t('player.next')"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
               <SkipForward :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
@@ -127,7 +127,7 @@
           <div class="items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
-              aria-label="静音切换"
+              :aria-label="bi('静音切换', 'Toggle mute')"
               class="p-1.5 text-gray-500 hover:text-gray-800 transition-colors"
             >
               <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="19" />
@@ -157,7 +157,7 @@
                   :value="volumePercent"
                   @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
                   class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
-                  aria-label="音量"
+                  :aria-label="bi('音量', 'Volume')"
                   @focus="volumeFocused = true"
                   @blur="volumeFocused = false"
                 />
@@ -175,7 +175,7 @@
             v-if="canUseEffects"
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-3 ml-0.5 shrink-0"
             :class="showFxPanel ? 'text-blue-600' : ''"
-            title="输出音效"
+            :title="t('player.fx')"
             @click="showFxPanel = !showFxPanel"
           >
             <MoreHorizontal :size="20" />
@@ -235,8 +235,10 @@ import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackR
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import AudioEffectsCard from './AudioEffectsCard.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { useI18n } from '../i18n'
 
 const router = useRouter()
+const { t, bi, isEn } = useI18n()
 
 interface Track {
   id: number
@@ -277,14 +279,32 @@ const playerState = ref<PlayerState>({
 const error = ref('')
 const recovery = ref<PlaybackRecoveryStatus>({ pending: false })
 const recoveryUpdatedAt = ref(Date.now())
-const pendingRecoveryMessage = computed(() => recoveryMessage(recovery.value, recoveryUpdatedAt.value))
+const pendingRecoveryMessage = computed(() => {
+  const status = recovery.value
+  if (!status.pending) return ''
+  if (!isEn.value) return recoveryMessage(status, recoveryUpdatedAt.value)
+  const target = status.target_id ? `Track #${status.target_id}` : 'Queue'
+  const seconds = Math.max(0, Math.ceil((status.next_retry_at ?? recoveryUpdatedAt.value / 1000) - recoveryUpdatedAt.value / 1000))
+  const reasons: Record<string, string> = {
+    network_timeout: 'Network timeout',
+    network_error: 'Network error',
+    rate_limited: 'Rate limited',
+    upstream_unavailable: 'Source unavailable',
+    upstream_risk: 'Platform restriction',
+  }
+  const reason = reasons[status.last_reason ?? '']
+  const suffix = reason ? ` · ${reason}` : ''
+  if (status.phase === 'cooldown') return `${target} temporarily unavailable; retrying after ${seconds}s cooldown${suffix}`
+  if (status.phase === 'starting') return `Preparing to resume ${target}${suffix}`
+  return `Retrying ${target} in ${seconds}s (${status.attempt ?? 0}/${status.retry_count ?? 0})${suffix}`
+})
 
 async function stopRecovery() {
   try {
     await apiPost('/voice/stop', {})
     await loadPlayerState()
   } catch (e: any) {
-    error.value = e.message || '停止失败'
+    error.value = e.message || bi('停止失败', 'Failed to stop')
   }
 }
 const isLiked = ref(false)
@@ -370,16 +390,18 @@ const playbackMode = computed<PlaybackMode>(() => {
 const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
-      return playerState.value.repeatMode === 'all' ? '随机循环' : '随机播放'
+      return playerState.value.repeatMode === 'all' ? bi('随机循环', 'Shuffle loop') : t('player.modeShuffle')
     case 'repeat_all':
-      return '列表循环'
+      return t('player.modeRepeatAll')
     case 'repeat_one':
-      return '单曲循环'
+      return t('player.modeRepeatOne')
     default:
-      return '顺序播放'
+      return t('player.modeOrder')
   }
 })
-const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
+const playbackModeTitle = computed(() =>
+  bi(`播放模式：${playbackModeLabel.value}，点击切换`, `Playback mode: ${playbackModeLabel.value} (click to switch)`),
+)
 const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
@@ -392,12 +414,12 @@ const playbackModeIcon = computed(() => {
       return ListMusic
   }
 })
-const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }[] = [
-  { value: 'list', label: '顺序播放', icon: ListMusic },
-  { value: 'shuffle', label: '随机播放', icon: Shuffle },
-  { value: 'repeat_all', label: '列表循环', icon: Repeat },
-  { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
-]
+const playbackModeOptions = computed<{ value: PlaybackMode; label: string; icon: unknown }[]>(() => [
+  { value: 'list', label: t('player.modeOrder'), icon: ListMusic },
+  { value: 'shuffle', label: t('player.modeShuffle'), icon: Shuffle },
+  { value: 'repeat_all', label: t('player.modeRepeatAll'), icon: Repeat },
+  { value: 'repeat_one', label: t('player.modeRepeatOne'), icon: Repeat1 },
+])
 
 // Format time in MM:SS format
 function formatTime(seconds: number): string {
@@ -562,7 +584,7 @@ async function setRepeatMode(mode: PlayerState['repeatMode']) {
 }
 
 async function cyclePlaybackMode() {
-  const modes = playbackModeOptions.map((option) => option.value)
+  const modes = playbackModeOptions.value.map((option) => option.value)
   const index = modes.indexOf(playbackMode.value)
   await setPlaybackMode(modes[(index + 1) % modes.length])
 }

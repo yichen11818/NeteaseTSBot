@@ -19,7 +19,9 @@ import EmptyState from '../components/EmptyState.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { getFavoritePlaylists, getFavoriteSongs, toggleFavoritePlaylist, toggleFavoriteSong } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
+import { useI18n } from '../i18n'
 
+const { t, bi, isEn, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const playlistId = route.params.id as string
@@ -77,7 +79,7 @@ async function loadPlaylistDetail() {
       refreshFavSongs()
       refreshFavPlaylist()
     } else {
-      error.value = '未找到歌单信息'
+      error.value = bi('未找到歌单信息', 'Playlist not found')
     }
   } catch (e: any) {
     error.value = String(e?.message ?? e)
@@ -92,10 +94,12 @@ async function playAll() {
   error.value = ''
   status.value = ''
 
+  const playlistName = playlist.value?.name || bi('未知歌单', 'Untitled Playlist')
   const confirmed = confirm(
-    `确定要将歌单《${playlist.value?.name || '未知歌单'}》的全部 ${tracks.value.length} 首歌曲添加到播放队列并开始播放吗？
-
-第一首会立即开始播放，其余歌曲将依次加入队列。`,
+    bi(
+      `确定要将歌单《${playlistName}》的全部 ${tracks.value.length} 首歌曲添加到播放队列并开始播放吗？\n\n第一首会立即开始播放，其余歌曲将依次加入队列。`,
+      `Add all ${tracks.value.length} tracks from "${playlistName}" to the queue and start playing?\n\nThe first track will play immediately and the rest will be queued in order.`,
+    ),
   )
   
   if (!confirmed) {
@@ -105,17 +109,26 @@ async function playAll() {
   const result = await enqueueNeteaseTracks(tracks.value, {
     playFirst: true,
     onProgress(current, total, title) {
-      status.value = `正在添加 ${current}/${total}：${title}`
+      status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
     },
   })
 
   if (result.failed.length > 0) {
-    error.value = `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`
+    error.value = bi(
+      `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
+      `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
+    )
   }
   
   status.value = result.failed.length > 0
-    ? `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`
-    : `已添加 ${result.addedCount} 首歌曲到播放队列`
+    ? bi(
+        `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
+        `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
+      )
+    : bi(
+        `已添加 ${result.addedCount} 首歌曲到播放队列`,
+        `Added ${result.addedCount} track(s) to queue`,
+      )
   setTimeout(() => status.value = '', 5000)
 }
 
@@ -124,13 +137,16 @@ async function enqueue(track: any, playNow: boolean = false) {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(track, playNow))
     
     if (!status.value) { // Don't overwrite bulk status
-      status.value = `已添加 "${track.name}" 到队列${playNow ? ' (正在播放)' : ''}`
+      status.value = bi(
+        `已添加 "${track.name}" 到队列${playNow ? ' (正在播放)' : ''}`,
+        `Added "${track.name}" to queue${playNow ? ' (now playing)' : ''}`,
+      )
       setTimeout(() => status.value = '', 3000)
     }
   } catch (e: any) {
     console.error('Failed to enqueue:', e)
     const msg = String(e?.message ?? e)
-    showActionError(playNow ? `点歌失败: ${msg}` : `添加到队列失败: ${msg}`)
+    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
@@ -142,10 +158,16 @@ function formatDuration(dt: number): string {
 
 function formatDate(timestamp: number): string {
   if (!timestamp) return ''
-  return new Date(timestamp).toLocaleDateString()
+  return new Date(timestamp).toLocaleDateString(locale.value)
 }
 
 function formatCount(count: number): string {
+  if (isEn.value) {
+    if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`
+    if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
+    if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`
+    return String(count)
+  }
   if (count > 100000000) return `${(count / 100000000).toFixed(1)}亿`
   if (count > 10000) return `${(count / 10000).toFixed(1)}万`
   return String(count)
@@ -183,27 +205,27 @@ onMounted(() => {
         v-if="playlist"
         class="ml-auto p-2 rounded-full backdrop-blur-md shadow-sm transition-colors"
         :class="isFavPlaylist ? 'bg-pink-50 text-pink-600 hover:bg-pink-100' : 'bg-white/50 text-gray-600 hover:bg-pink-50 hover:text-pink-600'"
-        :title="isFavPlaylist ? '取消本地收藏' : '本地收藏歌单'"
+        :title="isFavPlaylist ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏歌单', 'Bookmark playlist')"
         @click="togglePlaylist"
       >
         <Heart :size="20" :fill="isFavPlaylist ? 'currentColor' : 'none'" />
       </button>
       <h1 class="text-xl font-bold text-gray-900/80 truncate opacity-0 transition-opacity duration-300" :class="{ 'opacity-100': false }">
         <!-- Optional: Show title on scroll -->
-        歌单详情
+        {{ bi('歌单详情', 'Playlist Details') }}
       </h1>
     </div>
 
     <div class="relative z-10 flex-1 overflow-y-auto scrollbar-thin px-4 md:px-6 pb-24">
       <div v-if="loading" class="h-64 flex items-center justify-center">
-        <LoadingSpinner text="加载歌单详情..." />
+        <LoadingSpinner :text="bi('加载歌单详情...', 'Loading playlist...')" />
       </div>
 
       <div v-else-if="error" class="h-64 flex items-center justify-center">
         <div class="bg-red-50 border border-red-200 rounded-xl p-6 text-center max-w-md mx-auto">
-          <div class="text-red-800 font-medium mb-2">加载失败</div>
+          <div class="text-red-800 font-medium mb-2">{{ bi('加载失败', 'Failed to load') }}</div>
           <div class="text-red-600 text-sm mb-4">{{ error }}</div>
-          <button @click="loadPlaylistDetail" class="btn-secondary">重试</button>
+          <button @click="loadPlaylistDetail" class="btn-secondary">{{ t('common.retry') }}</button>
         </div>
       </div>
 
@@ -238,9 +260,9 @@ onMounted(() => {
               />
               <span class="font-semibold text-gray-800">{{ playlist.creator?.nickname }}</span>
               <span class="text-gray-300 mx-1">•</span>
-              <span class="text-sm text-gray-500">{{ formatDate(playlist.createTime) }} 创建</span>
+              <span class="text-sm text-gray-500">{{ bi(`${formatDate(playlist.createTime)} 创建`, `Created ${formatDate(playlist.createTime)}`) }}</span>
               <span class="text-gray-300 mx-1">•</span>
-              <span class="text-sm text-gray-500">{{ tracks.length }} 首歌曲</span>
+              <span class="text-sm text-gray-500">{{ bi(`${tracks.length} 首歌曲`, tracks.length === 1 ? '1 track' : `${tracks.length} tracks`) }}</span>
             </div>
 
             <p v-if="playlist.description" class="text-sm text-gray-500 mb-6 md:mb-8 line-clamp-2 max-w-2xl leading-relaxed">
@@ -250,7 +272,7 @@ onMounted(() => {
             <div class="flex gap-4">
               <button @click="playAll" class="btn-primary px-8 py-3 text-lg shadow-lg shadow-blue-500/30 hover:shadow-blue-500/40 hover:-translate-y-0.5 transition-all w-full md:w-auto flex justify-center">
                 <Play :size="20" fill="currentColor" />
-                播放全部
+                {{ bi('播放全部', 'Play All') }}
               </button>
               <button
                 @click="togglePlaylist"
@@ -258,7 +280,7 @@ onMounted(() => {
                 :class="isFavPlaylist ? 'bg-pink-50 text-pink-700 border-pink-200' : ''"
               >
                 <Heart :size="20" :fill="isFavPlaylist ? 'currentColor' : 'none'" />
-                {{ isFavPlaylist ? '已收藏' : '本地收藏' }}
+                {{ isFavPlaylist ? bi('已收藏', 'Bookmarked') : bi('本地收藏', 'Bookmark') }}
               </button>
               <!-- <button class="btn-secondary px-6 shadow-sm hover:shadow">
                 <Heart :size="20" />
@@ -278,10 +300,10 @@ onMounted(() => {
             <thead class="text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
               <tr>
                 <th class="px-3 md:px-6 py-4 w-16 text-center font-medium">#</th>
-                <th class="px-3 md:px-6 py-4 font-medium">标题</th>
-                <th class="px-3 md:px-6 py-4 hidden md:table-cell font-medium">歌手</th>
-                <th class="px-3 md:px-6 py-4 hidden lg:table-cell font-medium">专辑</th>
-                <th class="px-3 md:px-6 py-4 w-24 text-right font-medium">时长</th>
+                <th class="px-3 md:px-6 py-4 font-medium">{{ bi('标题', 'Title') }}</th>
+                <th class="px-3 md:px-6 py-4 hidden md:table-cell font-medium">{{ bi('歌手', 'Artist') }}</th>
+                <th class="px-3 md:px-6 py-4 hidden lg:table-cell font-medium">{{ bi('专辑', 'Album') }}</th>
+                <th class="px-3 md:px-6 py-4 w-24 text-right font-medium">{{ bi('时长', 'Duration') }}</th>
                 <th class="px-3 md:px-6 py-4 w-24"></th>
               </tr>
             </thead>
@@ -316,14 +338,14 @@ onMounted(() => {
                     <button 
                       @click="enqueue(track, true)"
                       class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-100/50 rounded-lg transition-colors"
-                      title="立即播放"
+                      :title="bi('立即播放', 'Play now')"
                     >
                       <Play :size="18" />
                     </button>
                     <button 
                       @click="enqueue(track, false)"
                       class="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-                      title="添加到队列"
+                      :title="bi('添加到队列', 'Add to queue')"
                     >
                       <Plus :size="18" />
                     </button>
@@ -331,7 +353,7 @@ onMounted(() => {
                       @click="toggleSong(track)"
                       class="p-2 rounded-lg transition-colors"
                       :class="isFavSong(track) ? 'text-pink-600 bg-pink-50 hover:bg-pink-100' : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'"
-                      :title="isFavSong(track) ? '取消本地收藏' : '本地收藏'"
+                      :title="isFavSong(track) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                     >
                       <Heart :size="18" :fill="isFavSong(track) ? 'currentColor' : 'none'" />
                     </button>
@@ -343,7 +365,7 @@ onMounted(() => {
           
           <div v-if="!tracks.length" class="p-16 text-center text-gray-400">
             <Music :size="48" class="mx-auto mb-4 opacity-20" />
-            <p>暂无歌曲</p>
+            <p>{{ bi('暂无歌曲', 'No tracks yet') }}</p>
           </div>
         </div>
       </div>
