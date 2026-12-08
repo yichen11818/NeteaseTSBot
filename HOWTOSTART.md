@@ -249,20 +249,26 @@ docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml 
 如果你不想在本机构建，也可以直接使用仓库发布的预构建镜像。项目额外提供了 `docker-compose.prebuilt.yml`：
 
 ```bash
-# Docker Hub（默认 latest）
+# Docker Hub（默认 latest；内置 restart: unless-stopped 与 json-file 日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# 可选：同时启动内网网易云 API 容器（binaryify/netease_cloud_music_api:latest）
+# 启动后在 Web 系统配置中将网易云 API 地址设为 http://ncm-api:3000/
+docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
 # 固定版本，例如 v1.2.0
 TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 改用 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
-TSBOT_IMAGE_NAMESPACE=yumi118 \
+TSBOT_IMAGE_NAMESPACE=yichen11818 \
 docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
 补充说明：
 
+- `docker-compose.prebuilt.yml` 默认仅拉起 `voice-service`、`backend`、`web` 三个服务（与原先一致），`ncm-api` 属于 `--profile netease` 可选服务，不向宿主机暴露 `3000` 端口；可用 `TSBOT_NCM_API_IMAGE` 覆盖镜像地址。
+- 预构建镜像工作流同时支持 `linux/amd64` 与 `linux/arm64`（`v1.2.0` 之后推送的 `latest` 及后续 tag 开始提供多架构 manifest；历史 `v1.2.0` 及更早 tag 仅为 `linux/amd64`）。
 - GitHub **Packages** 页面显示的是 GHCR 包；如果只推 Docker Hub，这里会是空的。
 - 现在看到 `backend` / `web` / `voice-service` 三个镜像仓库是正常的，因为当前发布策略就是按三个服务分别构建。
 - GitHub **Releases** 页面里的 `tar.gz` 与 `SHA256SUMS.txt` 是软件包归档，不是 Docker 镜像。

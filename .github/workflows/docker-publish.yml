@@ -79,8 +79,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -88,12 +88,41 @@ jobs:
           - service: backend
             dockerfile: Dockerfile.backend
             image_suffix: backend
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - service: backend
+            dockerfile: Dockerfile.backend
+            image_suffix: backend
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - service: web
             dockerfile: Dockerfile.web
             image_suffix: web
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - service: web
+            dockerfile: Dockerfile.web
+            image_suffix: web
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - service: voice-service
             dockerfile: Dockerfile.voice-service
             image_suffix: voice-service
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - service: voice-service
+            dockerfile: Dockerfile.voice-service
+            image_suffix: voice-service
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+
+    if: matrix.arch == 'amd64' || github.event_name != 'pull_request'
 
     steps:
       - name: Checkout source
@@ -144,32 +173,180 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker metadata
+      - name: Extract OCI labels
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: |
             docker.io/${{ steps.prep.outputs.namespace }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
             ghcr.io/${{ steps.prep.outputs.ghcr_owner }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.service }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: Build image (PR check)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+      - name: Build and push image by digest
+        id: build
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,"name=docker.io/${{ steps.prep.outputs.namespace }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }},ghcr.io/${{ steps.prep.outputs.ghcr_owner }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}",push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+      - name: Export image digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}.digest"
+
+      - name: Upload digest artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.service }}-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}.digest
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: backend
+            image_suffix: backend
+            short_desc: "TSBot FastAPI backend — TeamSpeak 3/6 music bot (Netease / QQ Music / Bilibili)"
+          - service: web
+            image_suffix: web
+            short_desc: "TSBot Web console — panoramic Vue 3 player, 16 themes & multi-server proxy"
+          - service: voice-service
+            image_suffix: voice-service
+            short_desc: "TSBot Rust voice service — native TeamSpeak 3/6 Opus streamer over gRPC"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Download architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-${{ matrix.service }}-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Normalize image names
+        id: prep
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          namespace="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
+          if [ -z "$namespace" ]; then
+            namespace="$GITHUB_REPOSITORY_OWNER"
+          fi
+          namespace="$(echo "$namespace" | tr '[:upper:]' '[:lower:]')"
+          ghcr_owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          repo="$(echo "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')"
+          echo "namespace=${namespace}" >> "$GITHUB_OUTPUT"
+          echo "ghcr_owner=${ghcr_owner}" >> "$GITHUB_OUTPUT"
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Docker Hub tags
+        id: meta_dh
+        uses: docker/metadata-action@v5
+        with:
+          images: docker.io/${{ steps.prep.outputs.namespace }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
             type=ref,event=tag
             type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=${{ matrix.service }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
-      - name: Build and push image
-        uses: docker/build-push-action@v6
+      - name: Compute GHCR tags
+        id: meta_ghcr
+        uses: docker/metadata-action@v5
         with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          images: ghcr.io/${{ steps.prep.outputs.ghcr_owner }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+
+      - name: Create multi-arch manifest lists (Docker Hub & GHCR)
+        env:
+          DH_REPO: docker.io/${{ steps.prep.outputs.namespace }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
+          GHCR_REPO: ghcr.io/${{ steps.prep.outputs.ghcr_owner }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
+          DH_TAGS: ${{ steps.meta_dh.outputs.tags }}
+          GHCR_TAGS: ${{ steps.meta_ghcr.outputs.tags }}
+        run: |
+          set -euo pipefail
+          AMD64_DIGEST="$(tr -d '[:space:]' < /tmp/digests/amd64.digest)"
+          ARM64_DIGEST="$(tr -d '[:space:]' < /tmp/digests/arm64.digest)"
+          echo "Merging ${AMD64_DIGEST} (amd64) + ${ARM64_DIGEST} (arm64)"
+
+          dh_args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && dh_args+=(-t "$tag")
+          done <<< "$DH_TAGS"
+          docker buildx imagetools create "${dh_args[@]}" "${DH_REPO}@${AMD64_DIGEST}" "${DH_REPO}@${ARM64_DIGEST}"
+          docker buildx imagetools inspect "${DH_REPO}:sha-${GITHUB_SHA::7}" || true
+
+          ghcr_args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && ghcr_args+=(-t "$tag")
+          done <<< "$GHCR_TAGS"
+          docker buildx imagetools create "${ghcr_args[@]}" "${GHCR_REPO}@${AMD64_DIGEST}" "${GHCR_REPO}@${ARM64_DIGEST}"
+
+      - name: Sync Docker Hub description and README
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.prep.outputs.namespace }}/${{ steps.prep.outputs.repo }}-${{ matrix.image_suffix }}
+          short-description: ${{ matrix.short_desc }}
+          readme-filepath: ./docker/README.dockerhub.md
 
   package:
     if: github.event_name != 'pull_request'

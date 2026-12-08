@@ -18,12 +18,18 @@
   <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
   </a>
+  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend">
+    <img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
   </a>
-  <img src="https://img.shields.io/badge/platform-Linux-informational?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational?style=flat-square" alt="Platform" />
   <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
     <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
+  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">
+    <img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" />
   </a>
   <a href="CONTRIBUTING.md">
     <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
@@ -36,12 +42,14 @@
 <p>
   <a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验</a> ·
   <a href="#界面预览">界面预览</a> ·
+  <a href="#对比传统方案">方案对比</a> ·
   <a href="#快速部署">快速部署</a> ·
   <a href="#功能特性">功能特性</a> ·
   <a href="#teamspeak-聊天指令">聊天指令</a> ·
   <a href="#多服务器部署">多服务器</a> ·
   <a href="docs/API.md">API 文档</a> ·
-  <a href="#参与贡献与致谢">参与贡献</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">社区讨论</a> ·
   <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">反馈问题</a>
 </p>
 
@@ -56,10 +64,12 @@
 
 ## 界面预览
 
+> 以下均为真实部署环境（TeamSpeak Server + `voice-service` + `backend` + `web` + 原生 TeamSpeak 客户端）实机运行截图。
+
 <div align="center">
-  <img src="docs/screenshots/v1.2/player-amll.png" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
+  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
   <br />
-  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、视差逐字歌词与居中时间轴</sub>
+  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、毛玻璃播控栏与景深同步歌词</sub>
 </div>
 
 <br />
@@ -67,22 +77,22 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-studio.png" alt="氛围工坊调参面板" /><br />
-      <sub><b>氛围工坊 · Ambient Studio</b>：4 种动态背景、24 组预设、封面取色与全中文调参</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
+      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器、封面取色与全中文调参</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-vinyl.png" alt="黑胶唱机与极光背景" /><br />
-      <sub><b>黑胶唱机 · 极光背景</b>：旋转唱片、拾音唱臂与深色高对比双语歌词</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
+      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 L/R 电平表与实时频道调音</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-cassette.png" alt="Hi-Fi 磁带机与晴空背景" /><br />
-      <sub><b>Hi-Fi 磁带机 · 晴空背景</b>：双带盘联动与 14 段立体声 L/R 电平表</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
+      <sub><b>原生 TeamSpeak 客户端实景</b>：独立频道身份、网页上传头像与实时客户端简介</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-split-fx.png" alt="经典两栏与输出音效悬浮窗" /><br />
-      <sub><b>经典两栏 · 输出音效浮层</b>：模糊专辑封面与毛玻璃实时音效面板</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="原生 TeamSpeak 频道聊天直接发送点歌指令" /><br />
+      <sub><b>频道聊天直接点歌</b>：游戏不切屏，直接发 <code>状态</code> / <code>歌单 日系</code> / <code>b站 BV号</code></sub>
     </td>
   </tr>
 </table>
@@ -90,28 +100,47 @@
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-queue.png" alt="Web 控制台播放队列（浅色主题）" /><br />
-      <sub><b>播放队列 · 默认浅色主题</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="B 站多 P、合集与收藏夹聚合搜索" /><br />
+      <sub><b>B 站搜索 · 分P / 合集 / 一键导入</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-ember.png" alt="16 套主题商店（余烬主题）" /><br />
-      <sub><b>主题商店 · 16 套主题（余烬）</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="网易云与 B 站混合播放队列" /><br />
+      <sub><b>跨平台混合队列 · 实时播控栏</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-sunset.png" alt="落日深色主题与输出音效悬浮窗" /><br />
-      <sub><b>深色主题 + 输出音效（落日）</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 套高对比度主题商店（落日深色主题）" /><br />
+      <sub><b>主题商店 · 16 套主题（落日）</b></sub>
     </td>
   </tr>
 </table>
 
 <details>
-<summary>📱 查看移动端播放页截图</summary>
+<summary>🖼️ 查看更多实机截图（三平台搜索 / Web 系统配置 / WebSpeak 浏览器端 / 移动端）</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-search-multi.webp" alt="三平台聚合搜索" /><br />
+      <sub><b>三平台聚合搜索（网易云 / QQ / B 站）</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-settings-ts.webp" alt="Web 系统配置与头像上传" /><br />
+      <sub><b>全 Web 系统配置 · 一键热重连</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/ts3-webspeak-live.webp" alt="WebSpeak 浏览器端实景" /><br />
+      <sub><b>配合 WebSpeak 浏览器直连听歌</b></sub>
+    </td>
+  </tr>
+</table>
 
 <div align="center">
   <br />
   <img src="docs/screenshots/v1.2/player-mobile.png" width="280" alt="TSBot 移动端全景播放页" />
   <br />
-  <sub><b>移动端全景播放页</b> — 底部贴合播控栏与居中提示条</sub>
+  <sub><b>移动端全景播放页</b> — 底部贴合播控栏与自适应布局</sub>
 </div>
 
 </details>
@@ -128,7 +157,17 @@
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
 
-> 历史版本说明：[v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+
+## 对比传统方案
+
+| 对比维度 | TSBot（NeteaseTSBot） | 传统 `TS3AudioBot` + 第三方插件 |
+| --- | --- | --- |
+| **架构解耦** | Rust 语音服务 + FastAPI 后端 + Vue 3 前端三服务拆分，独立升级 | 主体、插件与音乐 API 强耦合，版本变动易整条链路失效 |
+| **TS3 / TS6 支持** | 原生 Rust 客户端直连，免老旧 C++ SDK，同时适配 TS3 / TS6 | 需额外折腾补丁或兼容配置 |
+| **音乐源维护** | **内建** QQ 音乐与 B 站（含分 P / 合集 / 收藏夹 / AI 字幕），外接标准网易云 API | 依赖社区第三方插件，关键网易云插件易停更失联 |
+| **交互与可视化** | 聊天指令 + 现代 Web 控制台、16 套主题、黑胶/磁带/AMLL 全景播放页与实时音效 | 以命令行盲敲指令为主，缺少可视化搜歌、歌词与音效调节 |
+| **多服与运维** | 全 Web 配置与扫码授权、单入口管理多台 TS 服务器、一键热重连 | 多靠手改配置文件与多套独立进程 |
 
 <a id="先把机器人跑起来"></a>
 
@@ -145,7 +184,13 @@ cp tsbot.env.example tsbot.env
 在 `tsbot.env` 中把 `TSBOT_COOKIE_KEY` 改为自己的随机密钥（可用 `openssl rand -hex 32` 生成），然后使用预构建镜像启动：
 
 ```bash
+# 默认启动（含内建 QQ 音乐 / B 站支持，已内置 restart: unless-stopped 与日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# 如需同时拉起网易云 API 容器（binaryify/netease_cloud_music_api），加上 netease profile：
+# docker compose -f docker-compose.prebuilt.yml --profile netease up -d
+# （启动后在 Web 系统配置将网易云 API 地址填为 http://ncm-api:3000/）
+
 docker compose -f docker-compose.prebuilt.yml ps
 ```
 
@@ -186,8 +231,8 @@ docker compose -f docker-compose.prebuilt.yml ps
 # 方式 A：使用 npx 直接启动
 npx NeteaseCloudMusicApi@latest
 
-# 方式 B：使用 Docker（常见镜像：binaryify/neteasecloudmusicapi）
-# docker run -d --name ncm-api -p 3000:3000 binaryify/neteasecloudmusicapi
+# 方式 B：使用 Docker（或在 docker-compose.prebuilt.yml 中启用 --profile netease）
+# docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
 ```
 
 #### QQ 音乐（内建）
@@ -277,6 +322,8 @@ python scripts/multi_server.py --init-env
 | [docs/levels.md](docs/levels.md) | TeamSpeak 用户等级与指令权限系统（PR #19） |
 | [web/README.md](web/README.md) | 前端构建、开发代理与页面说明 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、代码规范与新手任务推荐 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本发布历史索引 |
+| [SECURITY.md](SECURITY.md) | 安全模型、密钥管理与漏洞上报说明 |
 
 <a id="快速开始推荐"></a>
 
@@ -401,7 +448,8 @@ make all
   <b>🌟 推荐项目 / Related Project</b><br><br>
   <a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">
     <img src="https://gh-card.dev/repos/EchoSixHIYA/WebSpeak-client-for-TeamSpeak.svg?fullname=true" alt="WebSpeak-client-for-TeamSpeak" />
-  </a>
+  </a><br />
+  <sub><a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">EchoSixHIYA/WebSpeak-client-for-TeamSpeak</a> — 开源 TeamSpeak 浏览器语音客户端</sub>
 </p>
 
 ## Docker 部署
@@ -465,7 +513,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 - `ghcr.io/<owner>/neteasetsbot-web:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-voice-service:<tag>`
 
-> 说明：GitHub **Packages** 页仅展示 GHCR 包；每个服务拆分为 **3 个独立镜像仓库** 属于正常结构；GitHub **Releases** 另提供 `tsbot-<version>-linux-amd64.tar.gz` 与 `SHA256SUMS.txt` 软件包（自 v1.0.0 起包含完整源码、多服务器部署工具、预编译 Voice 二进制与 Web 产物，具体用法见 [HOWTOSTART.md](HOWTOSTART.md)）。
+> 说明：预构建镜像工作流面向 `linux/amd64` 与 `linux/arm64` 发布（`v1.2.0` 之后推送的 `latest` 及新版本起支持 ARM64；历史 `v1.2.0` 及更早 tag 仅含 `amd64`）；GitHub **Packages** 页仅展示 GHCR 包；每个服务拆分为 **3 个独立镜像仓库** 属于正常结构；GitHub **Releases** 另提供 `tsbot-<version>-linux-amd64.tar.gz` 与 `SHA256SUMS.txt` 软件包（自 v1.0.0 起包含完整源码、多服务器部署工具、预编译 Voice 二进制与 Web 产物，具体用法见 [HOWTOSTART.md](HOWTOSTART.md)）。
 
 ## 默认端口与日志
 
@@ -580,6 +628,16 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | 补充单次部署连接多个 TeamSpeak 服务器的多机器人使用需求（[Issue #18](https://github.com/yichen11818/NeteaseTSBot/issues/18)）。 |
 
 也感谢所有试用、讨论和分享项目的朋友。欢迎通过 [贡献指南](CONTRIBUTING.md) 继续参与，或提交 PR 补充遗漏的贡献记录。
+
+## Star History
+
+<a href="https://www.star-history.com/#yichen11818/NeteaseTSBot&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+ </picture>
+</a>
 
 ## License
 

@@ -1,6 +1,14 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   voice-service:
     image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-voice-service:${TSBOT_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
     env_file:
       - tsbot.env
     volumes:
@@ -10,6 +18,8 @@ services:
 
   backend:
     image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-backend:${TSBOT_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
     env_file:
       - tsbot.env
     environment:
@@ -28,10 +38,21 @@ services:
 
   web:
     image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-web:${TSBOT_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
     depends_on:
       - backend
     ports:
       - "8080:8080"
+
+  # 可选：网易云音乐外部接口服务，仅在显式传入 `--profile netease` 时启动。
+  # 启动后在 Web「系统配置 → 音乐接口配置」填写 http://ncm-api:3000/ 即可。
+  ncm-api:
+    profiles:
+      - netease
+    image: ${TSBOT_NCM_API_IMAGE:-binaryify/netease_cloud_music_api:latest}
+    restart: unless-stopped
+    logging: *default-logging
 
 volumes:
   voicetmp:

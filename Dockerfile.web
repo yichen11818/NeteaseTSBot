@@ -1,4 +1,4 @@
-FROM node:20-bookworm-slim AS builder
+FROM --platform=$BUILDPLATFORM node:20-bookworm-slim AS builder
 
 WORKDIR /app/web
 
