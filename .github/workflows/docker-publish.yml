@@ -79,7 +79,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: backend
+            dockerfile: Dockerfile.backend
+          - service: web
+            dockerfile: Dockerfile.web
+          - service: voice-service
+            dockerfile: Dockerfile.voice-service
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (PR check)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-amd64
+
   build:
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -122,8 +154,6 @@ jobs:
             arch: arm64
             runner: ubuntu-24.04-arm
 
-    if: matrix.arch == 'amd64' || github.event_name != 'pull_request'
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -149,7 +179,6 @@ jobs:
           echo "repo=${repo}" >> "$GITHUB_OUTPUT"
 
       - name: Check Docker Hub credentials
-        if: github.event_name != 'pull_request'
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -158,7 +187,6 @@ jobs:
           test -n "$DOCKERHUB_TOKEN" || { echo 'Missing secret: DOCKERHUB_TOKEN'; exit 1; }
 
       - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: docker.io
@@ -166,7 +194,6 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -185,21 +212,8 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=MIT
 
-      - name: Build image (PR check)
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platform }}
-          push: false
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
-
       - name: Build and push image by digest
         id: build
-        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -213,13 +227,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
 
       - name: Export image digest
-        if: github.event_name != 'pull_request'
         run: |
           mkdir -p /tmp/digests
           printf '%s\n' "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}.digest"
 
       - name: Upload digest artifact
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.service }}-${{ matrix.arch }}
