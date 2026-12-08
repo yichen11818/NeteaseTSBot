@@ -1,0 +1,17 @@
+additionalProperties:
+  key: tsbot
+  name: TSBot
+  tags:
+    - Media
+    - Tool
+  shortDescZh: TeamSpeak 3/6 与 Discord 多平台音乐机器人（含全景播放页）
+  shortDescEn: Self-hosted TeamSpeak 3/6 & Discord music bot with panoramic Web UI
+  type: website
+  crossVersionUpdate: true
+  limit: 0
+  website: https://yichen11818.github.io/NeteaseTSBot/
+  github: https://github.com/yichen11818/NeteaseTSBot
+  document: https://github.com/yichen11818/NeteaseTSBot/blob/main/HOWTOSTART.md
+  architectures:
+    - amd64
+    - arm64

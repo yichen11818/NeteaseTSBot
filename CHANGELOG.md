@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+- **通用音源（`yt-dlp` / 本地音频 / 直链电台）**：新增 `backend/universal_sources.py`、`UniversalSourcePanel.vue`、聊天指令（`yt`/`ytadd`/`url`/`local`）及 Web 控制台「通用音源」设置项；支持 YouTube/SoundCloud 等千余站点搜索与歌单解析、本地音频库目录浏览与同名 `.lrc` 歌词加载（默认只读挂载 `./music:/app/music:ro` + 严格路径越界防护）、HTTP/HTTPS 直链与电台流（默认 SSRF 内网/回环拦截）
+- **Discord 语音驱动（DAVE E2EE）**：新增独立 `discord_voice/` 服务、`Dockerfile.discord-voice` 与 `docker-compose.discord.yml` 覆盖配置，完整复用 `proto/voice.proto` gRPC 契约与 FFmpeg 实时输出音效，基于 `discord.py >= 2.7` + `davey` 适配 Discord 强制端到端语音加密，支持 `!join` / `!leave` 跟随频道与 `voice-service.json` 热重载；纳入 `docker-publish.yml` 双架构镜像发布
+- **Web UI 完整中英双语国际化（i18n）**：新增 `web/src/i18n/`（支持 `?lang=en|zh`、浏览器语言自动识别、`localStorage` 持久化与顶栏/登录页/全屏播放页一键切换），覆盖全部视图、组件、16 套主题、5 套全景播放布局、氛围工坊、设置项与在线 Demo
+- **NAS / 面板应用商店包**：新增 `deploy/appstores/`（1Panel 官方规范包 + `logo.png`、CasaOS / ZimaOS 双语 `x-casaos` Compose、Unraid Compose Manager、飞牛 fnOS / 绿联 / 群晖通用粘贴即用 Compose）及自动化校验测试
+- **动态演示动图与宣传视频**：中英文 README 首屏换入高帧率实录动态 WebP（展示多音源、5 套全景播放页一键切换、氛围工坊与实时音效、16 套主题秒切）
 - 修复全屏播放页与控制台底部「输出音效」悬浮窗的层级堆叠与紧凑视口高度布局（[PR #41](https://github.com/yichen11818/NeteaseTSBot/pull/41)）
 - 新增 1280×640 自定义 GitHub Social Preview 与在线 Demo Open Graph / Twitter Card 元标签
 - 中英文 README 换入无横幅实机 WebP 截图（含原生 TeamSpeak 客户端实景与 B 站搜索），新增 Docker Pulls 徽章、传统方案对比表与 Star History；修复 `binaryify/netease_cloud_music_api` 镜像名拼写及 `HOWTOSTART.md` GHCR namespace 说明

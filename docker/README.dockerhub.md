@@ -1,18 +1,20 @@
 # TSBot (NeteaseTSBot)
 
-**Modern self-hosted TeamSpeak 3 / 6 multi-platform music bot** built with **Rust (gRPC voice client) + Python (FastAPI) + Vue 3**.
+**Modern self-hosted TeamSpeak 3 / 6 & Discord multi-platform music bot** built with **Rust / Python (gRPC voice drivers) + FastAPI + Vue 3**.
 
 - **GitHub Repository (MIT)**: https://github.com/yichen11818/NeteaseTSBot
-- **Online Live Demo**: https://yichen11818.github.io/NeteaseTSBot/
+- **Online Live Demo (EN / 中文)**: https://yichen11818.github.io/NeteaseTSBot/?lang=en
 - **Documentation & Multi-Server Guide**: https://github.com/yichen11818/NeteaseTSBot/blob/main/HOWTOSTART.md
+- **NAS / Panel App Stores (1Panel / CasaOS / Unraid / fnOS)**: https://github.com/yichen11818/NeteaseTSBot/tree/main/deploy/appstores
 
 ## Highlights
 
-- **Native TS3 / TS6 Voice**: Standalone Rust `voice-service` for stereo Opus streaming and in-channel Chinese/English chat commands (no legacy C++ TS3 Client SDK).
-- **3 Music Sources**: Netease Cloud Music (via external `NeteaseCloudMusicApi`), **built-in QQ Music**, and **built-in Bilibili Audio** (multi-P, UGC collections & public favorites bulk import up to 100 tracks, AI subtitles).
-- **Panoramic Web Player & 16 Themes**: 5 fullscreen layouts (AMLL Liquid Glass, Vinyl Turntable, Hi-Fi Cassette Deck with 14-segment VU meter, Split, Stage), 4 dynamic WebGL/Canvas backdrops, real-time audio FX, and 16 WCAG-checked light/dark themes.
-- **Multi-Arch Prebuilt Images**: Published for `linux/amd64` and `linux/arm64` across three modular repositories:
-  - `yumi118/neteasetsbot-voice-service` — Rust TeamSpeak voice & gRPC service
+- **TeamSpeak 3 / 6 & Discord Voice**: Standalone Rust `voice-service` for native TS3/TS6 stereo Opus streaming, plus optional drop-in `discord-voice` driver (`docker-compose.discord.yml`, supports mandatory **DAVE E2EE** via `discord.py >= 2.7` + `davey`).
+- **Universal Music Sources**: Built-in **`yt-dlp`** (YouTube, SoundCloud, podcasts, 1,000+ sites), **direct HTTP/HTTPS audio & radio streams** (with SSRF protection), **local audio library** (`/app/music`, sidecar `.lrc` lyrics), **QQ Music**, and **Bilibili Audio** (multi-P, collections/favorites up to 100 tracks, AI subtitles), plus optional external `NeteaseCloudMusicApi`.
+- **Panoramic Web Player, Bilingual UI & 16 Themes**: English & Chinese i18n (`?lang=en`), 5 switchable fullscreen layouts (AMLL Liquid Glass, Vinyl Turntable, Hi-Fi Cassette Deck with 14-segment VU meter, Split, Stage), 4 dynamic WebGL/Canvas backdrops, real-time stereo audio FX, and 16 WCAG-checked light/dark themes.
+- **Multi-Arch Prebuilt Images**: Published for `linux/amd64` and `linux/arm64` across four modular repositories:
+  - `yumi118/neteasetsbot-voice-service` — Rust TeamSpeak 3/6 voice & gRPC service
+  - `yumi118/neteasetsbot-discord-voice` — Optional Discord voice & gRPC service (DAVE E2EE)
   - `yumi118/neteasetsbot-backend` — FastAPI backend, queue manager & music adapters
   - `yumi118/neteasetsbot-web` — Nginx static frontend & `/api/*` reverse proxy
 
@@ -24,8 +26,11 @@ cd NeteaseTSBot
 cp tsbot.env.example tsbot.env
 # Edit tsbot.env and set a random TSBOT_COOKIE_KEY (e.g. `openssl rand -hex 32`)
 
-# Start default stack (built-in QQ Music + Bilibili)
+# Start default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music, Bilibili)
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# Optional: switch voice driver to Discord (DAVE E2EE)
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
 # Optional: also start bundled NeteaseCloudMusicApi (then set URL to http://ncm-api:3000/)
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d

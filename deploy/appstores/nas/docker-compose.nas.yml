@@ -1,0 +1,71 @@
+# 零 git clone 粘贴即用 Docker Compose
+# 适用：飞牛 fnOS / 绿联 UGOS Pro / 群晖 Container Manager / 威联通 Container Station / Unraid Compose Manager / Portainer
+# 支持架构：linux/amd64 与 linux/arm64（甲骨文 ARM / 树莓派 / ARM NAS 原生镜像）
+#
+# 使用步骤：
+# 1. 把下方 TSBOT_COOKIE_KEY 改为你自己的随机长字符串（升级时保持不变）
+# 2. 如需 Discord 语音驱动，把 voice-service 的镜像改为 yumi118/neteasetsbot-discord-voice:latest
+# 3. 如需网易云音乐，取消底部 ncm-api 服务的注释，启动后在 Web 设置中填写 http://ncm-api:3000/
+# 4. 启动后打开 http://<NAS-IP>:8080，在 ./logs/initial-admin-password.txt 查看一次性初始管理员密码
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  voice-service:
+    # TeamSpeak 3/6 驱动；若使用 Discord 请替换为 yumi118/neteasetsbot-discord-voice:latest
+    image: yumi118/neteasetsbot-voice-service:latest
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      TZ: Asia/Shanghai
+      TSBOT_VOICE_CONFIG_FILE: /app/logs/voice-service.json
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+      - ./music:/app/music:ro
+      - voicetmp:/app/tmp
+
+  backend:
+    image: yumi118/neteasetsbot-backend:latest
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - voice-service
+    environment:
+      TZ: Asia/Shanghai
+      TSBOT_HOST: 0.0.0.0
+      TSBOT_PORT: 8009
+      TSBOT_VOICE_GRPC_ADDR: voice-service:50051
+      TSBOT_VOICE_CONFIG_FILE: /app/logs/voice-service.json
+      TSBOT_INITIAL_PASSWORD_FILE: /app/logs/initial-admin-password.txt
+      # ⚠️ 首次部署务必修改为随机长密钥（例如 openssl rand -hex 32）
+      TSBOT_COOKIE_KEY: "replace_with_a_long_random_hex_key"
+      TSBOT_LOCAL_MUSIC_DIR: /app/music
+      DATABASE_URL: sqlite:///./data/tsbot.db
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+      - ./music:/app/music:ro
+      - voicetmp:/app/tmp
+
+  web:
+    image: yumi118/neteasetsbot-web:latest
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - backend
+    ports:
+      - "8080:8080"
+
+  # 可选：网易云音乐接口服务（如不需要可保持注释）
+  # ncm-api:
+  #   image: binaryify/netease_cloud_music_api:latest
+  #   restart: unless-stopped
+  #   logging: *default-logging
+
+volumes:
+  voicetmp:

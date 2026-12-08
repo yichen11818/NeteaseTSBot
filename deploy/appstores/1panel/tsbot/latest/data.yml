@@ -1,0 +1,47 @@
+additionalProperties:
+  formFields:
+    - default: 8080
+      edit: true
+      envKey: PANEL_APP_PORT_HTTP
+      labelEn: Web Console Port
+      labelZh: Web 控制台端口
+      required: true
+      rule: paramPort
+      type: number
+    - default: ""
+      edit: true
+      envKey: TSBOT_COOKIE_KEY
+      labelEn: Cookie Encryption Key
+      labelZh: 凭据加密密钥
+      label:
+        en: Cookie Encryption Key
+        zh: 凭据加密密钥
+      random: true
+      required: true
+      type: password
+    - default: "./music"
+      edit: true
+      envKey: TSBOT_MUSIC_HOST_PATH
+      labelEn: Local Music Folder (Host Path)
+      labelZh: 本地音频宿主机目录
+      required: true
+      type: text
+    - default: "yumi118/neteasetsbot-voice-service:latest"
+      edit: true
+      envKey: TSBOT_VOICE_IMAGE
+      labelEn: Voice Driver Image
+      labelZh: 语音驱动镜像
+      required: true
+      type: select
+      values:
+        - label: TeamSpeak 3 / 6 (Rust voice-service)
+          value: yumi118/neteasetsbot-voice-service:latest
+        - label: Discord (DAVE E2EE discord-voice)
+          value: yumi118/neteasetsbot-discord-voice:latest
+    - default: "Asia/Shanghai"
+      edit: true
+      envKey: TZ
+      labelEn: Timezone
+      labelZh: 时区
+      required: true
+      type: text

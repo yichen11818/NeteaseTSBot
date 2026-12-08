@@ -1,0 +1,56 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  voice-service:
+    image: yumi118/neteasetsbot-voice-service:latest
+    container_name: tsbot-voice
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      TZ: UTC
+      TSBOT_VOICE_CONFIG_FILE: /app/logs/voice-service.json
+    volumes:
+      - /mnt/user/appdata/tsbot/logs:/app/logs
+      - /mnt/user/appdata/tsbot/data:/app/data
+      - /mnt/user/media/music:/app/music:ro
+      - voicetmp:/app/tmp
+
+  backend:
+    image: yumi118/neteasetsbot-backend:latest
+    container_name: tsbot-backend
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - voice-service
+    environment:
+      TZ: UTC
+      TSBOT_HOST: 0.0.0.0
+      TSBOT_PORT: 8009
+      TSBOT_VOICE_GRPC_ADDR: voice-service:50051
+      TSBOT_VOICE_CONFIG_FILE: /app/logs/voice-service.json
+      TSBOT_INITIAL_PASSWORD_FILE: /app/logs/initial-admin-password.txt
+      TSBOT_COOKIE_KEY: "replace_with_a_long_random_hex_key"
+      TSBOT_LOCAL_MUSIC_DIR: /app/music
+      DATABASE_URL: sqlite:///./data/tsbot.db
+    volumes:
+      - /mnt/user/appdata/tsbot/logs:/app/logs
+      - /mnt/user/appdata/tsbot/data:/app/data
+      - /mnt/user/media/music:/app/music:ro
+      - voicetmp:/app/tmp
+
+  web:
+    image: yumi118/neteasetsbot-web:latest
+    container_name: tsbot-web
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - backend
+    ports:
+      - "8080:8080"
+
+volumes:
+  voicetmp:

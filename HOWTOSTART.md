@@ -197,9 +197,12 @@ npm.cmd --prefix web run dev
 
 - `docker-compose.yml`
 - `docker-compose.prebuilt.yml`
+- `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
 - `Dockerfile.backend`
 - `Dockerfile.voice-service`
+- `Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
 - `Dockerfile.web`
+- `deploy/appstores/`（1Panel / CasaOS / Unraid / 飞牛 fnOS 等通用 NAS Compose 包）
 
 ### 1. 准备配置
 
@@ -270,7 +273,30 @@ docker compose -f docker-compose.prebuilt.yml up -d
 - `docker-compose.prebuilt.yml` 默认仅拉起 `voice-service`、`backend`、`web` 三个服务（与原先一致），`ncm-api` 属于 `--profile netease` 可选服务，不向宿主机暴露 `3000` 端口；可用 `TSBOT_NCM_API_IMAGE` 覆盖镜像地址。
 - 预构建镜像工作流同时支持 `linux/amd64` 与 `linux/arm64`（`v1.2.0` 之后推送的 `latest` 及后续 tag 开始提供多架构 manifest；历史 `v1.2.0` 及更早 tag 仅为 `linux/amd64`）。
 - GitHub **Packages** 页面显示的是 GHCR 包；如果只推 Docker Hub，这里会是空的。
-- 现在看到 `backend` / `web` / `voice-service` 三个镜像仓库是正常的，因为当前发布策略就是按三个服务分别构建。
+- 现在看到 `backend` / `web` / `voice-service` / `discord-voice` 四个镜像仓库是正常的（其中 `discord-voice` 仅在使用 Discord 语音驱动时拉取）。
+- `docker-compose.yml` 与 `docker-compose.prebuilt.yml` 默认以只读方式挂载 `./music:/app/music:ro` 并设置 `TSBOT_LOCAL_MUSIC_DIR=/app/music`，用于本地音频库浏览与播放（支持同名 `.lrc` 歌词文件；`music/` 已加入 `.gitignore` 与 `.dockerignore`）。
+
+### 6. 使用 Discord 语音驱动（可选，DAVE E2EE）
+
+配置核验日期：2026-12-09（本地单元测试与 Compose YAML 校验，不含真实 Discord Token 联调）。`discord_voice/` 完整实现 `proto/voice.proto` 的 `VoiceService` gRPC 契约，并通过 `discord.py >= 2.7` + `davey` 支持 Discord 强制 DAVE 端到端语音加密：
+
+```bash
+# 预构建镜像
+docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
+
+# 源码本地构建
+docker compose -f docker-compose.yml -f docker-compose.discord.yml up -d --build
+```
+
+启动后在 Web 控制台「设置 → Discord 语音」填入 Discord Bot Token（需在 Discord Developer Portal 开启 **Message Content Intent**）、可选 Guild ID 与默认语音频道 ID，点击「应用配置」自动热重载；也可以在 Discord 文字频道发送 `!join` / `!leave` 控制进出语音频道。
+
+### 7. NAS 与面板应用商店部署（1Panel / CasaOS / Unraid / 飞牛 fnOS）
+
+- **1Panel**：将 `deploy/appstores/1panel/tsbot` 复制到宿主机本地应用商店目录（如 `/opt/1panel/resource/apps/local/tsbot`）后刷新应用列表；安装表单支持自动生成 `TSBOT_COOKIE_KEY` 及选择 TeamSpeak / Discord 驱动。
+- **CasaOS / ZimaOS**：应用商店 → 自定义安装 → 导入 `deploy/appstores/casaos/tsbot/docker-compose.yml`。
+- **飞牛 fnOS / 绿联 / 群晖 / Portainer**：直接粘贴 `deploy/appstores/nas/docker-compose.nas.yml` 即可零 `git clone` 部署。
+- **Unraid**：参考 `deploy/appstores/unraid/README.md` 通过 Docker Compose Manager 导入。
+- 上游商店提交流程与安全核对清单见 [deploy/appstores/README.md](deploy/appstores/README.md)。
 - GitHub **Releases** 页面里的 `tar.gz` 与 `SHA256SUMS.txt` 是软件包归档，不是 Docker 镜像。
 - 自 v1.0.0 起，Linux amd64 发布包包含完整的 Git 跟踪源码、Dockerfiles、`scripts/`、`servers.example.json` 与文档，以及 `bin/voice-service` 和 `web/dist/` 构建产物。解压后可使用下方的多服务器生成命令；多服务器 Compose 仍从包内源码构建镜像。原有启动脚本仍采用源码构建流程，若使用附带的 Voice 二进制，应在包根目录、加载原 `tsbot.env` 后显式运行 `./bin/voice-service 127.0.0.1:50051`。构建产物不包含个人环境文件、数据库或实例数据。
 
