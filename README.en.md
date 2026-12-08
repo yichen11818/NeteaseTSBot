@@ -4,11 +4,11 @@
 
 <h1>TSBot</h1>
 
-<p><strong>TeamSpeak 3 / 6 Multi-Platform Music Bot</strong></p>
+<p><strong>Self-Hosted TeamSpeak 3 / 6 &amp; Discord Multi-Source Music Bot</strong></p>
 
 <p>
-Listen together in your TeamSpeak channel via chat commands or a Web console.<br />
-Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, synchronized lyrics, fullscreen player layouts, and prebuilt Docker images.
+Stream <b>YouTube (yt-dlp), Direct Audio / Radio URLs, Local Audio, QQ Music, Bilibili &amp; Netease</b> via chat commands or a bilingual EN/ZH Web console,<br />
+with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stereo FX &amp; multi-arch Docker / NAS templates.
 </p>
 
 <p>
@@ -40,7 +40,7 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/">Live Demo</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Live Demo</a> ·
   <a href="#preview">Preview</a> ·
   <a href="#comparison">Comparison</a> ·
   <a href="#quick-deploy">Quick Deploy</a> ·
@@ -55,7 +55,7 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 
 <p>
   <b>v1.2.0 Released</b> (<a href="docs/releases/v1.2.0.md">Release Notes</a>) ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, and bilingual timed lyrics without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, universal sources, and bilingual UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
 </p>
 
 </div>
@@ -64,48 +64,55 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 
 ## Preview
 
-> Captured from a live self-hosted deployment (TeamSpeak Server + `voice-service` + `backend` + `web` + native TeamSpeak desktop client).
+> Animated walkthrough recorded directly from the English Web console (**6 music sources → AMLL Liquid Lyrics → Vinyl Turntable + Aurora Studio → Hi-Fi Cassette Deck + live Audio FX → 16-theme instant switch**). All 5 fullscreen layouts are **independent, switchable themes**—not stitched screenshots.
 
 <div align="center">
-  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" />
+  <img src="docs/screenshots/demo-showcase-en.webp" alt="TSBot animated walkthrough: universal sources, switchable panoramic player layouts, live Audio FX, and 16 themes" width="100%" />
   <br />
-  <sub><b>Fullscreen Player · Lyric Sweep (AMLL Liquid Glass)</b> — Dynamic gradient flow backdrop, frosted transport bar, and depth-blurred lyrics</sub>
+  <sub><b>Live Walkthrough (English UI · 1-click ZH/EN switch)</b> — <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Launch Interactive Demo →</a></sub>
 </div>
+
+<br />
+
+<details open>
+<summary>📸 Full-resolution live screenshots (self-hosted TS3 Server + native TeamSpeak client)</summary>
 
 <br />
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="Vinyl Turntable, Aurora Backdrop & Ambient Studio" /><br />
-      <sub><b>Vinyl Turntable + Ambient Studio</b>: spinning disc, tonearm, Aurora shader, and live controls</sub>
+      <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" /><br />
+      <sub><b>Fullscreen · Liquid Lyrics (AMLL)</b>: dynamic flow shader &amp; depth-blurred lyrics</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi Cassette Deck, Clear Sky & Real-Time Audio FX" /><br />
-      <sub><b>Hi-Fi Cassette Deck + Audio FX</b>: dual tape reels, 14-segment L/R VU meter, and live channel EQ/FX</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="Vinyl Turntable, Aurora Backdrop & Ambient Studio" /><br />
+      <sub><b>Vinyl Turntable + Ambient Studio</b>: spinning disc, tonearm, Aurora shader &amp; cover sync</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="TSBot inside the native TeamSpeak desktop client" /><br />
-      <sub><b>Native TeamSpeak Client</b>: channel presence, web-uploaded bot avatar, and live client bio</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi Cassette Deck, Clear Sky & Real-Time Audio FX" /><br />
+      <sub><b>Hi-Fi Cassette Deck + Audio FX</b>: dual reels, 14-segment L/R VU meter &amp; live channel FX</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="In-channel TeamSpeak chat commands" /><br />
-      <sub><b>In-Channel Chat Control</b>: queue songs or search playlists right from TeamSpeak without alt-tabbing</sub>
+      <sub><b>In-Channel Chat Control</b>: queue songs directly via <code>play</code> / <code>yt</code> / <code>url</code> / <code>local</code></sub>
     </td>
   </tr>
 </table>
 
+</details>
+
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="Bilibili multi-P, collections, and favorites search" /><br />
-      <sub><b>Bilibili Search · Multi-P / Collections</b></sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="TSBot inside the native TeamSpeak desktop client" /><br />
+      <sub><b>Native TS Client · Avatar &amp; Live Bio</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="Cross-platform mixed playback queue" /><br />
-      <sub><b>Mixed Queue · Live Player Bar</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="Bilibili multi-P, collections, and favorites search" /><br />
+      <sub><b>Bilibili Search · Multi-P / Collections</b></sub>
     </td>
     <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 Accessible Console Themes (Sunset)" /><br />
@@ -152,7 +159,10 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 | **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback and text chat control |
 | **3 Music Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
 | **Fullscreen Player** | **5 switchable layouts** (Split / Stage / Lyric Sweep / Vinyl / Cassette) + **4 dynamic GL/Canvas backdrops** + **24 presets** + **OKLab cover palette extraction** |
-| **16 Accessible Themes** | **8 light & 8 dark** WCAG-verified console themes, adaptive 4-bar waveform `BrandLogo`, docked sidebar, and full-width bottom player bar |
+| **16 Accessible Themes & i18n** | **8 light & 8 dark** WCAG-verified console themes, **full English & Chinese UI (`?lang=en` + auto-detect)**, adaptive 4-bar waveform `BrandLogo` |
+| **Universal Music Sources** | Built-in **`yt-dlp`** (YouTube, SoundCloud, podcasts, 1,000+ sites & playlists), **direct audio / radio URLs** (SSRF-guarded), and **local music library** (folder browser + sidecar `.lrc` lyrics) |
+| **Optional Discord Driver** | Drop-in gRPC voice service via `docker-compose.discord.yml` with mandatory **DAVE E2EE** (`discord.py >= 2.7` + `davey`) and `!join` / `!leave` |
+| **NAS & Panel App Stores** | Ready-to-import packages for **1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology & Portainer** in [deploy/appstores/](deploy/appstores/README.md) |
 | **Playback & Audio FX** | 4-mode cycling, wheel volume control with rolling readout, and matching frosted glass Audio Effects popover (with `audio_fx_admin_only` lock) |
 | **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
 | **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
@@ -184,8 +194,11 @@ cp tsbot.env.example tsbot.env
 Replace `TSBOT_COOKIE_KEY` in `tsbot.env` with your own random key (`openssl rand -hex 32`), then start the prebuilt containers:
 
 ```bash
-# Default stack (built-in QQ Music & Bilibili; includes restart: unless-stopped & log rotation)
+# Default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music & Bilibili; includes restart & log rotation)
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# Optional: switch voice driver to Discord (supports mandatory DAVE E2EE)
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
 # Optional: also start a bundled NeteaseCloudMusicApi container (binaryify/netease_cloud_music_api)
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
@@ -193,6 +206,8 @@ docker compose -f docker-compose.prebuilt.yml up -d
 
 docker compose -f docker-compose.prebuilt.yml ps
 ```
+
+> **NAS & Server Panel Users** (1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology, Portainer): skip `git clone` and use the ready-made templates under [deploy/appstores/](deploy/appstores/README.md). Drop audio files into `./music` (mounted read-only at `/app/music`) to browse & play locally.
 
 1. Open `http://<server-address>:8080`.
 2. Read the initial password from `logs/initial-admin-password.txt` on the host, sign in as `admin`, and change the password.

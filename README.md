@@ -4,11 +4,11 @@
 
 <h1>TSBot</h1>
 
-<p><strong>TeamSpeak 3 / 6 多平台音乐机器人</strong></p>
+<p><strong>TeamSpeak 3 / 6 &amp; Discord 多平台音乐机器人</strong></p>
 
 <p>
-通过 TeamSpeak 聊天指令或 Web 控制台点播 <b>网易云音乐、QQ 音乐与 Bilibili 音频</b>，<br />
-内置播放队列、逐字双语歌词、全景播放页、多主题界面与 Docker 预构建镜像。
+通过聊天指令或中英双语 Web 控制台点播 <b>网易云音乐、QQ 音乐、Bilibili、YouTube (yt-dlp)、直链电台与本地音频</b>，<br />
+内置播放队列、逐字双语歌词、5 套全景播放页、16 套主题、实时音效与多架构 Docker / NAS 应用商店模板。
 </p>
 
 <p>
@@ -64,48 +64,55 @@
 
 ## 界面预览
 
-> 以下均为真实部署环境（TeamSpeak Server + `voice-service` + `backend` + `web` + 原生 TeamSpeak 客户端）实机运行截图。
+> 首屏为实录动态演示（展示 **6 大音源切换 → 逐字流体 AMLL → 黑胶唱机 + 极光氛围工坊 → Hi-Fi 磁带机 + 实时音效 → 16 套主题秒切**；全景播放页的 5 套布局均为**独立可一键切换的主题**，非拼接页面）。
 
 <div align="center">
-  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
+  <img src="docs/screenshots/demo-showcase-zh.webp" alt="TSBot 动态演示：多音源搜索、全景播放页五套布局切换、实时音效与 16 套主题" width="100%" />
   <br />
-  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、毛玻璃播控栏与景深同步歌词</sub>
+  <sub><b>一镜动态演示（中文界面 · 支持顶栏一键切换 English）</b> — <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=zh">打开在线 Demo 亲自体验 →</a></sub>
 </div>
+
+<br />
+
+<details open>
+<summary>📸 静态高清实机截图（真实 TS3 服务端 + 原生 TeamSpeak 客户端）</summary>
 
 <br />
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
-      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器、封面取色与全中文调参</sub>
+      <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" /><br />
+      <sub><b>全景播放页 · 逐字流体（AMLL）</b>：流光背景与景深同步歌词</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
-      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 L/R 电平表与实时频道调音</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
+      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器与封面取色</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
-      <sub><b>原生 TeamSpeak 客户端实景</b>：独立频道身份、网页上传头像与实时客户端简介</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
+      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 VU 电平表与实时调音</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="原生 TeamSpeak 频道聊天直接发送点歌指令" /><br />
-      <sub><b>频道聊天直接点歌</b>：游戏不切屏，直接发 <code>状态</code> / <code>歌单 日系</code> / <code>b站 BV号</code></sub>
+      <sub><b>原生 TeamSpeak 频道点歌</b>：不切屏发送 <code>状态</code> / <code>歌单 日系</code> / <code>b站</code> / <code>yt</code></sub>
     </td>
   </tr>
 </table>
 
+</details>
+
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="B 站多 P、合集与收藏夹聚合搜索" /><br />
-      <sub><b>B 站搜索 · 分P / 合集 / 一键导入</b></sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
+      <sub><b>原生 TS 客户端 · 头像与实时简介</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="网易云与 B 站混合播放队列" /><br />
-      <sub><b>跨平台混合队列 · 实时播控栏</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="B 站多 P、合集与收藏夹聚合搜索" /><br />
+      <sub><b>B 站搜索 · 分P / 合集 / 一键导入</b></sub>
     </td>
     <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 套高对比度主题商店（落日深色主题）" /><br />
@@ -152,7 +159,10 @@
 | **TeamSpeak 语音支持** | 通过独立的 Rust `voice-service` 原生连接 **TS3 / TS6** 频道播放立体声音频并收发聊天指令 |
 | **三平台音乐源** | **网易云音乐**（外接 `NeteaseCloudMusicApi`）、**QQ 音乐**（内建）与 **Bilibili 音频**（内建，含分 P / 合集 / 收藏夹 / AI 字幕） |
 | **全景播放页** | **5 套可切换布局**（经典两栏 / 居中画板 / 逐字流体 / 黑胶唱机 / Hi-Fi 磁带机）+ **4 种动态渲染背景** + **24 组预设** + **OKLab 封面自动取色** |
-| **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、自适应 4 柱声波 Logo、常驻侧栏与全宽底部播放栏 |
+| **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、**中英双语界面（i18n，支持 `?lang=en` 与一键切换）**、自适应 4 柱声波 Logo |
+| **通用音源扩展** | 内建 **`yt-dlp`**（YouTube / SoundCloud / 播客等千余站点搜索与歌单解析）、**直链 / 网络电台**（默认 SSRF 防护）与 **本地音频库**（支持目录浏览与同名 `.lrc` 歌词） |
+| **可选 Discord 驱动** | 复用同一 gRPC 语音契约，搭配 `docker-compose.discord.yml` 即可接入 Discord（支持强制 **DAVE 端到端语音加密**与 `!join` / `!leave`） |
+| **NAS / 面板商店** | [deploy/appstores/](deploy/appstores/README.md) 内置 **1Panel / CasaOS / Unraid / 飞牛 fnOS / 绿联 / 群晖** 粘贴即用模板 |
 | **播控与输出音效** | 四态播控循环、滚轮微调音量与数字滚动动画，控制台与播放页统一的毛玻璃「输出音效」浮层（支持 `audio_fx_admin_only` 权限锁定） |
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
@@ -184,8 +194,11 @@ cp tsbot.env.example tsbot.env
 在 `tsbot.env` 中把 `TSBOT_COOKIE_KEY` 改为自己的随机密钥（可用 `openssl rand -hex 32` 生成），然后使用预构建镜像启动：
 
 ```bash
-# 默认启动（含内建 QQ 音乐 / B 站支持，已内置 restart: unless-stopped 与日志轮转）
+# 默认 TeamSpeak 启动（含内建 yt-dlp / 本地音频 / 直链 / QQ 音乐 / B 站，内置 restart 与日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# 可选：改用 Discord 语音驱动（支持 DAVE E2EE）
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
 # 如需同时拉起网易云 API 容器（binaryify/netease_cloud_music_api），加上 netease profile：
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
@@ -193,6 +206,8 @@ docker compose -f docker-compose.prebuilt.yml up -d
 
 docker compose -f docker-compose.prebuilt.yml ps
 ```
+
+> **NAS / 面板用户**（1Panel、CasaOS / ZimaOS、Unraid、飞牛 fnOS、绿联、群晖）：无需 `git clone`，直接使用 [deploy/appstores/](deploy/appstores/README.md) 中的对应模板即可一键部署；本地音频放入 `./music`（只读挂载 `/app/music`）即刻在网页浏览播放。
 
 1. 打开 `http://<服务器地址>:8080`。
 2. 在服务器的 `logs/initial-admin-password.txt` 读取初始密码，以 `admin` 登录并修改密码。
