@@ -64,36 +64,31 @@ with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stere
 
 ## Preview
 
-> Animated walkthrough recorded directly from the English Web console (**6 music sources → AMLL Liquid Lyrics → Vinyl Turntable + Aurora Studio → Hi-Fi Cassette Deck + live Audio FX → 16-theme instant switch**). All 5 fullscreen layouts are **independent, switchable themes**—not stitched screenshots.
+> Captured from a live self-hosted deployment (TeamSpeak Server + `voice-service` + `backend` + `web` + native TeamSpeak desktop client). All 5 fullscreen layouts are **independent, switchable themes**—not stitched screenshots.
 
 <div align="center">
-  <img src="docs/screenshots/demo-showcase-en.webp" alt="TSBot animated walkthrough: universal sources, switchable panoramic player layouts, live Audio FX, and 16 themes" width="100%" />
+  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" />
   <br />
-  <sub><b>Live Walkthrough (English UI · 1-click ZH/EN switch)</b> — <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Launch Interactive Demo →</a></sub>
+  <sub><b>Fullscreen Player · Lyric Sweep (AMLL Liquid Glass)</b> — Dynamic gradient flow backdrop, frosted transport bar, and depth-blurred lyrics</sub>
 </div>
-
-<br />
-
-<details open>
-<summary>📸 Full-resolution live screenshots (self-hosted TS3 Server + native TeamSpeak client)</summary>
 
 <br />
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" /><br />
-      <sub><b>Fullscreen · Liquid Lyrics (AMLL)</b>: dynamic flow shader &amp; depth-blurred lyrics</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="Vinyl Turntable, Aurora Backdrop & Ambient Studio" /><br />
+      <sub><b>Vinyl Turntable + Ambient Studio</b>: spinning disc, tonearm, Aurora shader, and live controls</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="Vinyl Turntable, Aurora Backdrop & Ambient Studio" /><br />
-      <sub><b>Vinyl Turntable + Ambient Studio</b>: spinning disc, tonearm, Aurora shader &amp; cover sync</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi Cassette Deck, Clear Sky & Real-Time Audio FX" /><br />
+      <sub><b>Hi-Fi Cassette Deck + Audio FX</b>: dual tape reels, 14-segment L/R VU meter, and live channel EQ/FX</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi Cassette Deck, Clear Sky & Real-Time Audio FX" /><br />
-      <sub><b>Hi-Fi Cassette Deck + Audio FX</b>: dual reels, 14-segment L/R VU meter &amp; live channel FX</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="TSBot inside the native TeamSpeak desktop client" /><br />
+      <sub><b>Native TeamSpeak Client</b>: channel presence, web-uploaded bot avatar, and live client bio</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="In-channel TeamSpeak chat commands" /><br />
@@ -102,17 +97,15 @@ with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stere
   </tr>
 </table>
 
-</details>
-
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="TSBot inside the native TeamSpeak desktop client" /><br />
-      <sub><b>Native TS Client · Avatar &amp; Live Bio</b></sub>
-    </td>
-    <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="Bilibili multi-P, collections, and favorites search" /><br />
       <sub><b>Bilibili Search · Multi-P / Collections</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="Cross-platform mixed playback queue" /><br />
+      <sub><b>Mixed Queue · Live Player Bar</b></sub>
     </td>
     <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 Accessible Console Themes (Sunset)" /><br />

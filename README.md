@@ -64,55 +64,48 @@
 
 ## 界面预览
 
-> 首屏为实录动态演示（展示 **6 大音源切换 → 逐字流体 AMLL → 黑胶唱机 + 极光氛围工坊 → Hi-Fi 磁带机 + 实时音效 → 16 套主题秒切**；全景播放页的 5 套布局均为**独立可一键切换的主题**，非拼接页面）。
+> 以下均为真实部署环境（TeamSpeak Server + `voice-service` + `backend` + `web` + 原生 TeamSpeak 客户端）实机运行截图。全景播放页的 5 套布局均为**独立可一键切换的主题**，非拼接页面。
 
 <div align="center">
-  <img src="docs/screenshots/demo-showcase-zh.webp" alt="TSBot 动态演示：多音源搜索、全景播放页五套布局切换、实时音效与 16 套主题" width="100%" />
+  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
   <br />
-  <sub><b>一镜动态演示（中文界面 · 支持顶栏一键切换 English）</b> — <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=zh">打开在线 Demo 亲自体验 →</a></sub>
+  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、毛玻璃播控栏与景深同步歌词</sub>
 </div>
 
 <br />
 
-<details open>
-<summary>📸 静态高清实机截图（真实 TS3 服务端 + 原生 TeamSpeak 客户端）</summary>
-
-<br />
-
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" /><br />
-      <sub><b>全景播放页 · 逐字流体（AMLL）</b>：流光背景与景深同步歌词</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
+      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器、封面取色与全中文调参</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
-      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器与封面取色</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
+      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 L/R 电平表与实时频道调音</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
-      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 VU 电平表与实时调音</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
+      <sub><b>原生 TeamSpeak 客户端实景</b>：独立频道身份、网页上传头像与实时客户端简介</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="原生 TeamSpeak 频道聊天直接发送点歌指令" /><br />
-      <sub><b>原生 TeamSpeak 频道点歌</b>：不切屏发送 <code>状态</code> / <code>歌单 日系</code> / <code>b站</code> / <code>yt</code></sub>
+      <sub><b>频道聊天直接点歌</b>：游戏不切屏，直接发 <code>状态</code> / <code>歌单 日系</code> / <code>b站</code> / <code>yt</code></sub>
     </td>
   </tr>
 </table>
 
-</details>
-
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
-      <sub><b>原生 TS 客户端 · 头像与实时简介</b></sub>
-    </td>
-    <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="B 站多 P、合集与收藏夹聚合搜索" /><br />
       <sub><b>B 站搜索 · 分P / 合集 / 一键导入</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="网易云与 B 站混合播放队列" /><br />
+      <sub><b>跨平台混合队列 · 实时播控栏</b></sub>
     </td>
     <td width="33.3%" align="center">
       <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 套高对比度主题商店（落日深色主题）" /><br />
