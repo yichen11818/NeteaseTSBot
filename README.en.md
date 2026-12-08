@@ -598,6 +598,11 @@ Thank you to everyone who has contributed code, docs, proposals, bug reports, an
 
 Thanks also to everyone who tries, discusses, and shares the project. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved, or submit a PR to add any contribution we missed.
 
+### Community & Friendly Links
+
+- **[LINUX DO](https://linux.do/)** — Developer & tech community; thank you for the feedback, discussion, and support for open-source projects.
+- **[GitHub Discussions](https://github.com/yichen11818/NeteaseTSBot/discussions)** — Q&A, deployment experiences, and feature ideas.
+
 ## Star History
 
 <a href="https://www.star-history.com/#yichen11818/NeteaseTSBot&Date">

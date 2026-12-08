@@ -629,6 +629,11 @@ docker compose -f docker-compose.prebuilt.yml up -d
 
 也感谢所有试用、讨论和分享项目的朋友。欢迎通过 [贡献指南](CONTRIBUTING.md) 继续参与，或提交 PR 补充遗漏的贡献记录。
 
+### 社区支持与友情链接
+
+- **[LINUX DO](https://linux.do/)** — 新的理想型社区（真诚、友善、团结、专业），感谢社区与各位佬友对开源项目的交流与支持。
+- **[GitHub Discussions](https://github.com/yichen11818/NeteaseTSBot/discussions)** — 使用交流、经验分享与功能建议。
+
 ## Star History
 
 <a href="https://www.star-history.com/#yichen11818/NeteaseTSBot&Date">
