@@ -28,6 +28,8 @@ class AppStoreManifestTests(unittest.TestCase):
         compose = yaml.safe_load(compose_text)
 
         self.assertTrue(compose["networks"]["1panel-network"]["external"])
+        self.assertIn("backend", compose["services"]["tsbot-backend"]["networks"]["tsbot-internal"]["aliases"])
+        self.assertIn("voice-service", compose["services"]["tsbot-voice"]["networks"]["tsbot-internal"]["aliases"])
         self.assertNotIn("ports", compose["services"]["tsbot-voice"])
         for key in env_keys:
             self.assertIn(key, compose_text, f"1Panel form envKey {key} missing from docker-compose.yml")
@@ -36,10 +38,12 @@ class AppStoreManifestTests(unittest.TestCase):
         path = APPSTORES / "casaos" / "tsbot" / "docker-compose.yml"
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertNotIn("ports", data["services"]["voice-service"])
+        self.assertEqual("", data["services"]["backend"]["environment"]["TSBOT_COOKIE_KEY"])
         x = data["x-casaos"]
+        self.assertEqual("io.github.yichen11818.tsbot", x["id"])
         self.assertEqual("web", x["main"])
-        self.assertIn("en_us", x["title"])
-        self.assertIn("zh_cn", x["title"])
+        self.assertIn("en_US", x["title"])
+        self.assertIn("zh_CN", x["title"])
         self.assertIn("amd64", x["architectures"])
         self.assertIn("arm64", x["architectures"])
 
