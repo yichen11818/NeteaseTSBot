@@ -1,7 +1,7 @@
 name: tsbot
 services:
   web:
-    image: yumi118/neteasetsbot-web:v1.3.0
+    image: yumi118/neteasetsbot-web:v1.3.1
     container_name: tsbot-web
     restart: unless-stopped
     depends_on:
@@ -22,7 +22,7 @@ services:
             zh_CN: TSBot Web 控制台访问端口
 
   backend:
-    image: yumi118/neteasetsbot-backend:v1.3.0
+    image: yumi118/neteasetsbot-backend:v1.3.1
     container_name: tsbot-backend
     restart: unless-stopped
     depends_on:
@@ -106,7 +106,7 @@ services:
             zh_CN: 本地音频库目录（只读挂载，支持同名 .lrc 歌词）
 
   voice-service:
-    image: yumi118/neteasetsbot-voice-service:v1.3.0
+    image: yumi118/neteasetsbot-voice-service:v1.3.1
     container_name: tsbot-voice
     restart: unless-stopped
     networks:
@@ -148,7 +148,7 @@ x-casaos:
   index: /
   port_map: "8080"
   scheme: http
-  version: "1.3.0"
+  version: "1.3.1"
   update_at: "2026-12-09"
   release_notes:
     en_US: Initial release of TSBot v1.3.0 with multi-arch amd64/arm64 images, universal audio sources (yt-dlp, direct URLs, local library), bilingual EN/ZH Web UI, 16 themes, and 5 panoramic player layouts.
@@ -186,11 +186,11 @@ x-casaos:
       en_US: |
         A random TSBOT_COOKIE_KEY is automatically generated and saved in /DATA/AppData/tsbot/data/.cookie_key on first start if left empty.
         After startup, check /DATA/AppData/tsbot/logs/initial-admin-password.txt for the one-time admin password, log in, and configure your TeamSpeak server under Settings.
-        To use Discord (DAVE E2EE) instead of TeamSpeak, swap the voice-service image to yumi118/neteasetsbot-discord-voice:v1.3.0.
+        To use Discord (DAVE E2EE) instead of TeamSpeak, swap the voice-service image to yumi118/neteasetsbot-discord-voice:v1.3.1.
       zh_CN: |
         首次启动时若 TSBOT_COOKIE_KEY 留空，将自动生成随机密钥并持久化保存在 /DATA/AppData/tsbot/data/.cookie_key。
         启动后请查看 /DATA/AppData/tsbot/logs/initial-admin-password.txt 获取一次性管理员初始密码，登录改密后在系统设置中填入 TeamSpeak 连接信息。
-        如需改用 Discord 语音驱动（支持 DAVE E2EE），将 voice-service 镜像替换为 yumi118/neteasetsbot-discord-voice:v1.3.0 即可。
+        如需改用 Discord 语音驱动（支持 DAVE E2EE），将 voice-service 镜像替换为 yumi118/neteasetsbot-discord-voice:v1.3.1 即可。
   website: https://yichen11818.github.io/NeteaseTSBot/
   repo: https://github.com/yichen11818/NeteaseTSBot
   support: https://github.com/yichen11818/NeteaseTSBot/issues

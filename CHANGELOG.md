@@ -2,6 +2,11 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.3.1](docs/releases/v1.3.1.md) - 2026-12-09
+
+- **修复 1Panel 应用模板内网反代解析**：在 `deploy/appstores/1panel/tsbot/` 中增加每实例独立的 `tsbot-internal` 桥接网络与 `backend` / `voice-service` 别名（与 `1panel-network` 并存），避免 Nginx `/api/` 转发失败或多实例 DNS 冲突，并补齐 10 语种表单/简介与 `.gitkeep` 目录
+- **升级 CasaOS / ZimaOS v2 应用模板**：补齐 `x-casaos.id`（`io.github.yichen11818.tsbot`）与 `en_US` / `zh_CN` 字段，移除硬编码默认密钥改为纯 Python 入口首次启动自动生成并持久化 256-bit `TSBOT_COOKIE_KEY`（`/app/data/.cookie_key`，`0600`），避免 ZimaOS 二次变量插值；同步加固 `tests/test_appstore_manifests.py` 校验
+
 ## [v1.3.0](docs/releases/v1.3.0.md) - 2026-12-09
 
 - **通用音源（`yt-dlp` / 本地音频 / 直链电台）**：新增 `backend/universal_sources.py`、`UniversalSourcePanel.vue`、聊天指令（`yt`/`ytadd`/`url`/`local`）及 Web 控制台「通用音源」设置项；支持 YouTube/SoundCloud 等千余站点搜索与歌单解析、本地音频库目录浏览与同名 `.lrc` 歌词加载（默认只读挂载 `./music:/app/music:ro` + 严格路径越界防护）、HTTP/HTTPS 直链与电台流（默认 SSRF 内网/回环拦截）

@@ -259,8 +259,8 @@ docker compose -f docker-compose.prebuilt.yml up -d
 # 启动后在 Web 系统配置中将网易云 API 地址设为 http://ncm-api:3000/
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
-# 固定版本，例如 v1.3.0
-TSBOT_IMAGE_TAG=v1.3.0 docker compose -f docker-compose.prebuilt.yml up -d
+# 固定版本，例如 v1.3.1
+TSBOT_IMAGE_TAG=v1.3.1 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 改用 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \

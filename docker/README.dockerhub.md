@@ -38,4 +38,4 @@ docker compose -f docker-compose.prebuilt.yml up -d
 
 Open `http://<your-server-ip>:8080`, read the one-time initial password from `logs/initial-admin-password.txt`, change the password, and configure your TeamSpeak server under **System Settings**.
 
-For version pinning (`TSBOT_IMAGE_TAG=v1.3.0`), GHCR mirror (`ghcr.io/yichen11818/neteasetsbot-*`), upgrades, and multi-server deployments, see the [GitHub README](https://github.com/yichen11818/NeteaseTSBot#readme).
+For version pinning (`TSBOT_IMAGE_TAG=v1.3.1`), GHCR mirror (`ghcr.io/yichen11818/neteasetsbot-*`), upgrades, and multi-server deployments, see the [GitHub README](https://github.com/yichen11818/NeteaseTSBot#readme).
