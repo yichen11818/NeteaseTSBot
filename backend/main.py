@@ -5,7 +5,6 @@ from collections import deque
 from dataclasses import dataclass, field
 import hashlib
 from html import unescape
-import hmac
 import math
 import os
 import random
@@ -57,6 +56,7 @@ from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, Secret
 from .queue_order import QueueOrderRequest, item_rank, persist_queue_order, queue_rank
 from .auth import (
     clear_session_cookie,
+    constant_time_eq,
     create_session,
     get_admin_session,
     initialize_admin,
@@ -209,7 +209,7 @@ def _check_api_token(request: Request) -> str | None:
     provided = _get_request_api_token(request)
     if not provided:
         return "missing api token"
-    if any(hmac.compare_digest(provided, token) for token in tokens):
+    if any(constant_time_eq(provided, token) for token in tokens):
         return None
     return "invalid api token"
 
@@ -5479,7 +5479,7 @@ def auth_login(
 ) -> dict:
     _check_login_rate_limit(request)
     credential = session.get(AdminCredential, 1)
-    username_ok = credential is not None and hmac.compare_digest(req.username.strip(), credential.username)
+    username_ok = credential is not None and constant_time_eq(req.username.strip(), credential.username)
     password_ok = credential is not None and verify_password(req.password, credential.password_hash)
     if not username_ok or not password_ok or credential is None:
         _record_login_failure(request)
@@ -5509,7 +5509,7 @@ def auth_change_password(
     new_password = req.new_password
     if len(new_password) < 10:
         raise HTTPException(status_code=422, detail="新密码至少需要 10 个字符")
-    if hmac.compare_digest(req.current_password, new_password):
+    if constant_time_eq(req.current_password, new_password):
         raise HTTPException(status_code=422, detail="新密码不能与当前密码相同")
     credential.password_hash = hash_password(new_password)
     credential.must_change_password = False
