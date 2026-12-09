@@ -259,8 +259,8 @@ docker compose -f docker-compose.prebuilt.yml up -d
 # 启动后在 Web 系统配置中将网易云 API 地址设为 http://ncm-api:3000/
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
-# 固定版本，例如 v1.2.0
-TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
+# 固定版本，例如 v1.3.0
+TSBOT_IMAGE_TAG=v1.3.0 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 改用 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
@@ -271,7 +271,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 补充说明：
 
 - `docker-compose.prebuilt.yml` 默认仅拉起 `voice-service`、`backend`、`web` 三个服务（与原先一致），`ncm-api` 属于 `--profile netease` 可选服务，不向宿主机暴露 `3000` 端口；可用 `TSBOT_NCM_API_IMAGE` 覆盖镜像地址。
-- 预构建镜像工作流同时支持 `linux/amd64` 与 `linux/arm64`（`v1.2.0` 之后推送的 `latest` 及后续 tag 开始提供多架构 manifest；历史 `v1.2.0` 及更早 tag 仅为 `linux/amd64`）。
+- 预构建镜像工作流同时支持 `linux/amd64` 与 `linux/arm64`（自 `v1.3.0` 与 `latest` 起提供双架构 manifest；历史 `v1.2.0` 及更早 tag 仅为 `linux/amd64`）。
 - GitHub **Packages** 页面显示的是 GHCR 包；如果只推 Docker Hub，这里会是空的。
 - 现在看到 `backend` / `web` / `voice-service` / `discord-voice` 四个镜像仓库是正常的（其中 `discord-voice` 仅在使用 Discord 语音驱动时拉取）。
 - `docker-compose.yml` 与 `docker-compose.prebuilt.yml` 默认以只读方式挂载 `./music:/app/music:ro` 并设置 `TSBOT_LOCAL_MUSIC_DIR=/app/music`，用于本地音频库浏览与播放（支持同名 `.lrc` 歌词文件；`music/` 已加入 `.gitignore` 与 `.dockerignore`）。

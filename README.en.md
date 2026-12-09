@@ -54,7 +54,7 @@ with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stere
 </p>
 
 <p>
-  <b>v1.2.0 Released</b> (<a href="docs/releases/v1.2.0.md">Release Notes</a>) ·
+  <b>v1.3.0 Released</b> (<a href="docs/releases/v1.3.0.md">Release Notes</a>) ·
   <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, universal sources, and bilingual UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
 </p>
 
@@ -160,7 +160,7 @@ with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stere
 | **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
 | **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
 
-> Release history: [CHANGELOG.md](CHANGELOG.md) · [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
+> Release history: [CHANGELOG.md](CHANGELOG.md) · [v1.3.0 Universal Sources, EN/ZH i18n, Discord & ARM64](docs/releases/v1.3.0.md) · [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
 
 ## Comparison
 
@@ -474,8 +474,8 @@ Compose runs 3 services by default:
 # Docker Hub (default latest)
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# Pin a release tag, for example v1.2.0
-TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
+# Pin a release tag, for example v1.3.0
+TSBOT_IMAGE_TAG=v1.3.0 docker compose -f docker-compose.prebuilt.yml up -d
 
 # Switch to GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
@@ -488,11 +488,13 @@ Image naming format (default Docker Hub namespace is `yumi118`; current GHCR own
 - `docker.io/<namespace>/neteasetsbot-backend:<tag>`
 - `docker.io/<namespace>/neteasetsbot-web:<tag>`
 - `docker.io/<namespace>/neteasetsbot-voice-service:<tag>`
+- `docker.io/<namespace>/neteasetsbot-discord-voice:<tag>` (optional Discord DAVE E2EE driver)
 - `ghcr.io/<owner>/neteasetsbot-backend:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-web:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-voice-service:<tag>`
+- `ghcr.io/<owner>/neteasetsbot-discord-voice:<tag>` (optional)
 
-> Notes: The publish workflow builds multi-arch images for `linux/amd64` and `linux/arm64` starting with `latest` and tags released after `v1.2.0` (`v1.2.0` and earlier tags are `amd64` only). GitHub **Packages** only lists GHCR images; seeing **3 separate repositories** (`backend`, `web`, `voice-service`) is expected; GitHub **Releases** also ships `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` (from v1.0.0, containing tracked sources, multi-server tools, compiled Voice binary, and Web assets — see [HOWTOSTART.md](HOWTOSTART.md)).
+> Notes: The publish workflow builds multi-arch images for `linux/amd64` and `linux/arm64` starting with **`v1.3.0`** and `latest` (`v1.2.0` and earlier tags are `amd64` only). GitHub **Packages** only lists GHCR images; seeing **4 separate repositories** (`backend`, `web`, `voice-service`, `discord-voice`) is expected; GitHub **Releases** also ships `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` (from v1.0.0, containing tracked sources, multi-server tools, compiled Voice binary, and Web assets — see [HOWTOSTART.md](HOWTOSTART.md)).
 
 ## Default Ports & Logging
 
