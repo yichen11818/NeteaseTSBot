@@ -41,10 +41,10 @@
               <Trash2 :size="16" />
               <span class="hidden sm:inline">{{ bi('全部删除', 'Clear All') }}</span>
             </button>
-            <button class="btn-primary text-sm py-1.5 px-3 shadow-sm">
+            <RouterLink to="/search" class="btn-primary text-sm py-1.5 px-3 shadow-sm">
               <Plus :size="16" />
               <span class="hidden sm:inline">{{ bi('添加歌曲', 'Add Tracks') }}</span>
-            </button>
+            </RouterLink>
           </div>
         </div>
 
@@ -284,6 +284,7 @@
 <script setup lang="ts">
 import { artworkUrl } from '../utils/artwork'
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { RouterLink } from 'vue-router'
 import { VueDraggable } from 'vue-draggable-plus'
 import { replaceVisibleOrder } from '../utils/queueOrder'
 import { 
@@ -305,7 +306,7 @@ import LoadingSpinner from './LoadingSpinner.vue'
 import EmptyState from './EmptyState.vue'
 import FloatingErrorToast from './FloatingErrorToast.vue'
 import SavedQueuesModal from './SavedQueuesModal.vue'
-import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { buildTrackFavoritePayload, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useI18n } from '../i18n'
 
@@ -313,6 +314,13 @@ const { t, bi } = useI18n()
 
 interface Track {
   id: number
+  track_id?: string
+  source?: string
+  song_id?: string
+  song_mid?: string
+  video_id?: string
+  item_id?: string
+  webpage_url?: string
   title: string
   artist: string
   album?: string
@@ -373,7 +381,7 @@ async function loadTracks() {
 function markQueueFavorites(list: Track[]): Track[] {
   return list.map((item) => ({
     ...item,
-    isLiked: isFavoriteSong(item.id),
+    isLiked: isFavoriteSong(buildTrackFavoritePayload(item)),
   }))
 }
 
@@ -481,16 +489,7 @@ async function clearAllTracks() {
 
 // Toggle track like status
 async function toggleLike(track: Track) {
-  const liked = toggleFavoriteSong({
-    id: track.id,
-    name: track.title,
-    ar: [{ name: track.artist }],
-    al: {
-      name: track.album,
-      picUrl: track.artwork,
-    },
-    duration: track.duration ? Number(track.duration) * 1000 : undefined,
-  })
+  const liked = toggleFavoriteSong(buildTrackFavoritePayload(track))
   track.isLiked = liked
 }
 

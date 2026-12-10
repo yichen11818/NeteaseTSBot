@@ -1320,6 +1320,94 @@ body[data-theme][data-tone="dark"] .bg-black {
   background-color: var(--t-page) !important;
 }
 
+/* High-contrast dark surfaces for translucent/tinted utility cards (SavedQueuesModal, ExtendedSourcesPanel, CookieView, banners). */
+html[data-theme-mode="dark"] .bg-gray-50\/70,
+body.theme-dark .bg-gray-50\/70,
+body[data-theme][data-tone="dark"] .bg-gray-50\/70,
+html[data-theme-mode="dark"] .bg-gray-50\/60,
+body.theme-dark .bg-gray-50\/60,
+body[data-theme][data-tone="dark"] .bg-gray-50\/60 {
+  background-color: color-mix(in srgb, var(--t-subtle, #1f2532) 82%, var(--t-panel, #151922)) !important;
+}
+
+html[data-theme-mode="dark"] .bg-blue-50\/70,
+body.theme-dark .bg-blue-50\/70,
+body[data-theme][data-tone="dark"] .bg-blue-50\/70 {
+  background-color: var(--t-accentSoft, rgb(30 58 138 / 0.36)) !important;
+}
+
+html[data-theme-mode="dark"] .hover\:bg-blue-50\/30:hover,
+body.theme-dark .hover\:bg-blue-50\/30:hover,
+body[data-theme][data-tone="dark"] .hover\:bg-blue-50\/30:hover {
+  background-color: color-mix(in srgb, var(--t-accentSoft, #18253b) 65%, transparent) !important;
+}
+
+html[data-theme-mode="dark"] .bg-purple-50,
+body.theme-dark .bg-purple-50,
+body[data-theme][data-tone="dark"] .bg-purple-50 {
+  background-color: rgb(88 28 135 / 0.28) !important;
+}
+
+html[data-theme-mode="dark"] .text-purple-700,
+body.theme-dark .text-purple-700,
+body[data-theme][data-tone="dark"] .text-purple-700 {
+  color: rgb(216 180 254) !important;
+}
+
+html[data-theme-mode="dark"] .text-purple-600,
+body.theme-dark .text-purple-600,
+body[data-theme][data-tone="dark"] .text-purple-600 {
+  color: rgb(192 132 252) !important;
+}
+
+html[data-theme-mode="dark"] .bg-emerald-50,
+body.theme-dark .bg-emerald-50,
+body[data-theme][data-tone="dark"] .bg-emerald-50 {
+  background-color: rgb(6 78 59 / 0.34) !important;
+}
+
+html[data-theme-mode="dark"] .border-emerald-200,
+body.theme-dark .border-emerald-200,
+body[data-theme][data-tone="dark"] .border-emerald-200 {
+  border-color: rgb(16 185 129 / 0.34) !important;
+}
+
+html[data-theme-mode="dark"] .text-emerald-700,
+body.theme-dark .text-emerald-700,
+body[data-theme][data-tone="dark"] .text-emerald-700,
+html[data-theme-mode="dark"] .text-emerald-800,
+body.theme-dark .text-emerald-800,
+body[data-theme][data-tone="dark"] .text-emerald-800 {
+  color: rgb(167 243 208) !important;
+}
+
+html[data-theme-mode="dark"] .bg-amber-50,
+body.theme-dark .bg-amber-50,
+body[data-theme][data-tone="dark"] .bg-amber-50 {
+  background-color: rgb(120 53 15 / 0.34) !important;
+}
+
+html[data-theme-mode="dark"] .border-amber-200,
+body.theme-dark .border-amber-200,
+body[data-theme][data-tone="dark"] .border-amber-200,
+html[data-theme-mode="dark"] .border-amber-300,
+body.theme-dark .border-amber-300,
+body[data-theme][data-tone="dark"] .border-amber-300 {
+  border-color: rgb(245 158 11 / 0.36) !important;
+}
+
+html[data-theme-mode="dark"] .text-amber-700,
+body.theme-dark .text-amber-700,
+body[data-theme][data-tone="dark"] .text-amber-700,
+html[data-theme-mode="dark"] .text-amber-800,
+body.theme-dark .text-amber-800,
+body[data-theme][data-tone="dark"] .text-amber-800,
+html[data-theme-mode="dark"] .text-amber-900,
+body.theme-dark .text-amber-900,
+body[data-theme][data-tone="dark"] .text-amber-900 {
+  color: rgb(253 230 138) !important;
+}
+
 /* ── 主题商店卡片与控件 ────────────────────────────────────── */
 .theme-store-card {
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
@@ -1704,23 +1792,27 @@ body[data-theme] .lyrics-canvas[data-skin-tone="dark"] .lyrics-canvas-lyrics .te
   color: #e11d48 !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-pill {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-pill,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-pill {
   background-color: rgb(255 255 255 / 0.15) !important;
   color: #ffffff !important;
   border: 1px solid rgb(255 255 255 / 0.2);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.28);
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-pill:hover {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-pill:hover,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-pill:hover {
   background-color: rgb(255 255 255 / 0.24) !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-pill[data-active="true"] {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-pill[data-active="true"],
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-pill[data-active="true"] {
   background-color: #ffffff !important;
   color: #0f172a !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-pill[data-liked="true"] {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-pill[data-liked="true"],
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-pill[data-liked="true"] {
   color: #fb7185 !important;
 }
 
@@ -1763,7 +1855,9 @@ body[data-theme] .lyrics-canvas[data-skin-tone="dark"] .lyrics-canvas-lyrics .te
 }
 
 .lyrics-canvas[data-skin-tone="light"] .canvas-popover,
-.lyrics-canvas[data-skin-tone="light"] .canvas-studio-panel {
+.lyrics-canvas[data-skin-tone="light"] .canvas-studio-panel,
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-popover,
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-studio-panel {
   background-color: rgb(255 255 255 / 0.82) !important;
   color: #2a2622 !important;
   border: 1px solid rgb(255 255 255 / 0.8);
@@ -1771,7 +1865,9 @@ body[data-theme] .lyrics-canvas[data-skin-tone="dark"] .lyrics-canvas-lyrics .te
 }
 
 .lyrics-canvas[data-skin-tone="dark"] .canvas-popover,
-.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-panel {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-panel,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-popover,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-panel {
   background-color: rgb(15 19 32 / 0.78) !important;
   color: #ffffff !important;
   border: 1px solid rgb(255 255 255 / 0.18);
@@ -1779,42 +1875,50 @@ body[data-theme] .lyrics-canvas[data-skin-tone="dark"] .lyrics-canvas-lyrics .te
 }
 
 /* Studio inner controls: insulated from body[data-theme] [class*="bg-white/"] rules. */
-.lyrics-canvas[data-skin-tone="light"] .canvas-studio-group {
+.lyrics-canvas[data-skin-tone="light"] .canvas-studio-group,
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-studio-group {
   background-color: rgb(31 35 41 / 0.08) !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-group {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-group,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-group {
   background-color: rgb(255 255 255 / 0.1) !important;
 }
 
-.lyrics-canvas[data-skin-tone="light"] .canvas-studio-cover-sync {
+.lyrics-canvas[data-skin-tone="light"] .canvas-studio-cover-sync,
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-studio-cover-sync {
   background-color: rgb(255 255 255 / 0.5) !important;
   border-color: rgb(31 35 41 / 0.12) !important;
   color: #1f2329 !important;
 }
 
-.lyrics-canvas[data-skin-tone="light"] .canvas-studio-cover-sync[data-active="true"] {
+.lyrics-canvas[data-skin-tone="light"] .canvas-studio-cover-sync[data-active="true"],
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-studio-cover-sync[data-active="true"] {
   background-color: rgb(255 255 255 / 0.88) !important;
   border-color: rgb(31 35 41 / 0.28) !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-cover-sync {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-cover-sync,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-cover-sync {
   background-color: rgb(255 255 255 / 0.08) !important;
   border-color: rgb(255 255 255 / 0.14) !important;
   color: #ffffff !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-cover-sync[data-active="true"] {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-cover-sync[data-active="true"],
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-cover-sync[data-active="true"] {
   background-color: rgb(255 255 255 / 0.18) !important;
   border-color: rgb(255 255 255 / 0.42) !important;
 }
 
-.lyrics-canvas[data-skin-tone="light"] .canvas-studio-swatch {
+.lyrics-canvas[data-skin-tone="light"] .canvas-studio-swatch,
+.lyrics-canvas-portal[data-skin-tone="light"] .canvas-studio-swatch {
   background-color: rgb(255 255 255 / 0.62) !important;
   color: #1f2329 !important;
 }
 
-.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-swatch {
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-swatch,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-swatch {
   background-color: rgb(255 255 255 / 0.1) !important;
   color: #ffffff !important;
 }
@@ -1873,7 +1977,9 @@ body[data-theme] .lyrics-canvas .canvas-scrub-input,
 }
 
 body[data-theme] .lyrics-canvas .canvas-studio-range,
-.lyrics-canvas .canvas-studio-range {
+.lyrics-canvas .canvas-studio-range,
+body[data-theme] .lyrics-canvas-portal .canvas-studio-range,
+.lyrics-canvas-portal .canvas-studio-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -1884,7 +1990,8 @@ body[data-theme] .lyrics-canvas .canvas-studio-range,
   cursor: pointer;
 }
 
-.lyrics-canvas .canvas-studio-range::-webkit-slider-thumb {
+.lyrics-canvas .canvas-studio-range::-webkit-slider-thumb,
+.lyrics-canvas-portal .canvas-studio-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 13px;
@@ -1894,7 +2001,8 @@ body[data-theme] .lyrics-canvas .canvas-studio-range,
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
 }
 
-.lyrics-canvas .canvas-studio-range::-moz-range-thumb {
+.lyrics-canvas .canvas-studio-range::-moz-range-thumb,
+.lyrics-canvas-portal .canvas-studio-range::-moz-range-thumb {
   width: 13px;
   height: 13px;
   border: none;

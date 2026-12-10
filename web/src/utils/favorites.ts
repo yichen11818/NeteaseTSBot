@@ -10,6 +10,8 @@ export type FavoriteSong = {
   name: string
   source?: string
   track_id?: string
+  song_id?: string
+  item_id?: string
   video_id?: string
   song_mid?: string
   album_mid?: string
@@ -22,6 +24,15 @@ export type FavoriteSong = {
   al?: NeteaseAlbum
   dt?: number
   _fav_at?: number
+}
+
+export type ParsedTrackRef = {
+  source?: string
+  track_id?: string
+  song_id?: string
+  song_mid?: string
+  video_id?: string
+  item_id?: string
 }
 
 export type FavoritePlaylist = {
@@ -103,14 +114,106 @@ function hashToPositiveInt(value: string): number {
   return normalized > 0 ? normalized : 1
 }
 
+function stripSourcePrefix(value: string, prefix: string): string {
+  const trimmed = String(value || '').trim()
+  const tag = `${prefix.toLowerCase()}:`
+  return trimmed.toLowerCase().startsWith(tag) ? trimmed.slice(tag.length).trim() : trimmed
+}
+
+export function parseTrackRef(trackId?: string | null): ParsedTrackRef {
+  const raw = String(trackId ?? '').trim()
+  if (!raw) return {}
+  const colonIdx = raw.indexOf(':')
+  if (colonIdx <= 0) return {}
+
+  const source = raw.slice(0, colonIdx).trim().toLowerCase()
+  const suffix = raw.slice(colonIdx + 1).trim()
+  if (!source || !suffix) return source ? { source } : {}
+
+  if (source === 'qqmusic') {
+    return { source, track_id: `qqmusic:${suffix}`, song_mid: suffix }
+  }
+  if (source === 'bilibili') {
+    const videoId = normalizeBilibiliVideoId(suffix)
+    return {
+      source,
+      track_id: videoId ? `bilibili:${videoId}` : `bilibili:${suffix}`,
+      video_id: videoId || undefined,
+    }
+  }
+  if (source === 'kugou') {
+    return { source, track_id: `kugou:${suffix}`, song_id: suffix }
+  }
+  if (source === 'jellyfin') {
+    return { source, track_id: `jellyfin:${suffix}`, item_id: suffix }
+  }
+  if (source === 'netease') {
+    return { source, track_id: `netease:${suffix}`, song_id: suffix }
+  }
+  return { source, track_id: `${source}:${suffix}` }
+}
+
+export function buildTrackFavoritePayload(track: {
+  id?: number
+  track_id?: string
+  source?: string
+  song_id?: string
+  song_mid?: string
+  video_id?: string
+  item_id?: string
+  webpage_url?: string
+  title?: string
+  name?: string
+  artist?: string
+  album?: string
+  artwork?: string
+  artwork_url?: string
+  duration?: number
+  duration_ms?: number
+  dt?: number
+}) {
+  const parsed = parseTrackRef(track.track_id)
+  const source = String(track.source || parsed.source || '').trim().toLowerCase() || undefined
+  const trackId = String(parsed.track_id || track.track_id || '').trim() || undefined
+  const artwork = String(track.artwork_url || track.artwork || '').trim() || undefined
+  const durationMs =
+    typeof track.dt === 'number' && Number.isFinite(track.dt) && track.dt > 0
+      ? Math.round(track.dt)
+      : typeof track.duration_ms === 'number' && Number.isFinite(track.duration_ms) && track.duration_ms > 0
+        ? Math.round(track.duration_ms)
+        : typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
+          ? Math.round(track.duration * 1000)
+          : undefined
+
+  return {
+    ...(trackId ? {} : { id: track.id }),
+    track_id: trackId,
+    source,
+    song_id: track.song_id || parsed.song_id,
+    song_mid: track.song_mid || parsed.song_mid,
+    video_id: track.video_id || parsed.video_id,
+    item_id: track.item_id || parsed.item_id,
+    webpage_url: track.webpage_url,
+    name: track.title || track.name || '',
+    artist: track.artist || '',
+    album: track.album || '',
+    artwork_url: artwork,
+    ar: track.artist ? [{ name: track.artist }] : undefined,
+    al: {
+      name: track.album || undefined,
+      picUrl: artwork,
+    },
+    dt: durationMs,
+  }
+}
+
 function inferSongSource(input: any): string {
   const explicit = String(input?.source ?? '').trim().toLowerCase()
   if (explicit) return explicit
 
-  const trackId = String(input?.track_id ?? '').trim().toLowerCase()
-  if (trackId.startsWith('bilibili:')) return 'bilibili'
-  if (trackId.startsWith('qqmusic:')) return 'qqmusic'
-  if (trackId.startsWith('netease:')) return 'netease'
+  const rawTrackId = typeof input === 'string' ? input.trim() : String(input?.track_id ?? '').trim()
+  const parsed = parseTrackRef(rawTrackId)
+  if (parsed.source) return parsed.source
 
   if (normalizeBilibiliVideoId(input?.video_id || input?.bvid || input?.webpage_url || input?.arcurl || input?.track_id)) {
     return 'bilibili'
@@ -120,29 +223,56 @@ function inferSongSource(input: any): string {
     return 'qqmusic'
   }
 
+  if (String(input?.item_id || '').trim()) {
+    return 'jellyfin'
+  }
+
   return 'netease'
 }
 
 function buildFavoriteSongKey(input: any, source = inferSongSource(input)): string {
+  const rawTrackId = typeof input === 'string' ? input.trim() : String(input?.track_id || '').trim()
+  const parsedRef = parseTrackRef(rawTrackId)
+
   if (source === 'bilibili') {
     const videoId = normalizeBilibiliVideoId(
-      input?.video_id || input?.bvid || input?.track_id || input?.webpage_url || input?.arcurl,
+      input?.video_id || input?.bvid || parsedRef.video_id || rawTrackId || input?.webpage_url || input?.arcurl,
     )
     if (videoId) return `bilibili:${videoId}`
   }
 
   if (source === 'qqmusic') {
-    const songMid = String(input?.song_mid || input?.songmid || input?.mid || '').trim()
+    const songMid = String(
+      input?.song_mid || input?.songmid || input?.mid || parsedRef.song_mid || '',
+    ).trim()
     if (songMid) return `qqmusic:${songMid}`
   }
 
-  if (typeof input === 'string') {
-    const raw = input.trim()
-    if (raw.includes(':')) return raw
+  if (source === 'kugou') {
+    const songId = String(
+      input?.song_id
+      || parsedRef.song_id
+      || (typeof input?.id === 'string' ? stripSourcePrefix(input.id, 'kugou') : ''),
+    ).trim()
+    if (songId) return `kugou:${songId}`
   }
 
-  const trackId = String(input?.track_id || '').trim()
-  if (trackId) return trackId
+  if (source === 'jellyfin') {
+    const itemId = String(
+      input?.item_id
+      || parsedRef.item_id
+      || (typeof input?.id === 'string' ? stripSourcePrefix(input.id, 'jellyfin') : ''),
+    ).trim()
+    if (itemId) return `jellyfin:${itemId}`
+  }
+
+  if (source === 'netease') {
+    const songId = String(parsedRef.song_id || input?.song_id || '').trim()
+    if (songId) return `netease:${songId}`
+  }
+
+  if (parsedRef.track_id) return parsedRef.track_id
+  if (rawTrackId && rawTrackId.includes(':')) return rawTrackId
 
   const id = Number(input?.id ?? input)
   if (Number.isFinite(id) && id > 0) {
@@ -166,13 +296,14 @@ function getSongArtistName(input: any, source: string): string {
   }
 
   if (source === 'qqmusic') {
-    const names = ((input?.singer || input?.artists) || [])
+    const names = ((input?.singer || input?.ar || input?.artists) || [])
       .map((artist: any) => String(artist?.name || '').trim())
       .filter(Boolean)
-    return names.join(', ')
+    const joined = names.join(', ')
+    return joined || String(input?.artist || '').trim()
   }
 
-  const names = ((input?.ar || input?.artists) || [])
+  const names = ((input?.ar || input?.artists || input?.singer) || [])
     .map((artist: any) => String(artist?.name || '').trim())
     .filter(Boolean)
   const joined = names.join(', ')
@@ -185,10 +316,19 @@ function getSongAlbumName(input: any, source: string): string {
   }
 
   if (source === 'qqmusic') {
-    return String(input?.album?.name || input?.albumname || '').trim()
+    return String(
+      (typeof input?.album === 'string' ? input.album : input?.album?.name)
+      || input?.albumname
+      || input?.al?.name
+      || '',
+    ).trim()
   }
 
-  return String(input?.al?.name || input?.album?.name || input?.album || '').trim()
+  return String(
+    input?.al?.name
+    || (typeof input?.album === 'string' ? input.album : input?.album?.name)
+    || '',
+  ).trim()
 }
 
 function getSongArtworkUrl(input: any, source: string): string {
@@ -197,9 +337,9 @@ function getSongArtworkUrl(input: any, source: string): string {
   }
 
   if (source === 'qqmusic') {
-    const explicit = normalizeProtocolUrl(input?.artwork_url || input?.artwork || input?.cover_url)
+    const explicit = normalizeProtocolUrl(input?.artwork_url || input?.artwork || input?.cover_url || input?.al?.picUrl)
     if (explicit) return explicit
-    const albumMid = String(input?.album?.pmid || input?.album?.mid || input?.albummid || '').trim()
+    const albumMid = String(input?.album?.pmid || input?.album?.mid || input?.albummid || input?.album_mid || '').trim()
     return albumMid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg` : ''
   }
 
@@ -276,8 +416,17 @@ function normalizeSong(input: any): FavoriteSong | null {
   const album = getSongAlbumName(input, source)
   const artworkUrl = getSongArtworkUrl(input, source)
   const dt = parseDurationMs(input?.dt ?? input?.duration_ms ?? input?.duration)
-  const videoId = normalizeBilibiliVideoId(input?.video_id || input?.bvid || input?.track_id || input?.webpage_url || input?.arcurl)
-  const songMid = String(input?.song_mid || input?.songmid || input?.mid || '').trim()
+  const parsedRef = parseTrackRef(trackKey || String(input?.track_id || ''))
+  const videoId = normalizeBilibiliVideoId(
+    input?.video_id || input?.bvid || parsedRef.video_id || input?.track_id || input?.webpage_url || input?.arcurl,
+  )
+  const songMid = String(input?.song_mid || input?.songmid || input?.mid || parsedRef.song_mid || '').trim()
+  const songId = String(
+    input?.song_id
+    || parsedRef.song_id
+    || (source === 'netease' && derivedNeteaseId ? String(derivedNeteaseId) : ''),
+  ).trim()
+  const itemId = String(input?.item_id || parsedRef.item_id || '').trim()
   const albumMid = String(input?.album_mid || input?.album?.mid || input?.albummid || '').trim()
   const description = String(input?.description || input?.desc || '').trim()
   const webpageUrl = getSongWebpageUrl(input, source)
@@ -287,6 +436,8 @@ function normalizeSong(input: any): FavoriteSong | null {
     name,
     source,
     track_id: trackKey || (input?.track_id ? String(input.track_id).trim() : undefined),
+    song_id: songId || undefined,
+    item_id: itemId || undefined,
     video_id: videoId || undefined,
     song_mid: songMid || undefined,
     album_mid: albumMid || undefined,

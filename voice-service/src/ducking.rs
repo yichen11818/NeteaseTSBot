@@ -1,6 +1,22 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+/// Minimum hold duration (one 20ms Opus audio frame) so `hold_ms == 0` still ducks
+/// the active frame even when playback ticks slightly after voice packet arrival.
+const MIN_HOLD_MS: u64 = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceSource {
+    Channel,
+    Whisper,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveSpeaker {
+    deadline: Instant,
+    source: VoiceSource,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoiceDuckingConfig {
     pub enabled: bool,
@@ -41,7 +57,7 @@ impl VoiceDuckingConfig {
 #[derive(Debug)]
 pub struct VoiceDuckingState {
     config: VoiceDuckingConfig,
-    active_until: HashMap<u16, Instant>,
+    active_speakers: HashMap<u16, ActiveSpeaker>,
     current_gain: f32,
 }
 
@@ -49,7 +65,7 @@ impl VoiceDuckingState {
     pub fn new(config: VoiceDuckingConfig) -> Self {
         Self {
             config: config.normalized(),
-            active_until: HashMap::new(),
+            active_speakers: HashMap::new(),
             current_gain: 1.0,
         }
     }
@@ -59,29 +75,58 @@ impl VoiceDuckingState {
     }
 
     pub fn handle_voice_activity(&mut self, client_id: u16, now: Instant) {
+        self.handle_voice_activity_with_source(client_id, VoiceSource::Channel, now);
+    }
+
+    pub fn handle_whisper_activity(&mut self, client_id: u16, now: Instant) {
+        self.handle_voice_activity_with_source(client_id, VoiceSource::Whisper, now);
+    }
+
+    pub fn handle_voice_activity_with_source(
+        &mut self,
+        client_id: u16,
+        source: VoiceSource,
+        now: Instant,
+    ) {
         if !self.config.enabled || client_id == 0 {
             return;
         }
-        let deadline = now + Duration::from_millis(self.config.hold_ms);
-        self.active_until.insert(client_id, deadline);
+        let hold = Duration::from_millis(self.config.hold_ms.max(MIN_HOLD_MS));
+        let deadline = now + hold;
+        self.active_speakers
+            .insert(client_id, ActiveSpeaker { deadline, source });
     }
 
     pub fn remove_speaker(&mut self, client_id: u16) {
-        self.active_until.remove(&client_id);
+        self.active_speakers.remove(&client_id);
     }
 
-    pub fn retain_speakers(&mut self, valid_speakers: &HashSet<u16>) {
-        self.active_until.retain(|id, _| valid_speakers.contains(id));
+    pub fn remove_channel_speaker(&mut self, client_id: u16) {
+        if matches!(
+            self.active_speakers.get(&client_id),
+            Some(ActiveSpeaker {
+                source: VoiceSource::Channel,
+                ..
+            })
+        ) {
+            self.active_speakers.remove(&client_id);
+        }
+    }
+
+    pub fn retain_speakers(&mut self, valid_channel_speakers: &HashSet<u16>) {
+        self.active_speakers.retain(|id, speaker| {
+            speaker.source == VoiceSource::Whisper || valid_channel_speakers.contains(id)
+        });
     }
 
     pub fn reset(&mut self) {
-        self.active_until.clear();
+        self.active_speakers.clear();
         self.current_gain = 1.0;
     }
 
     pub fn active_speaker_count(&mut self, now: Instant) -> usize {
         self.sweep_expired(now);
-        self.active_until.len()
+        self.active_speakers.len()
     }
 
     pub fn current_gain(&self) -> f32 {
@@ -90,11 +135,11 @@ impl VoiceDuckingState {
 
     pub fn target_gain(&mut self, now: Instant) -> f32 {
         if !self.config.enabled {
-            self.active_until.clear();
+            self.active_speakers.clear();
             return 1.0;
         }
         self.sweep_expired(now);
-        if self.active_until.is_empty() {
+        if self.active_speakers.is_empty() {
             1.0
         } else {
             self.config.ducked_gain()
@@ -149,7 +194,8 @@ impl VoiceDuckingState {
     }
 
     fn sweep_expired(&mut self, now: Instant) {
-        self.active_until.retain(|_, deadline| *deadline > now);
+        self.active_speakers
+            .retain(|_, speaker| speaker.deadline > now);
     }
 }
 
@@ -245,5 +291,62 @@ mod tests {
         assert!((state.target_gain(t0 + Duration::from_millis(250)) - 0.40).abs() < 1e-5);
         assert_eq!(state.active_speaker_count(t0 + Duration::from_millis(250)), 1);
         assert!((state.target_gain(t0 + Duration::from_millis(400)) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn zero_hold_ducks_current_frame_and_releases_after_one_frame() {
+        let mut state = VoiceDuckingState::new(VoiceDuckingConfig {
+            enabled: true,
+            volume_percent: 25,
+            attack_ms: 0,
+            hold_ms: 0,
+            release_ms: 0,
+        });
+        let t0 = Instant::now();
+        state.handle_voice_activity(9, t0);
+
+        let mut frame0 = vec![1.0f32; 960 * 2];
+        state.apply_to_stereo_frame(&mut frame0, 48_000.0, t0);
+        assert!((state.current_gain() - 0.25).abs() < 1e-5);
+        assert!((frame0[0] - 0.25).abs() < 1e-5);
+
+        // Still ducked within the 20ms frame window (async tick arrives after packet).
+        let mut frame1 = vec![1.0f32; 960 * 2];
+        state.apply_to_stereo_frame(&mut frame1, 48_000.0, t0 + Duration::from_millis(10));
+        assert!((state.current_gain() - 0.25).abs() < 1e-5);
+
+        // Releases cleanly once the 20ms frame window has elapsed without new voice packets.
+        let mut frame2 = vec![1.0f32; 960 * 2];
+        state.apply_to_stereo_frame(&mut frame2, 48_000.0, t0 + Duration::from_millis(20));
+        assert!((state.current_gain() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn whisper_speakers_survive_channel_pruning_until_expired_or_removed() {
+        let mut state = VoiceDuckingState::new(VoiceDuckingConfig {
+            enabled: true,
+            volume_percent: 30,
+            attack_ms: 0,
+            hold_ms: 500,
+            release_ms: 0,
+        });
+        let t0 = Instant::now();
+        state.handle_voice_activity(10, t0);
+        state.handle_whisper_activity(20, t0);
+        assert_eq!(state.active_speaker_count(t0), 2);
+
+        // Pruning to an empty channel removes channel speaker 10, but keeps whisper speaker 20.
+        state.retain_speakers(&HashSet::new());
+        assert_eq!(state.active_speaker_count(t0 + Duration::from_millis(100)), 1);
+        assert!((state.target_gain(t0 + Duration::from_millis(100)) - 0.30).abs() < 1e-5);
+
+        // Channel departure does not evict a whisper speaker.
+        state.remove_channel_speaker(20);
+        assert_eq!(state.active_speaker_count(t0 + Duration::from_millis(200)), 1);
+
+        // Explicit disconnect removal stops ducking immediately.
+        state.remove_speaker(20);
+        assert_eq!(state.active_speaker_count(t0 + Duration::from_millis(210)), 0);
+        assert!((state.target_gain(t0 + Duration::from_millis(210)) - 1.0).abs() < 1e-5);
     }
 }

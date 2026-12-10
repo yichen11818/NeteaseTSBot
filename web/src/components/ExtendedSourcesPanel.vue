@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { apiDelete, apiGet, apiPost, apiPostFile } from '../api'
 import { useI18n } from '../i18n'
 import { artworkUrl } from '../utils/artwork'
@@ -246,13 +246,13 @@ async function loadUploads() {
   }
 }
 
-async function handleFiles(fileList: FileList | null) {
-  if (!fileList || !fileList.length) return
+async function handleFiles(files: File[]) {
+  if (!files.length) return
   uploading.value = true
   uploadPercent.value = 0
   try {
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i]
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]
       const action = i === 0 ? uploadAction.value : 'queue'
       const qs = new URLSearchParams({ filename: file.name, action }).toString()
       const res = await apiPostFile<any>(`/upload/media?${qs}`, file, {
@@ -276,13 +276,15 @@ async function handleFiles(fileList: FileList | null) {
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  void handleFiles(input.files)
+  const files = Array.from(input.files || [])
   input.value = ''
+  void handleFiles(files)
 }
 
 function onDrop(event: DragEvent) {
   uploadDragOver.value = false
-  void handleFiles(event.dataTransfer?.files || null)
+  const files = Array.from(event.dataTransfer?.files || [])
+  void handleFiles(files)
 }
 
 async function removeUpload(uploadId: string) {
@@ -303,12 +305,6 @@ watch(
   },
   { immediate: true },
 )
-
-onMounted(() => {
-  if (props.mode === 'kugou') void loadKugouRecommend()
-  else if (props.mode === 'jellyfin') void loadJellyfinLibrary()
-  else if (props.mode === 'upload') void loadUploads()
-})
 </script>
 
 <template>
@@ -501,7 +497,7 @@ onMounted(() => {
             <div v-for="(song, idx) in jfSongs" :key="song.id" class="music-list-row flex items-center justify-between gap-3 px-4 py-2.5">
               <div class="flex min-w-0 flex-1 items-center gap-3">
                 <span class="w-6 text-center font-mono text-xs text-gray-400">{{ idx + 1 }}</span>
-                <img v-if="song.cover_url" :src="song.cover_url" :alt="song.name" class="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                <img v-if="song.cover_url" :src="artworkUrl(song.cover_url)" :alt="song.name" class="h-10 w-10 shrink-0 rounded-lg object-cover" />
                 <div v-else class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-purple-50 text-purple-600">
                   <Music :size="16" />
                 </div>
@@ -532,7 +528,7 @@ onMounted(() => {
               @click="playJellyfinCollection('album', al.id, `《${al.name}》`)"
             >
               <div class="aspect-square w-full bg-purple-50 overflow-hidden">
-                <img v-if="al.cover_url" :src="al.cover_url" :alt="al.name" class="h-full w-full object-cover group-hover:scale-105 transition" />
+                <img v-if="al.cover_url" :src="artworkUrl(al.cover_url)" :alt="al.name" class="h-full w-full object-cover group-hover:scale-105 transition" />
                 <div v-else class="flex h-full w-full items-center justify-center text-purple-400"><Disc3 :size="28" /></div>
               </div>
               <div class="p-2">

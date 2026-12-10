@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
 from typing import Any
 
 from .db import get_sqlite_db_path
@@ -190,6 +191,7 @@ class UploadMediaManager:
         self.max_total_bytes = max(10 * 1024 * 1024, int(max_total_bytes))
         self._records: dict[str, dict[str, Any]] = {}
         self._loaded_dir: Path | None = None
+        self._lock = threading.RLock()
 
     @property
     def root_dir(self) -> Path:
@@ -200,62 +202,68 @@ class UploadMediaManager:
         return self.root_dir / "index.json"
 
     def _ensure_loaded(self) -> None:
-        current = self.root_dir
-        if self._loaded_dir == current:
-            return
-        self._loaded_dir = current
-        self._records = {}
-        try:
-            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, OSError, json.JSONDecodeError):
-            return
-        if not isinstance(raw, list):
-            return
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            uid = str(item.get("upload_id") or "").strip()
-            fpath = str(item.get("file_path") or "").strip()
-            if uid and fpath and Path(fpath).is_file():
-                self._records[uid] = item
+        with self._lock:
+            current = self.root_dir
+            if self._loaded_dir == current:
+                return
+            self._loaded_dir = current
+            self._records = {}
+            try:
+                raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, OSError, json.JSONDecodeError):
+                return
+            if not isinstance(raw, list):
+                return
+            for item in raw:
+                if not isinstance(item, dict):
+                    continue
+                uid = str(item.get("upload_id") or "").strip()
+                fpath = str(item.get("file_path") or "").strip()
+                if uid and fpath and Path(fpath).is_file():
+                    self._records[uid] = item
 
     def _save_index(self) -> None:
-        try:
-            self.root_dir.mkdir(parents=True, exist_ok=True)
-            tmp = self.index_path.with_suffix(".json.tmp")
-            tmp.write_text(
-                json.dumps(list(self._records.values()), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            tmp.replace(self.index_path)
-        except OSError:
-            pass
+        with self._lock:
+            tmp: Path | None = None
+            try:
+                self.root_dir.mkdir(parents=True, exist_ok=True)
+                tmp = self.root_dir / f"index.{secrets.token_hex(4)}.tmp"
+                tmp.write_text(
+                    json.dumps(list(self._records.values()), ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                os.replace(str(tmp), str(self.index_path))
+            except OSError:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
 
     def list_items(self) -> list[dict[str, Any]]:
-        self._ensure_loaded()
-        out = [
-            {
-                "upload_id": r["upload_id"],
-                "track_id": r["track_id"],
-                "title": r["title"],
-                "original_name": r["original_name"],
-                "size": r["size"],
-                "duration_ms": r.get("duration_ms"),
-                "extracted_from_video": bool(r.get("extracted_from_video")),
-                "uploaded_at": r.get("uploaded_at"),
-            }
-            for r in self._records.values()
-            if Path(r["file_path"]).is_file()
-        ]
+        with self._lock:
+            self._ensure_loaded()
+            out = [
+                {
+                    "upload_id": r["upload_id"],
+                    "track_id": r["track_id"],
+                    "title": r["title"],
+                    "original_name": r["original_name"],
+                    "size": r["size"],
+                    "duration_ms": r.get("duration_ms"),
+                    "extracted_from_video": bool(r.get("extracted_from_video")),
+                    "uploaded_at": r.get("uploaded_at"),
+                }
+                for r in self._records.values()
+                if Path(r["file_path"]).is_file()
+            ]
         out.sort(key=lambda item: str(item.get("uploaded_at") or ""), reverse=True)
         return out
 
     def get_record(self, upload_id: str) -> dict[str, Any] | None:
-        self._ensure_loaded()
-        rec = self._records.get(upload_id)
-        if rec and Path(rec["file_path"]).is_file():
-            return rec
-        return None
+        with self._lock:
+            self._ensure_loaded()
+            rec = self._records.get(upload_id)
+            if rec and Path(rec["file_path"]).is_file():
+                return dict(rec)
+            return None
 
     def save_file(
         self,
@@ -266,7 +274,6 @@ class UploadMediaManager:
         title: str = "",
         active_track_ids: set[str] | None = None,
     ) -> dict[str, Any]:
-        self._ensure_loaded()
         safe_name = safe_upload_filename(filename)
         ext = Path(safe_name).suffix.lower()
         if not is_supported_upload_extension(ext):
@@ -288,8 +295,10 @@ class UploadMediaManager:
         shutil.move(str(temp_path), str(dest_path))
 
         probe = probe_media_file(dest_path)
-        if probe.probed and probe.recognized and not probe.has_audio:
+        if probe.probed and (not probe.recognized or not probe.has_audio):
             dest_path.unlink(missing_ok=True)
+            if not probe.recognized:
+                raise UploadMediaError("无法识别该音视频文件，请确认文件未损坏且为有效媒体格式")
             raise UploadMediaError("该媒体文件不包含音频轨道，无法播放")
 
         extracted_from_video = False
@@ -303,6 +312,11 @@ class UploadMediaManager:
                 extracted_from_video = True
             else:
                 extracted_path.unlink(missing_ok=True)
+
+        try:
+            os.chmod(final_path, 0o644)
+        except OSError:
+            pass
 
         final_size = final_path.stat().st_size
         resolved_title = (title or "").strip()[:255] or title_from_upload_filename(safe_name)
@@ -320,31 +334,35 @@ class UploadMediaManager:
             "played": False,
             "uploaded_at": datetime.now(timezone.utc).isoformat(),
         }
-        self._records[upload_id] = record
-        self._evict_overflow(active_track_ids or set(), protect_id=upload_id)
-        self._save_index()
-        return dict(record)
+        with self._lock:
+            self._ensure_loaded()
+            self._records[upload_id] = record
+            self._evict_overflow(active_track_ids or set(), protect_id=upload_id)
+            self._save_index()
+            return dict(record)
 
     def mark_played(self, track_id: str) -> None:
-        self._ensure_loaded()
-        uid = extract_upload_id(track_id)
-        if not uid:
-            return
-        rec = self._records.get(uid)
-        if rec and not rec.get("played"):
-            rec["played"] = True
-            self._save_index()
+        with self._lock:
+            self._ensure_loaded()
+            uid = extract_upload_id(track_id)
+            if not uid:
+                return
+            rec = self._records.get(uid)
+            if rec and not rec.get("played"):
+                rec["played"] = True
+                self._save_index()
 
     def delete_upload(self, upload_id: str, *, active_track_ids: set[str] | None = None) -> bool:
-        self._ensure_loaded()
-        rec = self._records.get(upload_id)
-        if not rec:
-            return False
-        if active_track_ids and rec["track_id"] in active_track_ids:
-            raise UploadMediaError("该文件仍在播放队列中，请先移出队列", status_code=409)
-        self._remove_record_file(upload_id)
-        self._save_index()
-        return True
+        with self._lock:
+            self._ensure_loaded()
+            rec = self._records.get(upload_id)
+            if not rec:
+                return False
+            if active_track_ids and rec["track_id"] in active_track_ids:
+                raise UploadMediaError("该文件仍在播放队列中，请先移出队列", status_code=409)
+            self._remove_record_file(upload_id)
+            self._save_index()
+            return True
 
     def cleanup_unreferenced(
         self,
@@ -352,23 +370,24 @@ class UploadMediaManager:
         *,
         force_track_ids: set[str] | None = None,
     ) -> int:
-        self._ensure_loaded()
-        removed = 0
-        force_uids = {
-            uid for tid in (force_track_ids or set()) if (uid := extract_upload_id(tid))
-        }
-        for uid in list(self._records.keys()):
-            rec = self._records.get(uid)
-            if not rec:
-                continue
-            if rec["track_id"] in active_track_ids:
-                continue
-            if rec.get("played") or uid in force_uids:
-                if self._remove_record_file(uid):
-                    removed += 1
-        if removed:
-            self._save_index()
-        return removed
+        with self._lock:
+            self._ensure_loaded()
+            removed = 0
+            force_uids = {
+                uid for tid in (force_track_ids or set()) if (uid := extract_upload_id(tid))
+            }
+            for uid in list(self._records.keys()):
+                rec = self._records.get(uid)
+                if not rec:
+                    continue
+                if rec["track_id"] in active_track_ids:
+                    continue
+                if rec.get("played") or uid in force_uids:
+                    if self._remove_record_file(uid):
+                        removed += 1
+            if removed:
+                self._save_index()
+            return removed
 
     def _evict_overflow(self, active_track_ids: set[str], *, protect_id: str = "") -> None:
         ordered = sorted(

@@ -9,6 +9,7 @@ pub struct PlaybackId(Arc<()>);
 #[derive(Default)]
 pub struct SharedStatus {
     pub state: i32,
+    pub auto_paused: bool,
     pub now_playing_title: String,
     pub now_playing_source_url: String,
     pub volume_percent: i32,
@@ -31,10 +32,20 @@ impl SharedStatus {
     }
 
     pub fn begin(&mut self, track: (String, String), paused: bool) -> PlaybackId {
+        self.begin_with_auto_paused(track, paused, false)
+    }
+
+    pub fn begin_with_auto_paused(
+        &mut self,
+        track: (String, String),
+        paused: bool,
+        auto_paused: bool,
+    ) -> PlaybackId {
         let id = Arc::new(());
         self.active = Some(id.clone());
         (self.now_playing_title, self.now_playing_source_url) = track;
         self.state = if paused { STATE_PAUSED } else { STATE_PLAYING };
+        self.auto_paused = paused && auto_paused;
         PlaybackId(id)
     }
 
@@ -53,6 +64,7 @@ impl SharedStatus {
     pub fn stop(&mut self) {
         self.active = None;
         self.state = STATE_IDLE;
+        self.auto_paused = false;
         self.now_playing_title.clear();
         self.now_playing_source_url.clear();
     }
@@ -100,5 +112,27 @@ mod tests {
         assert!(!status.finish(&id));
         assert_eq!(status.state, STATE_IDLE);
         assert!(status.now_playing_source_url.is_empty());
+    }
+
+    #[test]
+    fn completion_and_stop_clear_auto_paused() {
+        let mut status = SharedStatus::idle();
+        let id = status.begin_with_auto_paused(track(), true, true);
+        assert_eq!(status.state, STATE_PAUSED);
+        assert!(status.auto_paused);
+        assert!(status.finish(&id));
+        assert_eq!(status.state, STATE_IDLE);
+        assert!(!status.auto_paused);
+
+        let _id2 = status.begin_with_auto_paused(track(), true, true);
+        assert!(status.auto_paused);
+        status.stop();
+        assert_eq!(status.state, STATE_IDLE);
+        assert!(!status.auto_paused);
+
+        // auto_paused cannot be true while actively playing.
+        let _id3 = status.begin_with_auto_paused(track(), false, true);
+        assert_eq!(status.state, STATE_PLAYING);
+        assert!(!status.auto_paused);
     }
 }

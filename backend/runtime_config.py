@@ -350,7 +350,7 @@ def _voice_env(session: Session) -> dict[str, str]:
         if isinstance(value, bool):
             result[definition.env] = "1" if value else "0"
         else:
-            result[definition.env] = str(value or "")
+            result[definition.env] = "" if value is None else str(value)
     # The voice logger historically reads TSBOT_LOG_LEVEL.
     result["TSBOT_LOG_LEVEL"] = result.pop("TSBOT_VOICE_LOG_LEVEL", "INFO")
     avatar = ASSET_BY_KEY["teamspeak-avatar"]

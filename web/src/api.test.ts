@@ -42,4 +42,30 @@ describe('API transport isolation', () => {
     expect(fetch.mock.calls[1][1].headers['X-CSRF-Token']).toBe('friends-csrf')
     expect(apiUrl('/assets/web-app-icon')).toBe('/api/servers/friends/assets/web-app-icon')
   })
+
+  it('turns Nginx HTML error pages into clean messages in both requestJson and apiPostFile', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    vi.resetModules()
+    const html413 = '<html><head><title>413 Request Entity Too Large</title></head><body><h1>413</h1></body></html>'
+    const html502 = '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>'
+    const html504 = '<html><body>504 Gateway Time-out</body></html>'
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(html502, { status: 502 }))
+      .mockResolvedValueOnce(new Response(html504, { status: 504 }))
+      .mockResolvedValueOnce(new Response(html413, { status: 413 }))
+    vi.stubGlobal('fetch', fetch)
+    const { apiGet, apiPostFile } = await import('./api')
+
+    await expect(apiGet('/queue')).rejects.toThrow(/502/)
+    await expect(apiGet('/queue')).rejects.toThrow(/504/)
+    const file = new File(['audio'], 'big.mp3', { type: 'audio/mpeg' })
+    let uploadErr = ''
+    try {
+      await apiPostFile('/upload/media', file)
+    } catch (err: any) {
+      uploadErr = String(err?.message || err)
+    }
+    expect(uploadErr).toContain('413')
+    expect(uploadErr).not.toContain('<html')
+  })
 })

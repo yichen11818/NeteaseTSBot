@@ -11,6 +11,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # with --build-arg INSTALL_PLAYWRIGHT=1 to bake it in.
 ARG INSTALL_PLAYWRIGHT=0
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt /app/backend/requirements.txt
 COPY backend/requirements-optional.txt /app/backend/requirements-optional.txt
 

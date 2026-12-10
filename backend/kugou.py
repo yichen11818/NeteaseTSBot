@@ -15,7 +15,7 @@ import random
 import re
 import time
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 import zlib
 
 from cryptography.hazmat.primitives import padding as sym_padding
@@ -196,6 +196,27 @@ def _first_str(*values: Any) -> str:
     return ""
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            return default
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _fix_cover(url: str) -> str:
     if not url:
         return ""
@@ -240,13 +261,13 @@ def map_kugou_song(raw: dict[str, Any]) -> dict[str, Any] | None:
     ).strip()
 
     if audio_info.get("duration") is not None:
-        duration_ms = int(float(audio_info["duration"]))
+        duration_ms = int(round(_safe_float(audio_info["duration"])))
     elif audio_info.get("timelength") is not None:
-        duration_ms = int(float(audio_info["timelength"]))
+        duration_ms = int(round(_safe_float(audio_info["timelength"])))
     elif raw.get("timelen") is not None:
-        duration_ms = int(float(raw["timelen"]))
+        duration_ms = int(round(_safe_float(raw["timelen"])))
     else:
-        sec = float(raw.get("duration") or raw.get("Duration") or 0)
+        sec = _safe_float(raw.get("duration") or raw.get("Duration") or 0)
         duration_ms = int(round(sec * 1000)) if sec > 0 else 0
 
     cover_url = _fix_cover(
@@ -275,7 +296,10 @@ def map_kugou_playlist(raw: dict[str, Any]) -> dict[str, Any] | None:
         return None
     name = _first_str(raw.get("name"), raw.get("specialname"), raw.get("list_name")).strip() or "未知歌单"
     cover = _fix_cover(_first_str(raw.get("pic"), raw.get("imgurl"), raw.get("flexible_cover"), raw.get("cover"), raw.get("img")))
-    count = int(raw.get("count") or raw.get("songcount") or raw.get("song_count") or raw.get("total") or 0)
+    count = _safe_int(
+        raw.get("count") or raw.get("songcount") or raw.get("song_count") or raw.get("total"),
+        0,
+    )
     return {
         "id": gid,
         "name": name,
@@ -473,7 +497,7 @@ class KugouClient:
         data = body.get("data") if isinstance(body, dict) and isinstance(body.get("data"), dict) else {}
         info = data.get("info") if isinstance(data.get("info"), list) else []
         songs = [mapped for raw in info if isinstance(raw, dict) and (mapped := map_kugou_song(raw))]
-        total = int(data.get("total") or len(songs))
+        total = _safe_int(data.get("total"), len(songs))
         return {"songs": songs, "total": total, "has_more": page * limit < total}
 
     async def get_song_url(self, song_id: str, *, quality: str | None = None) -> str:
@@ -710,14 +734,14 @@ class KugouClient:
                 params={"plat": 4, "appid": APPID, "srcappid": SRCAPPID, "qrcode": key},
             )
             info = (data or {}).get("data") or {}
-            status = int(info.get("status") or 0)
+            status = _safe_int(info.get("status"), 0)
             if status == 4:
                 if info.get("token"):
                     self._cookie["token"] = str(info["token"])
                 if info.get("userid"):
                     self._cookie["userid"] = str(info["userid"])
                 if info.get("nickname"):
-                    self._cookie["nickname"] = str(info["nickname"])
+                    self._cookie["nickname"] = quote(str(info["nickname"]), safe="")
                 return {"status": "confirmed", **self.get_auth_status()}
             if status == 2:
                 return {"status": "scanned"}

@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { artworkUrl } from './artwork'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.resetModules()
+})
 
 describe('cover URLs', () => {
   it('upgrades Bilibili covers from old results and saved favorites without changing image transforms', () => {
@@ -14,5 +20,24 @@ describe('cover URLs', () => {
       expect(artworkUrl(url)).toBe(url)
     }
     expect(artworkUrl(null)).toBe('')
+  })
+
+  it('rewrites relative /api/... cover URLs for multi-server mode and custom VITE_API_BASE', async () => {
+    expect(artworkUrl('/api/jellyfin/image/abc?tag=1')).toBe('/api/jellyfin/image/abc?tag=1')
+
+    vi.stubGlobal('window', { location: { pathname: '/s/friends/search' } })
+    vi.resetModules()
+    const multiServer = await import('./artwork')
+    expect(multiServer.artworkUrl('/api/jellyfin/image/abc?tag=1'))
+      .toBe('/api/servers/friends/jellyfin/image/abc?tag=1')
+    expect(multiServer.artworkUrl('/api/servers/friends/jellyfin/image/abc?tag=1'))
+      .toBe('/api/servers/friends/jellyfin/image/abc?tag=1')
+
+    vi.unstubAllGlobals()
+    vi.stubEnv('VITE_API_BASE', 'https://bot.example/api')
+    vi.resetModules()
+    const customBase = await import('./artwork')
+    expect(customBase.artworkUrl('/api/jellyfin/image/abc?tag=1'))
+      .toBe('https://bot.example/api/jellyfin/image/abc?tag=1')
   })
 })

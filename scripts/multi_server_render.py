@@ -8,7 +8,7 @@ WEB_PORT = 8080
 DOCKER_DNS = "127.0.0.11"
 DNS_TTL_SECONDS = 10
 UPSTREAM_ZONE_SIZE = "64k"
-UPLOAD_LIMIT = "6m"  # Includes the existing 5 MiB managed-asset limit.
+UPLOAD_LIMIT = "2048m"  # Covers temporary media uploads up to upload_media_max_mb (2048 MiB).
 LOG_OPTIONS = {"max-size": "10m", "max-file": "3"}
 
 
@@ -124,6 +124,9 @@ def proxy_location(server: Server) -> str:
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header X-Forwarded-Proto $scheme;
             proxy_cookie_path / /api/servers/{server.id}/;
+            proxy_request_buffering off;
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
         }}"""
 
 

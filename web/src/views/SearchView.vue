@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { artworkUrl } from '../utils/artwork'
 import { ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { apiGet, apiPost } from '../api'
 import { 
   Search, 
@@ -102,11 +103,11 @@ function toggleLocalFav(song: any) {
   refreshFavoriteSongIds()
 }
 
-// Check QQ Music admin configuration status
+// Check QQ Music configuration status (public endpoint works for non-admins)
 async function checkQQMusicConfigStatus() {
   try {
-    const status = await apiGet<any>('/admin/qqmusic/status')
-    qqMusicConfigured.value = !!status?.admin_cookie_set
+    const status = await apiGet<any>('/qqmusic/login/status')
+    qqMusicConfigured.value = Boolean(status?.logged_in)
   } catch (e) {
     qqMusicConfigured.value = false
   }
@@ -957,14 +958,14 @@ onMounted(() => {
             <User :size="16" />
             <span>{{ t('search.configured') }}</span>
           </div>
-          <a
+          <RouterLink
             v-else
-            href="/cookie"
+            to="/cookie"
             class="flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
           >
             <Settings :size="16" />
             {{ t('search.configureQQ') }}
-          </a>
+          </RouterLink>
         </div>
       </div>
       

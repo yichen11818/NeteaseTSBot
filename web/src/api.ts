@@ -1,10 +1,11 @@
 import { getCsrfToken } from './session'
 import { DEMO_MODE } from './demoMode'
 import { currentServerId } from './servers'
+import { bi } from './i18n'
 
-const RAW_API_BASE = (import.meta as any).env?.VITE_API_BASE || '/api'
+const RAW_API_BASE = import.meta.env?.VITE_API_BASE || '/api'
 const DEFAULT_API_BASE = String(RAW_API_BASE).replace(/\/+$/, '')
-const RAW_API_TOKEN = (import.meta as any).env?.VITE_API_TOKEN || ''
+const RAW_API_TOKEN = import.meta.env?.VITE_API_TOKEN || ''
 const API_TOKEN = String(RAW_API_TOKEN).trim()
 
 function apiBase(): string {
@@ -43,20 +44,35 @@ function buildHeaders(extraHeaders?: Record<string, string>, contentType?: strin
   return headers
 }
 
-async function requestJson<T>(
-  path: string,
-  init: RequestInit,
-): Promise<T> {
-  if (DEMO_MODE) {
-    const { demoRequest } = await import('./demo/api')
-    return demoRequest(path, init) as T
+function looksLikeHtml(text: string): boolean {
+  if (!text) return false
+  return text.startsWith('<') || /<(?:!doctype\s+)?html[\s>]/i.test(text)
+}
+
+function humanizeHtmlHttpError(status: number): string {
+  if (status === 413) {
+    return bi('上传文件过大，超出服务器限制 (HTTP 413)', 'File is too large for the server limit (HTTP 413)')
   }
-  const r = await fetch(`${apiBase()}${path}`, { ...init, credentials: 'include' })
-  if (!r.ok) {
-    const text = await r.text()
-    let msg = (text || '').trim()
+  if (status === 502 || status === 503) {
+    return bi(
+      `后端服务暂时不可用，请稍后重试 (HTTP ${status})`,
+      `Backend service unavailable, please retry later (HTTP ${status})`,
+    )
+  }
+  if (status === 504) {
+    return bi('请求超时，请稍后重试 (HTTP 504)', 'Request timed out, please retry later (HTTP 504)')
+  }
+  return bi(`服务器返回了异常页面 (HTTP ${status})`, `Server returned an error page (HTTP ${status})`)
+}
+
+export function parseApiErrorMessage(status: number, rawText: string): string {
+  const text = (rawText || '').trim()
+  let msg = ''
+  let parsedJson = false
+  if (text) {
     try {
       const obj = JSON.parse(text)
+      parsedJson = true
       if (obj && typeof obj === 'object') {
         const anyObj = obj as any
         const detail = anyObj?.detail
@@ -73,11 +89,28 @@ async function requestJson<T>(
       }
     } catch {
     }
-    if (!msg) {
-      msg = `HTTP ${r.status}`
+  }
+  if (!msg) {
+    if (!parsedJson && looksLikeHtml(text)) {
+      return humanizeHtmlHttpError(status)
     }
-    msg = msg.replace(/^\s*\d{3}:\s*/g, '')
-    throw new Error(msg)
+    msg = text || `HTTP ${status}`
+  }
+  return msg.replace(/^\s*\d{3}:\s*/g, '')
+}
+
+async function requestJson<T>(
+  path: string,
+  init: RequestInit,
+): Promise<T> {
+  if (DEMO_MODE) {
+    const { demoRequest } = await import('./demo/api')
+    return demoRequest(path, init) as T
+  }
+  const r = await fetch(`${apiBase()}${path}`, { ...init, credentials: 'include' })
+  if (!r.ok) {
+    const text = await r.text()
+    throw new Error(parseApiErrorMessage(r.status, text))
   }
   return (await r.json()) as T
 }
@@ -172,14 +205,7 @@ export async function apiPostFile<T>(
         }
         return
       }
-      let msg = text || `HTTP ${xhr.status}`
-      try {
-        const obj = JSON.parse(text)
-        if (typeof obj?.detail === 'string' && obj.detail.trim()) msg = obj.detail.trim()
-        else if (typeof obj?.message === 'string' && obj.message.trim()) msg = obj.message.trim()
-      } catch {
-      }
-      reject(new Error(msg))
+      reject(new Error(parseApiErrorMessage(xhr.status, text)))
     }
     xhr.onerror = () => reject(new Error('Network error during upload'))
     xhr.onabort = () => reject(new Error('Upload aborted'))

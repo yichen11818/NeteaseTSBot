@@ -455,13 +455,23 @@ class QQManagedSession:
         self._reschedule_task()
 
     def stop(self) -> None:
+        try:
+            current_task = asyncio.current_task()
+        except RuntimeError:
+            current_task = None
         if self._task is not None:
-            self._task.cancel()
+            if self._task is not current_task:
+                self._task.cancel()
             self._task = None
 
     def _reschedule_task(self) -> None:
+        try:
+            current_task = asyncio.current_task()
+        except RuntimeError:
+            current_task = None
         if self._task is not None:
-            self._task.cancel()
+            if self._task is not current_task:
+                self._task.cancel()
             self._task = None
         if self._next_refresh_at is None:
             return

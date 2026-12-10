@@ -675,6 +675,12 @@ let qqAdminTimer: number | null = null
 let kugouAdminTimer: number | null = null
 let bilibiliAdminTimer: number | null = null
 
+let userChecking = false
+let adminChecking = false
+let qqAdminChecking = false
+let kugouAdminChecking = false
+let bilibiliAdminChecking = false
+
 function getAdminHeaders(): Record<string, string> {
   return {}
 }
@@ -820,9 +826,9 @@ async function startQQAdminQr() {
 }
 
 async function checkQQAdminQr() {
-  status.value = ''
+  if (qqAdminChecking || !qqAdminQrKey.value || !qqAdminPtqrtoken.value) return
+  qqAdminChecking = true
   try {
-    if (!qqAdminQrKey.value || !qqAdminPtqrtoken.value) return
     const r = await apiGet<any>(
       `/qqmusic/login/qr/check?qr_key=${encodeURIComponent(qqAdminQrKey.value)}` +
         `&ptqrtoken=${encodeURIComponent(qqAdminPtqrtoken.value)}` +
@@ -839,25 +845,33 @@ async function checkQQAdminQr() {
       return
     }
     if (st === 'expired') {
-      status.value = 'qqmusic qr expired'
       stopQQAdminPoll()
+      qqAdminQrImg.value = ''
+      qqAdminQrKey.value = ''
+      status.value = 'qqmusic qr expired'
       return
     }
     if (st === 'success') {
+      stopQQAdminPoll()
+      qqAdminQrImg.value = ''
+      qqAdminQrKey.value = ''
       const authUrl = String(r?.auth_url || '')
       if (!authUrl) throw new Error('authorized but auth_url is empty')
 
       qqAdminAuthUrl.value = authUrl
       await apiPost<any>('/admin/qqmusic/qr/confirm', { auth_url: authUrl }, getAdminHeaders())
-      status.value = 'qqmusic admin authorized (cookie saved server-side)'
-      stopQQAdminPoll()
       await load()
+      status.value = 'qqmusic admin authorized (cookie saved server-side)'
       return
     }
 
     status.value = `qqmusic qr unknown: status=${st}`
   } catch (e: any) {
+    stopQQAdminPoll()
+    qqAdminQrImg.value = ''
     status.value = String(e?.message ?? e)
+  } finally {
+    qqAdminChecking = false
   }
 }
 
@@ -941,9 +955,10 @@ async function startKugouAdminQr() {
 }
 
 async function checkKugouAdminQr() {
+  if (kugouAdminChecking || !kugouQrKey.value) return
+  kugouAdminChecking = true
   try {
-    if (!kugouQrKey.value) return
-    const res = await apiGet<any>(`/admin/kugou/qr/check?key=${encodeURIComponent(kugouQrKey.value)}`, getAdminHeaders())
+    const res = await apiPost<any>('/admin/kugou/qr/check', { key: kugouQrKey.value }, getAdminHeaders())
     const st = String(res?.status || '')
     if (st === 'waiting') {
       status.value = bi('酷狗二维码等待扫码…', 'Kugou QR waiting...')
@@ -954,17 +969,26 @@ async function checkKugouAdminQr() {
       return
     }
     if (st === 'confirmed') {
-      status.value = bi('酷狗后台授权成功', 'Kugou admin authorized')
+      stopKugouAdminPoll()
       kugouQrImg.value = ''
       kugouQrUrl.value = ''
-      stopKugouAdminPoll()
+      kugouQrKey.value = ''
       await load()
+      status.value = bi('酷狗后台授权成功', 'Kugou admin authorized')
       return
     }
-    status.value = bi('酷狗二维码已过期', 'Kugou QR expired')
     stopKugouAdminPoll()
+    kugouQrImg.value = ''
+    kugouQrUrl.value = ''
+    kugouQrKey.value = ''
+    status.value = bi('酷狗二维码已过期', 'Kugou QR expired')
   } catch (e: any) {
+    stopKugouAdminPoll()
+    kugouQrImg.value = ''
+    kugouQrUrl.value = ''
     status.value = String(e?.message ?? e)
+  } finally {
+    kugouAdminChecking = false
   }
 }
 
@@ -1028,8 +1052,9 @@ async function startBilibiliAdminQr() {
 }
 
 async function checkBilibiliAdminQr() {
+  if (bilibiliAdminChecking || !bilibiliAdminQrSessionId.value) return
+  bilibiliAdminChecking = true
   try {
-    if (!bilibiliAdminQrSessionId.value) return
     const result = await apiGet<any>(
       `/admin/bilibili/qr/check?session_id=${encodeURIComponent(bilibiliAdminQrSessionId.value)}`,
       getAdminHeaders(),
@@ -1045,24 +1070,31 @@ async function checkBilibiliAdminQr() {
       return
     }
     if (qrStatus === 'expired') {
-      status.value = 'bilibili qr expired'
       stopBilibiliAdminPoll()
+      bilibiliAdminQrImg.value = ''
+      bilibiliAdminQrSessionId.value = ''
+      status.value = 'bilibili qr expired'
       return
     }
     if (qrStatus === 'authorized') {
-      if (result?.admin_cookie_set) {
-        status.value = 'bilibili admin authorized (cookie saved server-side)'
-      } else {
-        status.value = String(result?.message || bi('扫码已确认，但服务器还没拿到完整登录 Cookie，请重试一次', 'QR scan confirmed, but the server did not receive a complete login cookie. Please try again.'))
-      }
       stopBilibiliAdminPoll()
+      bilibiliAdminQrImg.value = ''
+      bilibiliAdminQrSessionId.value = ''
+      const nextStatus = result?.admin_cookie_set
+        ? 'bilibili admin authorized (cookie saved server-side)'
+        : String(result?.message || bi('扫码已确认，但服务器还没拿到完整登录 Cookie，请重试一次', 'QR scan confirmed, but the server did not receive a complete login cookie. Please try again.'))
       await load()
+      status.value = nextStatus
       return
     }
 
     status.value = `bilibili qr unknown: status=${qrStatus}${result?.message ? ` (${String(result.message)})` : ''}`
   } catch (e: any) {
+    stopBilibiliAdminPoll()
+    bilibiliAdminQrImg.value = ''
     status.value = String(e?.message ?? e)
+  } finally {
+    bilibiliAdminChecking = false
   }
 }
 
@@ -1143,25 +1175,29 @@ async function startUserQr() {
 }
 
 async function checkUserQr() {
-  status.value = ''
+  if (userChecking || !userQrKey.value) return
+  userChecking = true
   try {
-    if (!userQrKey.value) return
     const r = await apiGet<any>(`/netease/qr/check?key=${encodeURIComponent(userQrKey.value)}`)
     const code = Number(r?.code)
     if (code === 803) {
+      stopUserPoll()
+      userQrImg.value = ''
+      userQrKey.value = ''
       const cookie = String(r?.cookie || '')
       if (!cookie) throw new Error('authorized but cookie is empty')
       clearLegacyLocalStorageLikesCache()
       writeServerStorage(USER_COOKIE_KEY, cookie)
-      void clearLikesCache()
+      await clearLikesCache()
       userCookie.value = cookie
       status.value = 'user authorized'
-      stopUserPoll()
       return
     }
     if (code === 800) {
-      status.value = 'user qr expired'
       stopUserPoll()
+      userQrImg.value = ''
+      userQrKey.value = ''
+      status.value = 'user qr expired'
       return
     }
     if (code === 802) {
@@ -1174,7 +1210,11 @@ async function checkUserQr() {
     }
     status.value = `user qr unknown: code=${code}`
   } catch (e: any) {
+    stopUserPoll()
+    userQrImg.value = ''
     status.value = String(e?.message ?? e)
+  } finally {
+    userChecking = false
   }
 }
 
@@ -1200,24 +1240,28 @@ async function startAdminQr() {
 }
 
 async function checkAdminQr() {
-  status.value = ''
+  if (adminChecking || !adminQrKey.value) return
+  adminChecking = true
   try {
-    if (!adminQrKey.value) return
     const r = await apiGet<any>(`/admin/qr/check?key=${encodeURIComponent(adminQrKey.value)}`, getAdminHeaders())
     const code = Number(r?.code)
     if (code === 803) {
+      stopAdminPoll()
+      adminQrImg.value = ''
+      adminQrKey.value = ''
       if (r?.admin_cookie_set) {
-        status.value = 'admin authorized (cookie saved server-side)'
         await load()
+        status.value = 'admin authorized (cookie saved server-side)'
       } else {
         status.value = String(r?.message || 'admin authorized, but no usable cookie was returned')
       }
-      stopAdminPoll()
       return
     }
     if (code === 800) {
-      status.value = 'admin qr expired'
       stopAdminPoll()
+      adminQrImg.value = ''
+      adminQrKey.value = ''
+      status.value = 'admin qr expired'
       return
     }
     if (code === 802) {
@@ -1230,7 +1274,11 @@ async function checkAdminQr() {
     }
     status.value = `admin qr unknown: code=${code}`
   } catch (e: any) {
+    stopAdminPoll()
+    adminQrImg.value = ''
     status.value = String(e?.message ?? e)
+  } finally {
+    adminChecking = false
   }
 }
 

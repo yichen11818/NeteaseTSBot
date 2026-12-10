@@ -6,8 +6,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .jellyfin import has_api_key_param
 from .models import QueueItem, SavedQueue, beijing_now
 from .queue_order import ordered_queue_items
+
+
+def _sanitize_saved_source_url(track_id: str, source_url: str) -> str:
+    tid = str(track_id or "").strip()
+    url = str(source_url or "").strip()
+    if tid.startswith("jellyfin:") or tid.startswith("upload:") or has_api_key_param(url):
+        return ""
+    return url
 
 
 class SavedQueueError(ValueError):
@@ -40,7 +49,7 @@ def serialize_queue_rows(rows: list[QueueItem]) -> tuple[list[dict[str, Any]], i
             "album": str(row.album or ""),
             "duration": int(row.duration) if row.duration is not None else None,
             "cover_url": str(row.cover_url or ""),
-            "source_url": str(row.source_url or ""),
+            "source_url": _sanitize_saved_source_url(track_id, str(row.source_url or "")),
         })
     return items, skipped_uploads
 
@@ -57,7 +66,9 @@ def extract_saved_queue_items(row: SavedQueue) -> list[dict[str, Any]]:
         if not isinstance(raw, dict):
             continue
         track_id = str(raw.get("track_id") or "").strip()
-        source_url = str(raw.get("source_url") or "").strip()
+        if track_id.startswith("upload:"):
+            continue
+        source_url = _sanitize_saved_source_url(track_id, str(raw.get("source_url") or ""))
         title = str(raw.get("title") or "").strip()
         if not track_id and not source_url:
             continue

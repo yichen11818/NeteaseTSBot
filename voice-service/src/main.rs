@@ -26,7 +26,9 @@ mod playback;
 mod pcm_playback_tests;
 
 use playback::PlaybackRequest;
-use voice_service::auto_pause::{decide_occupancy_action, occupancy_from_channel_count, OccupancyAction};
+use voice_service::auto_pause::{
+    count_other_normal_listeners, decide_occupancy_action, OccupancyAction, OccupancyDebouncer,
+};
 use voice_service::ducking::{VoiceDuckingConfig, VoiceDuckingState};
 use voice_service::playback_status::{SharedStatus, STATE_PAUSED, STATE_PLAYING};
 
@@ -51,6 +53,37 @@ use voicev1::voice_service_server::{VoiceService, VoiceServiceServer};
 static DIRECT_DESCRIPTION_UPDATE_WARNED: AtomicBool = AtomicBool::new(false);
 static CONFIG_RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TEAMSPEAK_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+const AVATAR_UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const FFMPEG_EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct ConnectedResetGuard<'a>(&'a AtomicBool);
+
+impl Drop for ConnectedResetGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn truncate_utf8_with_ellipsis(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut out = truncate_utf8(s, max_bytes).to_string();
+    out.push_str("...");
+    out
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -239,7 +272,6 @@ struct VoiceServiceImpl {
     status: Arc<Mutex<SharedStatus>>,
     playback: Arc<Mutex<Option<PlaybackControl>>>,
     ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
-    auto_paused: Arc<AtomicBool>,
     ts3_audio_tx: mpsc::Sender<OutPacket>,
     ts3_notice_tx: mpsc::Sender<(i32, String)>,
     ts3_cmd_tx: mpsc::Sender<OutCommand>,
@@ -308,8 +340,15 @@ impl VoiceService for VoiceServiceImpl {
         req: Request<voicev1::PlayRequest>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
         let r = req.into_inner();
-        self.start_playback_internal(PlaybackRequest { title: r.title, source_url: r.source_url, notice: r.notice, start_time_s: 0.0, paused: false })
-            .await?;
+        self.start_playback_internal(PlaybackRequest {
+            title: r.title,
+            source_url: r.source_url,
+            notice: r.notice,
+            start_time_s: 0.0,
+            paused: false,
+            auto_paused: false,
+        })
+        .await?;
 
         Ok(Response::new(voicev1::CommandResponse {
             ok: true,
@@ -321,17 +360,7 @@ impl VoiceService for VoiceServiceImpl {
         &self,
         _req: Request<voicev1::Empty>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
-        self.auto_paused.store(false, Ordering::SeqCst);
-        {
-            let mut st = self.status.lock().await;
-            if st.state == STATE_PLAYING {
-                st.state = STATE_PAUSED;
-            }
-        }
-
-        if let Some(pb) = self.playback.lock().await.as_ref() {
-            let _ = pb.paused_tx.send(true);
-        }
+        self.pause_internal().await;
 
         // LogEvent.Level: INFO=2
         emit_log(&self.events_tx, 2, "paused");
@@ -426,17 +455,7 @@ impl VoiceService for VoiceServiceImpl {
         &self,
         _req: Request<voicev1::Empty>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
-        self.auto_paused.store(false, Ordering::SeqCst);
-        {
-            let mut st = self.status.lock().await;
-            if st.state == STATE_PAUSED {
-                st.state = STATE_PLAYING;
-            }
-        }
-
-        if let Some(pb) = self.playback.lock().await.as_ref() {
-            let _ = pb.paused_tx.send(false);
-        }
+        self.resume_internal().await;
 
         // LogEvent.Level: INFO=2
         emit_log(&self.events_tx, 2, "resumed");
@@ -458,18 +477,12 @@ impl VoiceService for VoiceServiceImpl {
             0.0
         };
 
-        let (title, source_url, paused) = match self.current_playback_snapshot().await {
-            Some(snapshot) => snapshot,
-            None => {
-                return Ok(Response::new(voicev1::CommandResponse {
-                    ok: false,
-                    message: "no active playback".to_string(),
-                }));
-            }
-        };
-
-        self.start_playback_internal(PlaybackRequest { title, source_url, notice: String::new(), start_time_s: target_time_s, paused })
-            .await?;
+        if !self.seek_internal(target_time_s).await? {
+            return Ok(Response::new(voicev1::CommandResponse {
+                ok: false,
+                message: "no active playback".to_string(),
+            }));
+        }
 
         Ok(Response::new(voicev1::CommandResponse {
             ok: true,
@@ -628,25 +641,6 @@ impl VoiceService for VoiceServiceImpl {
 
 }
 
-
-impl VoiceServiceImpl {
-    async fn current_playback_snapshot(&self) -> Option<(String, String, bool)> {
-        let paused = {
-            let pb = self.playback.lock().await;
-            let control = pb.as_ref()?;
-            let paused = *control.paused_tx.borrow();
-            paused
-        };
-
-        let st = self.status.lock().await;
-        let source_url = st.now_playing_source_url.clone();
-        if source_url.is_empty() {
-            return None;
-        }
-        Some((st.now_playing_title.clone(), source_url, paused))
-    }
-
-}
 
 fn get_env(key: &str, def: &str) -> String {
     match env::var(key) {
@@ -934,84 +928,411 @@ fn ducking_config_from_env() -> VoiceDuckingConfig {
     .normalized()
 }
 
-fn snapshot_channel_occupancy(con: &Connection) -> Option<(usize, HashSet<u16>)> {
+fn snapshot_channel_occupancy(con: &Connection) -> Option<usize> {
     let st = con.get_state().ok()?;
     let own = st.clients.get(&st.own_client)?;
     let own_id = own.id;
     let own_channel = own.channel;
-    let mut clients_in_channel = 0usize;
-    let mut other_ids = HashSet::<u16>::new();
-    for c in st.clients.values() {
-        if c.channel == own_channel {
-            clients_in_channel += 1;
-            if c.id != own_id {
-                other_ids.insert(c.id.0);
-            }
-        }
-    }
-    Some((clients_in_channel, other_ids))
+    count_other_normal_listeners(st.clients.values().map(|c| {
+        (
+            c.id == own_id,
+            c.channel == own_channel,
+            c.client_type == tsclientlib::ClientType::Normal,
+        )
+    }))
 }
 
 async fn apply_channel_occupancy(
-    snapshot: Option<(usize, HashSet<u16>)>,
+    other_users: usize,
     status: &Arc<Mutex<SharedStatus>>,
     playback: &Arc<Mutex<Option<PlaybackControl>>>,
-    ducking: &Arc<std::sync::Mutex<VoiceDuckingState>>,
-    auto_paused: &Arc<AtomicBool>,
     auto_pause_enabled: bool,
     events_tx: &broadcast::Sender<voicev1::Event>,
 ) {
-    let Some((clients_in_channel, other_ids)) = snapshot else {
-        return;
-    };
-
-    if let Ok(mut d) = ducking.lock() {
-        d.retain_speakers(&other_ids);
-    }
-
-    let Some(other_users) = occupancy_from_channel_count(clients_in_channel, true) else {
-        return;
-    };
-
-    let current_state = status.lock().await.state;
-    let is_auto_paused = auto_paused.load(Ordering::SeqCst);
-    match decide_occupancy_action(current_state, is_auto_paused, auto_pause_enabled, other_users) {
-        OccupancyAction::Pause => {
-            let mut changed = false;
-            {
-                let mut st = status.lock().await;
-                if st.state == STATE_PLAYING {
-                    st.state = STATE_PAUSED;
-                    changed = true;
-                }
-            }
-            if changed {
-                auto_paused.store(true, Ordering::SeqCst);
-                if let Some(pb) = playback.lock().await.as_ref() {
+    let log_msg = {
+        let playback_guard = playback.lock().await;
+        let mut st = status.lock().await;
+        match decide_occupancy_action(st.state, st.auto_paused, auto_pause_enabled, other_users) {
+            OccupancyAction::Pause => {
+                st.state = STATE_PAUSED;
+                st.auto_paused = true;
+                if let Some(pb) = playback_guard.as_ref() {
                     let _ = pb.paused_tx.send(true);
                 }
-                emit_log(events_tx, 2, "auto_paused: channel empty");
+                Some("auto_paused: channel empty")
             }
-        }
-        OccupancyAction::Resume => {
-            let mut changed = false;
-            {
-                let mut st = status.lock().await;
-                if st.state == STATE_PAUSED {
-                    st.state = STATE_PLAYING;
-                    changed = true;
-                }
-            }
-            if changed {
-                auto_paused.store(false, Ordering::SeqCst);
-                if let Some(pb) = playback.lock().await.as_ref() {
+            OccupancyAction::Resume => {
+                st.state = STATE_PLAYING;
+                st.auto_paused = false;
+                if let Some(pb) = playback_guard.as_ref() {
                     let _ = pb.paused_tx.send(false);
                 }
-                emit_log(events_tx, 2, "auto_resumed: listener joined");
+                Some("auto_resumed: listener joined")
             }
+            OccupancyAction::None => None,
         }
-        OccupancyAction::None => {}
+    };
+    if let Some(msg) = log_msg {
+        emit_log(events_tx, 2, msg);
     }
+}
+
+struct Ts3EventLoopContext<'a> {
+    logged_connected: &'a mut bool,
+    avatar_set_done: &'a bool,
+    avatar_path: &'a Option<PathBuf>,
+    avatar_upload: &'a mut Option<AvatarUploadState>,
+    avatar_done_tx: &'a mpsc::Sender<String>,
+    out_buf: &'a mut VecDeque<OutPacket>,
+    audio_rx: &'a mut mpsc::Receiver<OutPacket>,
+    occupancy_debouncer: &'a mut OccupancyDebouncer,
+    occupancy_next: &'a mut Instant,
+    status: &'a Arc<Mutex<SharedStatus>>,
+    playback: &'a Arc<Mutex<Option<PlaybackControl>>>,
+    ducking: &'a Arc<std::sync::Mutex<VoiceDuckingState>>,
+    auto_pause_enabled: bool,
+    events_tx: &'a broadcast::Sender<voicev1::Event>,
+}
+
+async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_>) -> Option<String> {
+    let mut saw_book_events = false;
+    let mut conn_err: Option<String> = None;
+
+    loop {
+        let next_item = {
+            let mut evs = con.events();
+            evs.next().now_or_never()
+        };
+
+        match next_item {
+            Some(Some(Ok(StreamItem::BookEvents(evts)))) => {
+                saw_book_events = true;
+                if !*ctx.logged_connected {
+                    *ctx.logged_connected = true;
+                    TEAMSPEAK_CONNECTED.store(true, Ordering::SeqCst);
+                    ctx.out_buf.clear();
+                    while ctx.audio_rx.try_recv().is_ok() {}
+                    emit_log(ctx.events_tx, 2, "ts3 connected");
+
+                    if !*ctx.avatar_set_done {
+                        if let Some(path) = ctx.avatar_path.as_ref() {
+                            let avatar_file = if path.is_file() {
+                                Some(path.clone())
+                            } else if path.is_dir() {
+                                pick_avatar_file(path)
+                            } else {
+                                None
+                            };
+
+                            if let Some(p) = avatar_file {
+                                match fs::metadata(&p) {
+                                    Ok(md) => {
+                                        let size = md.len();
+                                        match md5_hex_of_file(&p) {
+                                            Ok(md5_hex) => {
+                                                let remote_path = format!("/avatar_{}", md5_hex);
+                                                match con.upload_file(
+                                                    ChannelId(0),
+                                                    &remote_path,
+                                                    None,
+                                                    size,
+                                                    true,
+                                                    false,
+                                                ) {
+                                                    Ok(h) => {
+                                                        *ctx.avatar_upload =
+                                                            Some(AvatarUploadState {
+                                                                handle: h,
+                                                                local_path: p.clone(),
+                                                                md5_hex: md5_hex.clone(),
+                                                            });
+                                                        emit_log(
+                                                            ctx.events_tx,
+                                                            2,
+                                                            format!(
+                                                                "avatar upload started: {} -> {}",
+                                                                p.display(),
+                                                                remote_path
+                                                            ),
+                                                        );
+                                                    }
+                                                    Err(e) => {
+                                                        emit_log(
+                                                            ctx.events_tx,
+                                                            3,
+                                                            format!(
+                                                                "avatar upload start failed: {e}"
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            Err(e) => {
+                                                emit_log(
+                                                    ctx.events_tx,
+                                                    3,
+                                                    format!("avatar md5 failed: {e}"),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        emit_log(
+                                            ctx.events_tx,
+                                            3,
+                                            format!("avatar stat failed: {e}"),
+                                        );
+                                    }
+                                }
+                            } else if path.is_dir() {
+                                emit_log(
+                                    ctx.events_tx,
+                                    3,
+                                    format!(
+                                        "avatar dir has no supported images: {}",
+                                        path.display()
+                                    ),
+                                );
+                            } else {
+                                emit_log(
+                                    ctx.events_tx,
+                                    3,
+                                    format!("avatar path not found: {}", path.display()),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                for e in evts {
+                    match e {
+                        events::Event::Message {
+                            target,
+                            invoker,
+                            message,
+                        } => {
+                            let mode = match target {
+                                MessageTarget::Client(_) | MessageTarget::Poke(_) => 1,
+                                MessageTarget::Channel => 2,
+                                MessageTarget::Server => 3,
+                            };
+
+                            let uid = invoker
+                                .uid
+                                .as_ref()
+                                .map(|u| u.as_ref().to_string())
+                                .unwrap_or_default();
+
+                            let mut avatar_hash = String::new();
+                            let mut description = String::new();
+                            if !uid.is_empty() {
+                                if let Ok(st) = con.get_state() {
+                                    for c in st.clients.values() {
+                                        if let Some(cuid) = c.uid.as_ref() {
+                                            if cuid.to_string() == uid {
+                                                avatar_hash = c.avatar_hash.clone();
+                                                description = c.description.clone();
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            let _ = ctx.events_tx.send(voicev1::Event {
+                                unix_ms: now_unix_ms(),
+                                payload: Some(voicev1::event::Payload::Chat(
+                                    voicev1::ChatEvent {
+                                        target_mode: mode,
+                                        invoker_unique_id: uid,
+                                        invoker_name: invoker.name,
+                                        message,
+                                        invoker_avatar_hash: avatar_hash,
+                                        invoker_description: description,
+                                    },
+                                )),
+                            });
+                        }
+                        events::Event::PropertyRemoved {
+                            id: events::PropertyId::Client(cid),
+                            ..
+                        } => {
+                            if let Ok(mut d) = ctx.ducking.lock() {
+                                d.remove_speaker(cid.0);
+                            }
+                        }
+                        events::Event::PropertyChanged {
+                            id: events::PropertyId::ClientChannel(cid),
+                            ..
+                        } => {
+                            if let Ok(st) = con.get_state() {
+                                if let Some(own) = st.clients.get(&st.own_client) {
+                                    let own_id = own.id;
+                                    let own_channel = own.channel;
+                                    if cid == own_id {
+                                        let channel_other_ids: HashSet<u16> = st
+                                            .clients
+                                            .values()
+                                            .filter(|c| c.channel == own_channel && c.id != own_id)
+                                            .map(|c| c.id.0)
+                                            .collect();
+                                        if let Ok(mut d) = ctx.ducking.lock() {
+                                            d.retain_speakers(&channel_other_ids);
+                                        }
+                                    } else {
+                                        let in_own_channel = st
+                                            .clients
+                                            .get(&cid)
+                                            .is_some_and(|c| c.channel == own_channel);
+                                        if !in_own_channel {
+                                            if let Ok(mut d) = ctx.ducking.lock() {
+                                                d.remove_channel_speaker(cid.0);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            Some(Some(Ok(StreamItem::Audio(audio)))) => match audio.data().data() {
+                AudioData::S2C { from, data, .. } => {
+                    if !data.is_empty() {
+                        if let Ok(mut d) = ctx.ducking.lock() {
+                            d.handle_voice_activity(*from, Instant::now());
+                        }
+                    }
+                }
+                AudioData::S2CWhisper { from, data, .. } => {
+                    if !data.is_empty() {
+                        if let Ok(mut d) = ctx.ducking.lock() {
+                            d.handle_whisper_activity(*from, Instant::now());
+                        }
+                    }
+                }
+                _ => {}
+            },
+
+            Some(Some(Ok(StreamItem::DisconnectedTemporarily(reason)))) => {
+                TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
+                *ctx.logged_connected = false;
+                *ctx.avatar_upload = None;
+                ctx.occupancy_debouncer.reset();
+                ctx.out_buf.clear();
+                while ctx.audio_rx.try_recv().is_ok() {}
+                if let Ok(mut d) = ctx.ducking.lock() {
+                    d.reset();
+                }
+                let msg = format!("ts3 disconnected temporarily: {reason:?}");
+                emit_log(ctx.events_tx, 3, msg.clone());
+                warn!("{msg}");
+            }
+
+            Some(Some(Ok(StreamItem::FileUpload(h, r)))) => {
+                if ctx.avatar_upload.as_ref().is_some_and(|st| st.handle.0 == h.0) {
+                    if let Some(st) = ctx.avatar_upload.take() {
+                        let local_path = st.local_path;
+                        let md5_hex = st.md5_hex;
+                        let mut stream = r.stream;
+                        let events_tx_clone = ctx.events_tx.clone();
+                        let avatar_done_tx_clone = ctx.avatar_done_tx.clone();
+                        tokio::spawn(async move {
+                            let upload_res = tokio::time::timeout(AVATAR_UPLOAD_TIMEOUT, async {
+                                let mut file = tokio::fs::File::open(&local_path)
+                                    .await
+                                    .map_err(|e| format!("open avatar file failed: {e}"))?;
+                                tokio::io::copy(&mut file, &mut stream)
+                                    .await
+                                    .map_err(|e| format!("upload avatar failed: {e}"))?;
+                                let _ = stream.shutdown().await;
+                                Ok::<(), String>(())
+                            })
+                            .await;
+
+                            match upload_res {
+                                Ok(Ok(())) => {
+                                    let _ = avatar_done_tx_clone.send(md5_hex).await;
+                                }
+                                Ok(Err(err_msg)) => {
+                                    emit_log(&events_tx_clone, 3, err_msg);
+                                }
+                                Err(_) => {
+                                    emit_log(
+                                        &events_tx_clone,
+                                        3,
+                                        format!(
+                                            "upload avatar timed out after {}s",
+                                            AVATAR_UPLOAD_TIMEOUT.as_secs()
+                                        ),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+
+            Some(Some(Ok(StreamItem::FiletransferFailed(h, e)))) => {
+                if ctx.avatar_upload.as_ref().is_some_and(|st| st.handle.0 == h.0) {
+                    emit_log(ctx.events_tx, 3, format!("avatar filetransfer failed: {e}"));
+                    *ctx.avatar_upload = None;
+                }
+            }
+
+            Some(Some(Ok(item))) => {
+                let s = format!("{item:?}");
+                let lower = s.to_ascii_lowercase();
+                if lower.contains("commanderror")
+                    || lower.contains(" error")
+                    || lower.contains("=error")
+                    || lower.starts_with("error")
+                {
+                    let truncated = truncate_utf8_with_ellipsis(&s, 600);
+                    let msg = format!("ts3 stream item: {truncated}");
+                    emit_log(ctx.events_tx, 3, msg.clone());
+                    warn!("{msg}");
+                }
+            }
+
+            Some(Some(Err(e))) => {
+                emit_log(ctx.events_tx, 4, format!("ts3 error: {e}"));
+                conn_err = Some(format!("ts3 event error: {e}"));
+                break;
+            }
+            Some(None) => {
+                emit_log(ctx.events_tx, 4, "ts3 disconnected");
+                conn_err = Some("ts3 disconnected".to_string());
+                break;
+            }
+            None => break,
+        }
+    }
+
+    if conn_err.is_some() {
+        return conn_err;
+    }
+
+    // Evaluate occupancy at most once per tick after draining all pending connection events.
+    let now = Instant::now();
+    if *ctx.logged_connected && (saw_book_events || now >= *ctx.occupancy_next) {
+        *ctx.occupancy_next = now + Duration::from_millis(500);
+        let occ_snapshot = snapshot_channel_occupancy(con);
+        if let Some(other_users) = ctx.occupancy_debouncer.observe(occ_snapshot, now) {
+            apply_channel_occupancy(
+                other_users,
+                ctx.status,
+                ctx.playback,
+                ctx.auto_pause_enabled,
+                ctx.events_tx,
+            )
+            .await;
+        }
+    }
+
+    None
 }
 
 async fn ts3_actor(
@@ -1021,10 +1342,10 @@ async fn ts3_actor(
     status: Arc<Mutex<SharedStatus>>,
     playback: Arc<Mutex<Option<PlaybackControl>>>,
     ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
-    auto_paused: Arc<AtomicBool>,
     events_tx: broadcast::Sender<voicev1::Event>,
     shutdown_token: CancellationToken,
 ) -> Result<()> {
+    let _connected_guard = ConnectedResetGuard(&TEAMSPEAK_CONNECTED);
     let auto_pause_enabled = env_flag("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL");
     let host = get_env("TSBOT_TS3_HOST", "127.0.0.1");
     let port = get_env("TSBOT_TS3_PORT", "9987");
@@ -1114,7 +1435,6 @@ async fn ts3_actor(
         if let Ok(mut d) = ducking.lock() {
             d.reset();
         }
-        auto_paused.store(false, Ordering::SeqCst);
 
         if shutdown_token.is_cancelled() {
             break;
@@ -1140,6 +1460,7 @@ async fn ts3_actor(
             Ok(c) => {
                 backoff = Duration::from_secs(1);
                 out_buf.clear();
+                while audio_rx.try_recv().is_ok() {}
                 c
             }
             Err(e) => {
@@ -1162,7 +1483,8 @@ async fn ts3_actor(
         let mut logged_connected = false;
         let mut last_muted_warn = Instant::now() - Duration::from_secs(60);
         let mut avatar_upload: Option<AvatarUploadState> = None;
-        let mut conn_err: Option<String> = None;
+        let (avatar_done_tx, mut avatar_done_rx) = mpsc::channel::<String>(2);
+        let mut occupancy_debouncer = OccupancyDebouncer::default();
 
         let mut send_last_tick = Instant::now();
         let mut send_jitter_max_ms: u128 = 0;
@@ -1171,11 +1493,12 @@ async fn ts3_actor(
         let mut send_audio_errs: u64 = 0;
         let mut diag_next = Instant::now() + Duration::from_secs(5);
 
-        let mut event_tick = tokio::time::interval(std::time::Duration::from_millis(50));
+        let mut event_tick = tokio::time::interval(std::time::Duration::from_millis(10));
+        event_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut send_tick = tokio::time::interval(std::time::Duration::from_millis(20));
         let mut occupancy_next = Instant::now() + Duration::from_millis(500);
 
-        'inner: loop {
+        let conn_err: Option<String> = 'inner: loop {
             tokio::select! {
                 _ = shutdown_token.cancelled() => {
                     if let Err(e) = con.disconnect(DisconnectOptions::new()) {
@@ -1187,236 +1510,48 @@ async fn ts3_actor(
                             .await;
                     };
                     let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
-                    conn_err = None;
-                    break 'inner;
+                    break 'inner None;
                 }
 
                 _ = event_tick.tick() => {
-                    loop {
-                        let next_item = {
-                            let mut evs = con.events();
-                            evs.next().now_or_never()
-                        };
+                    let mut ctx = Ts3EventLoopContext {
+                        logged_connected: &mut logged_connected,
+                        avatar_set_done: &avatar_set_done,
+                        avatar_path: &avatar_path,
+                        avatar_upload: &mut avatar_upload,
+                        avatar_done_tx: &avatar_done_tx,
+                        out_buf: &mut out_buf,
+                        audio_rx: &mut audio_rx,
+                        occupancy_debouncer: &mut occupancy_debouncer,
+                        occupancy_next: &mut occupancy_next,
+                        status: &status,
+                        playback: &playback,
+                        ducking: &ducking,
+                        auto_pause_enabled,
+                        events_tx: &events_tx,
+                    };
+                    if let Some(err) = drain_ts3_events(&mut con, &mut ctx).await {
+                        break 'inner Some(err);
+                    }
+                }
 
-                        match next_item {
-                            Some(Some(Ok(StreamItem::BookEvents(evts)))) => {
-                                if !logged_connected {
-                                    logged_connected = true;
-                                    TEAMSPEAK_CONNECTED.store(true, Ordering::SeqCst);
-                                    emit_log(&events_tx, 2, "ts3 connected");
-
-                                    if !avatar_set_done {
-                                        if let Some(path) = avatar_path.as_ref() {
-                                            let avatar_file = if path.is_file() {
-                                                Some(path.clone())
-                                            } else if path.is_dir() {
-                                                pick_avatar_file(path)
-                                            } else {
-                                                None
-                                            };
-
-                                            if let Some(p) = avatar_file {
-                                                match fs::metadata(&p) {
-                                                    Ok(md) => {
-                                                        let size = md.len();
-                                                        match md5_hex_of_file(&p) {
-                                                            Ok(md5_hex) => {
-                                                                let remote_path = format!("/avatar_{}", md5_hex);
-                                                                match con.upload_file(ChannelId(0), &remote_path, None, size, true, false) {
-                                                                    Ok(h) => {
-                                                                        avatar_upload = Some(AvatarUploadState { handle: h, local_path: p.clone(), md5_hex: md5_hex.clone() });
-                                                                        emit_log(&events_tx, 2, format!("avatar upload started: {} -> {}", p.display(), remote_path));
-                                                                    }
-                                                                    Err(e) => {
-                                                                        emit_log(&events_tx, 3, format!("avatar upload start failed: {e}"));
-                                                                    }
-                                                                }
-                                                            }
-                                                            Err(e) => {
-                                                                emit_log(&events_tx, 3, format!("avatar md5 failed: {e}"));
-                                                            }
-                                                        }
-                                                    }
-                                                    Err(e) => {
-                                                        emit_log(&events_tx, 3, format!("avatar stat failed: {e}"));
-                                                    }
-                                                }
-                                            } else if path.is_dir() {
-                                                emit_log(&events_tx, 3, format!("avatar dir has no supported images: {}", path.display()));
-                                            } else {
-                                                emit_log(&events_tx, 3, format!("avatar path not found: {}", path.display()));
-                                            }
-                                        }
-                                    }
-                                }
-
-                                for e in evts {
-                                    if let events::Event::Message { target, invoker, message } = e {
-                                        let mode = match target {
-                                            MessageTarget::Client(_) | MessageTarget::Poke(_) => 1,
-                                            MessageTarget::Channel => 2,
-                                            MessageTarget::Server => 3,
-                                        };
-
-                                        let uid = invoker
-                                            .uid
-                                            .as_ref()
-                                            .map(|u| u.as_ref().to_string())
-                                            .unwrap_or_default();
-
-                                        let mut avatar_hash = String::new();
-                                        let mut description = String::new();
-                                        if !uid.is_empty() {
-                                            if let Ok(st) = con.get_state() {
-                                                for c in st.clients.values() {
-                                                    if let Some(cuid) = c.uid.as_ref() {
-                                                        if cuid.to_string() == uid {
-                                                            avatar_hash = c.avatar_hash.clone();
-                                                            description = c.description.clone();
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        let _ = events_tx.send(voicev1::Event {
-                                            unix_ms: now_unix_ms(),
-                                            payload: Some(voicev1::event::Payload::Chat(voicev1::ChatEvent {
-                                                target_mode: mode,
-                                                invoker_unique_id: uid,
-                                                invoker_name: invoker.name,
-                                                message,
-                                                invoker_avatar_hash: avatar_hash,
-                                                invoker_description: description,
-                                            })),
-                                        });
-                                    }
-                                }
-                                let occ_snapshot = snapshot_channel_occupancy(&con);
-                                apply_channel_occupancy(
-                                    occ_snapshot,
-                                    &status,
-                                    &playback,
-                                    &ducking,
-                                    &auto_paused,
-                                    auto_pause_enabled,
-                                    &events_tx,
-                                )
-                                .await;
-                            }
-
-                            Some(Some(Ok(StreamItem::Audio(audio)))) => {
-                                match audio.data().data() {
-                                    AudioData::S2C { from, data, .. }
-                                    | AudioData::S2CWhisper { from, data, .. } => {
-                                        if !data.is_empty() {
-                                            if let Ok(mut d) = ducking.lock() {
-                                                d.handle_voice_activity(*from, Instant::now());
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-
-                            Some(Some(Ok(StreamItem::FileUpload(h, r)))) => {
-                                if let Some(st) = avatar_upload.as_ref() {
-                                    if st.handle.0 == h.0 {
-                                        let local_path = st.local_path.clone();
-                                        let md5_hex = st.md5_hex.clone();
-
-                                        match tokio::fs::File::open(&local_path).await {
-                                            Ok(mut file) => {
-                                                let mut stream = r.stream;
-                                                if let Err(e) = tokio::io::copy(&mut file, &mut stream).await {
-                                                    emit_log(&events_tx, 3, format!("upload avatar failed: {e}"));
-                                                    avatar_upload = None;
-                                                    continue;
-                                                }
-
-                                                let mut cmd = OutCommand::new(
-                                                    Direction::C2S,
-                                                    Flags::empty(),
-                                                    PacketType::Command,
-                                                    "clientupdate",
-                                                );
-                                                cmd.write_arg("client_flag_avatar", &md5_hex);
-                                                if let Ok(client) = con.get_tsproto_client_mut() {
-                                                    if let Err(e) = client.send_packet(cmd.into_packet()) {
-                                                        emit_log(&events_tx, 3, format!("set avatar flag failed: {e}"));
-                                                        avatar_upload = None;
-                                                        continue;
-                                                    }
-                                                }
-
-                                                emit_log(&events_tx, 2, format!("avatar updated: {}", md5_hex));
-                                                avatar_set_done = true;
-                                                avatar_upload = None;
-                                            }
-                                            Err(e) => {
-                                                emit_log(&events_tx, 3, format!("open avatar file failed: {e}"));
-                                                avatar_upload = None;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Some(Some(Ok(StreamItem::FiletransferFailed(h, e)))) => {
-                                if let Some(st) = avatar_upload.as_ref() {
-                                    if st.handle.0 == h.0 {
-                                        emit_log(&events_tx, 3, format!("avatar filetransfer failed: {e}"));
-                                        avatar_upload = None;
-                                    }
-                                }
-                            }
-
-                            Some(Some(Ok(item))) => {
-                                let mut s = format!("{item:?}");
-                                let lower = s.to_ascii_lowercase();
-                                if lower.contains("commanderror") || lower.contains(" error") || lower.contains("=error") || lower.starts_with("error") {
-                                    if s.len() > 600 {
-                                        s.truncate(600);
-                                        s.push_str("...");
-                                    }
-                                    let msg = format!("ts3 stream item: {s}");
-                                    emit_log(&events_tx, 3, msg.clone());
-                                    warn!("{msg}");
-                                }
-                            }
-
-                            Some(Some(Err(e))) => {
-                                emit_log(&events_tx, 4, format!("ts3 error: {e}"));
-                                conn_err = Some(format!("ts3 event error: {e}"));
-                                break;
-                            }
-                            Some(None) => {
-                                emit_log(&events_tx, 4, "ts3 disconnected");
-                                conn_err = Some("ts3 disconnected".to_string());
-                                break;
-                            }
-                            None => break,
+                Some(md5_hex) = avatar_done_rx.recv() => {
+                    let mut cmd = OutCommand::new(
+                        Direction::C2S,
+                        Flags::empty(),
+                        PacketType::Command,
+                        "clientupdate",
+                    );
+                    cmd.write_arg("client_flag_avatar", &md5_hex);
+                    if let Ok(client) = con.get_tsproto_client_mut() {
+                        if let Err(e) = client.send_packet(cmd.into_packet()) {
+                            emit_log(&events_tx, 3, format!("set avatar flag failed: {e}"));
+                        } else {
+                            emit_log(&events_tx, 2, format!("avatar updated: {}", md5_hex));
+                            avatar_set_done = true;
                         }
-                    }
-
-                    if conn_err.is_some() {
-                        break 'inner;
-                    }
-
-                    if logged_connected && Instant::now() >= occupancy_next {
-                        occupancy_next = Instant::now() + Duration::from_millis(500);
-                        let occ_snapshot = snapshot_channel_occupancy(&con);
-                        apply_channel_occupancy(
-                            occ_snapshot,
-                            &status,
-                            &playback,
-                            &ducking,
-                            &auto_paused,
-                            auto_pause_enabled,
-                            &events_tx,
-                        )
-                        .await;
+                    } else {
+                        emit_log(&events_tx, 3, "set avatar flag skipped: ts3 not connected");
                     }
                 }
 
@@ -1449,8 +1584,28 @@ async fn ts3_actor(
                                 3,
                                 format!("send_audio failed (errs={}): {e}", send_audio_errs),
                             );
-                            conn_err = Some(format!("send_audio failed: {e}"));
-                            break 'inner;
+                            break 'inner Some(format!("send_audio failed: {e}"));
+                        } else {
+                            // Flush queued outgoing Opus UDP packet immediately without waiting for event_tick.
+                            let mut ctx = Ts3EventLoopContext {
+                                logged_connected: &mut logged_connected,
+                                avatar_set_done: &avatar_set_done,
+                                avatar_path: &avatar_path,
+                                avatar_upload: &mut avatar_upload,
+                                avatar_done_tx: &avatar_done_tx,
+                                out_buf: &mut out_buf,
+                                audio_rx: &mut audio_rx,
+                                occupancy_debouncer: &mut occupancy_debouncer,
+                                occupancy_next: &mut occupancy_next,
+                                status: &status,
+                                playback: &playback,
+                                ducking: &ducking,
+                                auto_pause_enabled,
+                                events_tx: &events_tx,
+                            };
+                            if let Some(err) = drain_ts3_events(&mut con, &mut ctx).await {
+                                break 'inner Some(err);
+                            }
                         }
                     }
 
@@ -1476,8 +1631,7 @@ async fn ts3_actor(
                         cmd.write_arg("msg", &text);
                         if let Ok(client) = con.get_tsproto_client_mut() {
                             if let Err(e) = client.send_packet(cmd.into_packet()) {
-                                conn_err = Some(format!("sendtextmessage failed: {e}"));
-                                break 'inner;
+                                break 'inner Some(format!("sendtextmessage failed: {e}"));
                             }
                         }
                     } else {
@@ -1489,8 +1643,7 @@ async fn ts3_actor(
                     if let Some(c) = cmd {
                         if let Ok(client) = con.get_tsproto_client_mut() {
                             if let Err(e) = client.send_packet(c.into_packet()) {
-                                conn_err = Some(format!("send_packet failed: {e}"));
-                                break 'inner;
+                                break 'inner Some(format!("send_packet failed: {e}"));
                             }
                         }
                     } else {
@@ -1510,7 +1663,7 @@ async fn ts3_actor(
                     }
                 }
             }
-        }
+        };
 
         if send_audio_errs > 0 {
             emit_log(
@@ -1533,7 +1686,6 @@ async fn ts3_actor(
         if let Ok(mut d) = ducking.lock() {
             d.reset();
         }
-        auto_paused.store(false, Ordering::SeqCst);
 
         if shutdown_token.is_cancelled() {
             break;
@@ -1557,6 +1709,53 @@ async fn ts3_actor(
         backoff = std::cmp::min(backoff.saturating_mul(2), max_backoff);
     }
 
+    Ok(())
+}
+
+async fn send_packet_cancellable(
+    tx: &mpsc::Sender<OutPacket>,
+    packet: OutPacket,
+    cancel: &CancellationToken,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => false,
+        res = tx.send(packet) => res.is_ok(),
+    }
+}
+
+async fn check_ffmpeg_exit_status(
+    child: &mut ChildKillOnDrop,
+    cancel: &CancellationToken,
+    timeout: Duration,
+) -> Result<()> {
+    let Some(mut c) = child.child.take() else {
+        return Ok(());
+    };
+    let exit_status = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let _ = c.start_kill();
+            let _ = c.wait().await;
+            return Ok(());
+        }
+        res = tokio::time::timeout(timeout, c.wait()) => {
+            match res {
+                Ok(Ok(status)) => status,
+                Ok(Err(e)) => {
+                    return Err(anyhow!("failed waiting for ffmpeg exit status: {e}"));
+                }
+                Err(_) => {
+                    let _ = c.start_kill();
+                    let _ = c.wait().await;
+                    return Err(anyhow!("ffmpeg did not exit cleanly after pcm stream ended"));
+                }
+            }
+        }
+    };
+    if !exit_status.success() {
+        return Err(anyhow!("ffmpeg exited with non-zero status: {exit_status}"));
+    }
     Ok(())
 }
 
@@ -1702,6 +1901,7 @@ async fn playback_loop(
 
     let fade_total_samples_per_channel: usize = 48000 / 1000 * 80;
     let mut fade_pos_samples_per_channel: usize = 0;
+    let mut pcm_finished = false;
 
     'main: loop {
         if cancel.is_cancelled() {
@@ -1761,6 +1961,7 @@ async fn playback_loop(
                 if !logged_first_pcm {
                     return Err(anyhow!("no pcm received from ffmpeg"));
                 }
+                pcm_finished = true;
                 break;
             }
         };
@@ -1912,7 +2113,9 @@ async fn playback_loop(
             data: &opus_out[..len],
         });
 
-        let _ = ts3_audio_tx.send(packet).await;
+        if !send_packet_cancellable(&ts3_audio_tx, packet, &cancel).await {
+            break 'main;
+        }
 
         if now >= diag_next {
             diag_next = now + Duration::from_secs(5);
@@ -1950,9 +2153,15 @@ async fn playback_loop(
         codec: CodecType::OpusMusic,
         data: &[],
     });
-    let _ = ts3_audio_tx.send(eos).await;
+    if cancel.is_cancelled() {
+        let _ = ts3_audio_tx.try_send(eos);
+    } else {
+        let _ = send_packet_cancellable(&ts3_audio_tx, eos, &cancel).await;
+    }
 
-    if let Some(mut c) = child.child.take() {
+    if pcm_finished && !cancel.is_cancelled() {
+        check_ffmpeg_exit_status(&mut child, &cancel, FFMPEG_EXIT_WAIT_TIMEOUT).await?;
+    } else if let Some(mut c) = child.child.take() {
         let _ = c.start_kill();
         let _ = c.wait().await;
     }
@@ -2020,7 +2229,6 @@ async fn main() -> Result<()> {
     let shared_playback = Arc::new(Mutex::new(None));
     let ducking_cfg = ducking_config_from_env();
     let shared_ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(ducking_cfg)));
-    let shared_auto_paused = Arc::new(AtomicBool::new(false));
     info!(
         ducking_enabled = ducking_cfg.enabled,
         ducking_volume_percent = ducking_cfg.volume_percent,
@@ -2032,7 +2240,6 @@ async fn main() -> Result<()> {
         let status_clone = shared_status.clone();
         let playback_clone = shared_playback.clone();
         let ducking_clone = shared_ducking.clone();
-        let auto_paused_clone = shared_auto_paused.clone();
         let events_tx_clone = events_tx.clone();
         let shutdown_token_clone = shutdown_token.clone();
         tokio::spawn(async move {
@@ -2043,7 +2250,6 @@ async fn main() -> Result<()> {
                 status_clone,
                 playback_clone,
                 ducking_clone,
-                auto_paused_clone,
                 events_tx_clone,
                 shutdown_token_clone,
             )
@@ -2110,7 +2316,6 @@ async fn main() -> Result<()> {
         status: shared_status,
         playback: shared_playback,
         ducking: shared_ducking,
-        auto_paused: shared_auto_paused,
         ts3_audio_tx,
         ts3_notice_tx,
         ts3_cmd_tx,
@@ -2126,7 +2331,7 @@ async fn main() -> Result<()> {
     info!("voice-service listening on {}", listener.local_addr()?);
 
     let server = tonic::transport::Server::builder()
-        .add_service(VoiceServiceServer::new(svc))
+        .add_service(VoiceServiceServer::new(svc.clone()))
         .serve_with_incoming_shutdown(
             TcpListenerStream::new(listener),
             shutdown_token.cancelled()
@@ -2142,6 +2347,9 @@ async fn main() -> Result<()> {
             info!("Server shutting down...");
         }
     }
+
+    // Stop active playback (and cleanly terminate any running ffmpeg child) before waiting or exec hot-reload.
+    svc.stop_internal().await;
 
     // Wait for TS3 task to finish
     if let Err(e) = ts3_task.await {
@@ -2165,4 +2373,117 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+
+    #[test]
+    fn truncate_utf8_preserves_multibyte_boundaries() {
+        assert_eq!(truncate_utf8("hello", 10), "hello");
+        assert_eq!(truncate_utf8("hello", 3), "hel");
+        assert_eq!(truncate_utf8("hello", 0), "");
+
+        // 3-byte UTF-8 CJK characters: cutting inside a character must back up to a valid boundary.
+        let cjk = "中文测试".repeat(80); // 4 * 3 * 80 = 960 bytes
+        for limit in [0usize, 1, 2, 3, 4, 5, 598, 599, 600, 601] {
+            let sliced = truncate_utf8(&cjk, limit);
+            assert!(sliced.len() <= limit);
+            assert!(cjk.starts_with(sliced));
+        }
+        let with_ellipsis = truncate_utf8_with_ellipsis(&cjk, 601);
+        assert!(with_ellipsis.ends_with("..."));
+        assert_eq!(with_ellipsis.len(), 600 + 3);
+
+        // 4-byte UTF-8 emojis.
+        let emoji = "🎵".repeat(200); // 800 bytes
+        assert_eq!(truncate_utf8(&emoji, 1), "");
+        assert_eq!(truncate_utf8(&emoji, 3), "");
+        assert_eq!(truncate_utf8(&emoji, 4), "🎵");
+        assert_eq!(truncate_utf8(&emoji, 601).len(), 600);
+        assert_eq!(truncate_utf8_with_ellipsis("短", 600), "短");
+    }
+
+    #[test]
+    fn connected_reset_guard_resets_on_drop_and_panic_unwind() {
+        let connected = AtomicBool::new(true);
+        {
+            let _guard = ConnectedResetGuard(&connected);
+            assert!(connected.load(Ordering::SeqCst));
+        }
+        assert!(!connected.load(Ordering::SeqCst));
+
+        connected.store(true, Ordering::SeqCst);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = ConnectedResetGuard(&connected);
+            panic!("simulated ts3_actor panic");
+        }));
+        assert!(result.is_err());
+        assert!(!connected.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn send_packet_cancellable_exits_immediately_when_channel_full() {
+        let (tx, _rx) = mpsc::channel::<OutPacket>(1);
+        let pkt = OutAudio::new(&AudioData::C2S {
+            id: 0,
+            codec: CodecType::OpusMusic,
+            data: &[1, 2, 3],
+        });
+        tx.send(pkt).await.unwrap();
+
+        let cancel = CancellationToken::new();
+        let cancel_clone = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            cancel_clone.cancel();
+        });
+
+        let pkt2 = OutAudio::new(&AudioData::C2S {
+            id: 0,
+            codec: CodecType::OpusMusic,
+            data: &[4, 5, 6],
+        });
+        let started = Instant::now();
+        let sent = send_packet_cancellable(&tx, pkt2, &cancel).await;
+        assert!(!sent);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    fn spawn_exit_child(code: i32) -> ChildKillOnDrop {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("cmd");
+            c.arg("/C").arg(format!("exit {code}"));
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg("-c").arg(format!("exit {code}"));
+            c
+        };
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        ChildKillOnDrop::new(cmd.spawn().expect("spawn exit helper"))
+    }
+
+    #[tokio::test]
+    async fn check_ffmpeg_exit_status_distinguishes_zero_and_nonzero_exit() {
+        let cancel = CancellationToken::new();
+
+        let mut ok_child = spawn_exit_child(0);
+        check_ffmpeg_exit_status(&mut ok_child, &cancel, Duration::from_secs(3))
+            .await
+            .expect("zero exit should succeed");
+
+        let mut err_child = spawn_exit_child(1);
+        let err = check_ffmpeg_exit_status(&mut err_child, &cancel, Duration::from_secs(3))
+            .await
+            .expect_err("non-zero exit should return error");
+        assert!(
+            err.to_string().contains("non-zero"),
+            "unexpected error: {err}"
+        );
+    }
 }

@@ -420,6 +420,8 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       state: selected ? (playing ? 'playing' : 'paused') : 'idle',
       track_id: selected?.id,
+      source_track_id: selected?.track_id || '',
+      source: selected?.track_id ? selected.track_id.split(':')[0] : '',
       now_playing_title: selected?.title || '',
       now_playing_artist: selected?.artist || '',
       now_playing_album: selected?.album || '',
@@ -854,6 +856,23 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         name: p.name,
         cover_url: p.cover || fallbackCover,
         track_count: p.trackCount,
+      })),
+    }
+  } else if (/^\/kugou\/playlist\/[^/]+$/.test(route) && method === 'GET') {
+    const pid = decodeURIComponent(route.slice('/kugou/playlist/'.length))
+    const found = data.playlists.find((p) => String(p.id) === pid) ?? data.playlists[0]
+    const tracks = (found?.trackIds || [])
+      .map((id) => songById.get(id))
+      .filter((s): s is SnapshotSong => Boolean(s))
+    const sourceSongs = tracks.length ? tracks : data.songs.slice(0, 6)
+    result = {
+      songs: sourceSongs.map((song) => ({
+        id: `demo${song.id}hash|0|0`,
+        name: song.name,
+        artist: song.artists.join(' / '),
+        album: song.album,
+        duration_ms: song.durationSec * 1000,
+        cover_url: song.cover || fallbackCover,
       })),
     }
   } else if (route === '/kugou/fm' && method === 'GET') {

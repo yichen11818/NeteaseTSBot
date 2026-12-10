@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import re
 from typing import Awaitable, Callable
@@ -7,8 +8,11 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
+from .universal_sources import UniversalSourceError, validate_http_url
+
 _URL_BBCODE_RE = re.compile(r"\[/?url(?:=[^\]]*)?\]", re.IGNORECASE)
 _DISCORD_ANGLE_URL_RE = re.compile(r"<(https?://[^>\s]+)>", re.IGNORECASE)
+_HTTP_URL_TOKEN_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+", re.IGNORECASE)
 _ID_PREFIX_RE = re.compile(r"^id(:\s*|\s+)(\S+)$", re.IGNORECASE)
 _SONG_ID_TOKEN_RE = re.compile(r"^(?:\d+|BV[0-9A-Za-z]{8,12}|[0-9A-Za-z_-]{11,}|[0-9a-fA-F]{32}(?:\|\d+\|\d+)?)$", re.IGNORECASE)
 _SELECTION_RE = re.compile(r"^#\s*(\d+)$")
@@ -19,20 +23,39 @@ _NETEASE_PLAYLIST_ID_RE = re.compile(r"(?:[?&#/]id=(\d+)|/playlist/(\d+))", re.I
 _QQ_SONG_MID_RE = re.compile(r"(?:songDetail/([0-9A-Za-z]+)|[?&]songmid=([0-9A-Za-z]+))", re.IGNORECASE)
 _QQ_PLAYLIST_ID_RE = re.compile(r"(?:/playlist/(\d+)|[?&](?:id|disstid)=(\d+))", re.IGNORECASE)
 _YT_PLAYLIST_RE = re.compile(r"[?&]list=([\w-]+)")
+_YT_VIDEO_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
+_YOUTUBE_HOSTS = frozenset({
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+})
 _KUGOU_HASH_RE = re.compile(r"(?:[?&]hash=|/song/#hash=)([0-9a-fA-F]{32})", re.IGNORECASE)
 
+_ALLOWED_SHORT_HOSTS = frozenset({
+    "163cn.tv",
+    "163cn.link",
+    "b23.tv",
+    "c.y.qq.com",
+    "c6.y.qq.com",
+    "i.y.qq.com",
+})
+_ALLOWED_KUGOU_SHORT_HOST_RE = re.compile(r"^t\d*\.kugou\.com$", re.IGNORECASE)
+
 _SHORT_LINK_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"https?://163cn\.(?:tv|link)/[0-9A-Za-z_-]+", re.IGNORECASE),
-    re.compile(r"https?://c\d*\.y\.qq\.com/base/fcgi-bin/u\?__=[0-9A-Za-z_-]+", re.IGNORECASE),
-    re.compile(r"https?://b23\.tv/[0-9A-Za-z_-]+", re.IGNORECASE),
-    re.compile(r"https?://t\d*\.kugou\.com/[0-9A-Za-z_-]+", re.IGNORECASE),
+    re.compile(r"^https?://163cn\.(?:tv|link)/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
+    re.compile(r"^https?://(?:c|c6|i)\.y\.qq\.com/base/fcgi-bin/u\?__=[0-9A-Za-z_-]+(?:&.*)?$", re.IGNORECASE),
+    re.compile(r"^https?://b23\.tv/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
+    re.compile(r"^https?://t\d*\.kugou\.com/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
 )
 
 
 @dataclass(frozen=True)
 class SongRef:
     song_id: str
-    platform: str | None  # "netease" | "qqmusic" | "bilibili" | "kugou" | None
+    platform: str | None  # "netease" | "qqmusic" | "bilibili" | "kugou" | "youtube" | None
     page: int | None = None
 
 
@@ -112,6 +135,88 @@ def parse_selection_index(raw: str) -> int | None:
     return n if n > 0 else None
 
 
+def _extract_http_urls(text: str) -> list[str]:
+    urls: list[str] = []
+    for match in _HTTP_URL_TOKEN_RE.finditer(text or ""):
+        token = match.group(0).rstrip(".,;:")
+        if token:
+            urls.append(token)
+    return urls
+
+
+def _is_allowed_short_link_url(url: str) -> bool:
+    text = (url or "").strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return False
+    parsed = urlparse(text)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 80, 443):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    return host in _ALLOWED_SHORT_HOSTS or bool(_ALLOWED_KUGOU_SHORT_HOST_RE.fullmatch(host))
+
+
+def _parse_youtube_video_id(url: str) -> str | None:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if host in {"youtu.be", "www.youtu.be"}:
+        seg = (parsed.path or "").strip("/").split("/", 1)[0]
+        if _YT_VIDEO_ID_RE.fullmatch(seg):
+            return seg
+        return None
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
+        qs = parse_qs(parsed.query)
+        v_vals = qs.get("v") or []
+        if v_vals and _YT_VIDEO_ID_RE.fullmatch(v_vals[0].strip()):
+            return v_vals[0].strip()
+        parts = [p for p in (parsed.path or "").split("/") if p]
+        if len(parts) >= 2 and parts[0].lower() in {"shorts", "embed", "live"}:
+            if _YT_VIDEO_ID_RE.fullmatch(parts[1]):
+                return parts[1]
+    return None
+
+
+def _extract_platform_url(text: str, platform: str | None) -> str:
+    urls = _extract_http_urls(text)
+    if not urls:
+        return ""
+    if platform == "youtube":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host in _YOUTUBE_HOSTS:
+                return u
+    elif platform == "netease":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host == "music.163.com" or host.endswith(".music.163.com"):
+                return u
+    elif platform == "qqmusic":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host == "y.qq.com" or host.endswith(".y.qq.com"):
+                return u
+    elif platform == "bilibili":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host in {"bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv"} or host.endswith(".bilibili.com"):
+                return u
+    elif platform == "kugou":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host == "kugou.com" or host.endswith(".kugou.com"):
+                return u
+    return urls[0]
+
+
 def parse_song_ref(raw: str) -> SongRef | None:
     q = strip_url_wrappers(raw)
     if not q:
@@ -149,6 +254,11 @@ def parse_song_ref(raw: str) -> SongRef | None:
         if m:
             return SongRef(song_id=m.group(1).lower(), platform="kugou")
 
+    for u in _extract_http_urls(q):
+        yt_vid = _parse_youtube_video_id(u)
+        if yt_vid:
+            return SongRef(song_id=yt_vid, platform="youtube")
+
     return None
 
 
@@ -167,20 +277,24 @@ def parse_playlist_ref(raw: str) -> PlaylistRef | None:
         if m:
             return PlaylistRef(playlist_id=m.group(1) or m.group(2), platform="qqmusic")
 
-    if re.search(r"youtube\.com|youtu\.be", q, re.IGNORECASE):
-        m = _YT_PLAYLIST_RE.search(q)
-        if m:
-            return PlaylistRef(playlist_id=m.group(1), platform="youtube")
+    for u in _extract_http_urls(q):
+        host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+        if host in _YOUTUBE_HOSTS:
+            m = _YT_PLAYLIST_RE.search(u)
+            if m:
+                return PlaylistRef(playlist_id=m.group(1), platform="youtube")
 
     return None
 
 
 def find_share_short_link(raw: str) -> str | None:
     q = strip_url_wrappers(raw)
-    for pattern in _SHORT_LINK_PATTERNS:
-        m = pattern.search(q)
-        if m:
-            return m.group(0)
+    for token in _extract_http_urls(q):
+        if not _is_allowed_short_link_url(token):
+            continue
+        for pattern in _SHORT_LINK_PATTERNS:
+            if pattern.fullmatch(token):
+                return token
     return None
 
 
@@ -188,7 +302,7 @@ RedirectFetcher = Callable[[str], Awaitable[tuple[int, str | None]]]
 
 
 async def _default_redirect_fetch(url: str) -> tuple[int, str | None]:
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False, trust_env=False) as client:
         res = await client.get(
             url,
             headers={
@@ -208,25 +322,32 @@ async def resolve_share_short_link(
     max_hops: int = 2,
 ) -> str | None:
     """Resolve whitelisted share short links via limited redirect hops (SSRF-safe)."""
-    if not find_share_short_link(url):
+    current = strip_url_wrappers(url)
+    if not _is_allowed_short_link_url(current):
         return None
     fetch = fetcher or _default_redirect_fetch
-    current = url
     resolved: str | None = None
     for _ in range(max(1, max_hops)):
+        if not _is_allowed_short_link_url(current):
+            break
+        try:
+            await asyncio.to_thread(validate_http_url, current, allow_private=False, resolve_dns=True)
+        except UniversalSourceError:
+            return None
         try:
             status, location = await fetch(current)
         except Exception:
             break
         if status < 300 or status >= 400 or not location:
             break
-        target = urljoin(current, location)
-        parsed = urlparse(target)
-        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-            break
+        target = urljoin(current, location.strip())
+        try:
+            target = await asyncio.to_thread(validate_http_url, target, allow_private=False, resolve_dns=True)
+        except UniversalSourceError:
+            return None
         resolved = target
         current = target
-        if not find_share_short_link(target):
+        if not _is_allowed_short_link_url(target):
             break
     return resolved
 
@@ -252,20 +373,24 @@ async def resolve_share_text(
 
     playlist = parse_playlist_ref(candidate)
     if playlist:
+        clean_url = resolved_url or _extract_platform_url(candidate, playlist.platform)
         return ResolvedShare(
             kind="playlist",
             platform=playlist.platform,
             item_id=playlist.playlist_id,
-            resolved_url=resolved_url or candidate,
+            resolved_url=clean_url,
         )
 
     song = parse_song_ref(candidate)
     if song:
+        clean_url = resolved_url or _extract_platform_url(candidate, song.platform)
+        if not clean_url and song.platform == "youtube":
+            clean_url = f"https://www.youtube.com/watch?v={song.song_id}"
         return ResolvedShare(
             kind="song",
             platform=song.platform,
             item_id=song.song_id,
-            resolved_url=resolved_url or candidate,
+            resolved_url=clean_url,
             page=song.page,
         )
 

@@ -1039,7 +1039,7 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | `POST` | `/queue/kugou` | 否 | 将酷狗歌曲加入队列或立即播放 |
 | `GET` | `/admin/kugou/status` | 是 | 查询酷狗后台登录态 |
 | `GET` | `/admin/kugou/qr/key` | 是 | 生成酷狗登录二维码（含 `qr_image_base64` 与 `qr_url`） |
-| `GET` | `/admin/kugou/qr/check` | 是 | 轮询酷狗扫码状态并在确认后持久化 Cookie |
+| `POST` | `/admin/kugou/qr/check` | 是 | 轮询酷狗扫码状态（JSON 请求体 `{"key":"..."}`）并在确认后持久化 Cookie |
 | `POST` | `/admin/kugou/cookie` | 是 | 手动写入酷狗后台 Cookie |
 | `DELETE` | `/admin/kugou/cookie` | 是 | 清除酷狗后台 Cookie |
 

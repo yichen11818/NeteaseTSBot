@@ -17,10 +17,12 @@ import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { apiPost } from '../api'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { buildNeteaseQueuePayload } from '../utils/queue'
+import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import {
   getFavoriteSongKey,
   getFavoritePlaylists,
   getFavoriteSongs,
+  parseTrackRef,
   removeFavoritePlaylist,
   removeFavoriteSong,
   toggleFavoritePlaylist,
@@ -62,6 +64,16 @@ function isBilibiliSong(song: FavoriteSong): boolean {
   return song.source === 'bilibili' || String(song.track_id || '').startsWith('bilibili:') || !!song.video_id
 }
 
+function getSongSource(song: FavoriteSong): string {
+  if (isBilibiliSong(song)) return 'bilibili'
+  const parsed = parseTrackRef(song.track_id)
+  const explicit = String(song.source || parsed.source || '').trim().toLowerCase()
+  if (explicit) return explicit
+  if (song.song_mid) return 'qqmusic'
+  if (song.item_id) return 'jellyfin'
+  return 'netease'
+}
+
 function getSongArtists(song: FavoriteSong): string {
   if (song.artist) return song.artist
   return (song.ar || []).map((artist) => artist.name).join(', ')
@@ -80,13 +92,7 @@ function getSongWebpageUrl(song: FavoriteSong): string {
 }
 
 function getSongSourceLabel(song: FavoriteSong): string {
-  if (isBilibiliSong(song)) return formatSourceBadge('bilibili')
-  if (song.source) return formatSourceBadge(song.source)
-  const tid = String(song.track_id || '').toLowerCase()
-  for (const prefix of ['qqmusic', 'ytdlp', 'url', 'local']) {
-    if (tid.startsWith(`${prefix}:`)) return formatSourceBadge(prefix)
-  }
-  return formatSourceBadge('netease')
+  return formatSourceBadge(getSongSource(song))
 }
 
 function getBilibiliVideoId(song: FavoriteSong): string {
@@ -97,27 +103,84 @@ function getBilibiliVideoId(song: FavoriteSong): string {
   return token.toLowerCase().startsWith('bv') ? `BV${token.slice(2)}` : token.toLowerCase()
 }
 
+async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
+  const source = getSongSource(song)
+  const parsed = parseTrackRef(song.track_id)
+
+  if (source === 'bilibili') {
+    const videoId = getBilibiliVideoId(song)
+    if (!videoId) {
+      throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
+    }
+    await apiPost('/queue/bilibili', {
+      video_id: videoId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      play_now: playNow,
+      cover_url: getSongArtwork(song),
+      duration_ms: song.dt,
+    })
+    return
+  }
+
+  if (source === 'qqmusic') {
+    const songMid = String(song.song_mid || parsed.song_mid || '').trim()
+    if (!songMid) {
+      throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+    }
+    await apiPost('/queue/qqmusic', {
+      song_mid: songMid,
+      title: song.name,
+      artist: getSongArtists(song),
+      album_mid: String(song.album_mid || ''),
+      play_now: playNow,
+      ...qqmusicQualityPayload(),
+      duration_ms: song.dt,
+    })
+    return
+  }
+
+  if (source === 'kugou') {
+    const songId = String(song.song_id || parsed.song_id || '').trim()
+    if (!songId) {
+      throw new Error(bi('未找到酷狗歌曲 ID', 'Kugou song ID not found'))
+    }
+    await apiPost('/queue/kugou', {
+      song_id: songId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      duration_ms: song.dt,
+      cover_url: getSongArtwork(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'jellyfin') {
+    const itemId = String(song.item_id || parsed.item_id || '').trim()
+    if (!itemId) {
+      throw new Error(bi('未找到 Jellyfin 曲目 ID', 'Jellyfin item ID not found'))
+    }
+    await apiPost('/queue/jellyfin', {
+      item_id: itemId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      duration_ms: song.dt,
+      cover_url: getSongArtwork(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+}
+
 async function playSong(song: FavoriteSong) {
   try {
-    if (isBilibiliSong(song)) {
-      const videoId = getBilibiliVideoId(song)
-      if (!videoId) {
-        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
-      }
-
-      await apiPost('/queue/bilibili', {
-        video_id: videoId,
-        title: song.name,
-        artist: getSongArtists(song),
-        album: getSongAlbum(song),
-        play_now: true,
-        cover_url: getSongArtwork(song),
-        duration_ms: song.dt,
-      })
-      return
-    }
-
-    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, true))
+    await enqueueFavoriteSong(song, true)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
@@ -126,25 +189,7 @@ async function playSong(song: FavoriteSong) {
 
 async function addToQueue(song: FavoriteSong) {
   try {
-    if (isBilibiliSong(song)) {
-      const videoId = getBilibiliVideoId(song)
-      if (!videoId) {
-        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
-      }
-
-      await apiPost('/queue/bilibili', {
-        video_id: videoId,
-        title: song.name,
-        artist: getSongArtists(song),
-        album: getSongAlbum(song),
-        play_now: false,
-        cover_url: getSongArtwork(song),
-        duration_ms: song.dt,
-      })
-      return
-    }
-
-    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, false))
+    await enqueueFavoriteSong(song, false)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))

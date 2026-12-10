@@ -116,6 +116,15 @@ describe('offline demo behavior', () => {
 
     const kg = get('/kugou/search?keywords=')
     expect(kg.songs.length).toBeGreaterThan(0)
+    const kgPlaylists = get('/kugou/playlists').playlists
+    expect(kgPlaylists.length).toBeGreaterThan(0)
+    const kgPlaylistTracks = get(`/kugou/playlist/${encodeURIComponent(kgPlaylists[0].id)}`)
+    expect(kgPlaylistTracks.songs.length).toBeGreaterThan(0)
+    expect(kgPlaylistTracks.songs[0]).toMatchObject({
+      id: expect.any(String),
+      name: expect.any(String),
+      artist: expect.any(String),
+    })
     const qqSt = get('/admin/qqmusic/status')
     expect(qqSt.session?.renewal_status).toBe('scheduled')
   })

@@ -10,7 +10,7 @@ import CanvasStudioPanel from '../components/CanvasStudioPanel.vue'
 import AudioEffectsCard from '../components/AudioEffectsCard.vue'
 import VinylTurntable from '../components/VinylTurntable.vue'
 import CassetteDeck from '../components/CassetteDeck.vue'
-import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
 import { useI18n } from '../i18n'
 import {
   applyCoverSync,
@@ -57,7 +57,18 @@ const { t, bi, toggleLocale } = useI18n()
 const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
 const isDemoMode = import.meta.env.MODE === 'demo'
 
+type TrackRefMeta = {
+  track_id?: string
+  source?: string
+  song_id?: string
+  song_mid?: string
+  video_id?: string
+  item_id?: string
+  webpage_url?: string
+}
+
 const trackId = ref<number>(0)
+const trackMeta = ref<TrackRefMeta>({})
 const currentTime = ref<number>(0)
 const duration = ref<number>(0)
 const artwork = ref<string>('')
@@ -69,6 +80,88 @@ const isPlaying = ref<boolean>(false)
 const isLiked = ref<boolean>(false)
 const isShuffled = ref<boolean>(false)
 const repeatMode = ref<'none' | 'once' | 'one' | 'all'>('none')
+
+let resolvedQueueRowId = 0
+let attemptedQueueRowId = 0
+let resolvedQueueMeta: TrackRefMeta | null = null
+let queueMetaRequest: { rowId: number; promise: Promise<TrackRefMeta | null> } | null = null
+
+function extractStatusTrackMeta(st: any): TrackRefMeta {
+  const rawRef = String(
+    st?.source_track_id
+    || st?.track_ref
+    || (typeof st?.track_id === 'string' && st.track_id.includes(':') ? st.track_id : '')
+    || '',
+  ).trim()
+  const parsed = parseTrackRef(rawRef)
+  return {
+    track_id: parsed.track_id || rawRef || undefined,
+    source: String(st?.source || parsed.source || '').trim() || undefined,
+    song_id: st?.song_id || parsed.song_id,
+    song_mid: st?.song_mid || parsed.song_mid,
+    video_id: st?.video_id || parsed.video_id,
+    item_id: st?.item_id || parsed.item_id,
+    webpage_url: st?.webpage_url || undefined,
+  }
+}
+
+function currentBookmarkPayload() {
+  return buildTrackFavoritePayload({
+    id: trackId.value,
+    ...trackMeta.value,
+    title: title.value,
+    artist: artist.value,
+    album: album.value,
+    artwork: artwork.value,
+    dt: duration.value > 0 ? Math.round(duration.value * 1000) : undefined,
+  })
+}
+
+async function resolveQueueTrackMeta(queueRowId: number, force = false): Promise<TrackRefMeta | null> {
+  if (!queueRowId) return null
+  if (resolvedQueueRowId === queueRowId && resolvedQueueMeta?.track_id) return resolvedQueueMeta
+  if (!force && attemptedQueueRowId === queueRowId) return resolvedQueueMeta
+  if (queueMetaRequest && queueMetaRequest.rowId === queueRowId) {
+    return await queueMetaRequest.promise
+  }
+
+  attemptedQueueRowId = queueRowId
+  const promise = (async (): Promise<TrackRefMeta | null> => {
+    try {
+      const list = await apiGet<any[]>('/queue')
+      const match = Array.isArray(list) ? list.find((item) => Number(item?.id) === queueRowId) : null
+      if (!match) return null
+      const parsed = parseTrackRef(match.track_id)
+      const meta: TrackRefMeta = {
+        track_id: parsed.track_id || (match.track_id ? String(match.track_id).trim() : undefined),
+        source: String(match.source || parsed.source || '').trim() || undefined,
+        song_id: match.song_id || parsed.song_id,
+        song_mid: match.song_mid || parsed.song_mid,
+        video_id: match.video_id || parsed.video_id,
+        item_id: match.item_id || parsed.item_id,
+        webpage_url: match.webpage_url || undefined,
+      }
+      if (meta.track_id) {
+        resolvedQueueRowId = queueRowId
+        resolvedQueueMeta = meta
+        if (trackId.value === queueRowId) {
+          trackMeta.value = meta
+          isLiked.value = isFavoriteSong(currentBookmarkPayload())
+        }
+      }
+      return meta
+    } catch {
+      return null
+    } finally {
+      if (queueMetaRequest?.rowId === queueRowId) {
+        queueMetaRequest = null
+      }
+    }
+  })()
+
+  queueMetaRequest = { rowId: queueRowId, promise }
+  return await promise
+}
 
 // Smooth interpolated playback clock between 1s /voice/status polls.
 const syncedTime = ref<number>(0)
@@ -111,7 +204,8 @@ watch(artwork, () => {
 async function loadState() {
   try {
     const st = await apiGet<any>('/voice/status')
-    trackId.value = Number(st?.track_id ?? 0)
+    const nextTrackId = Number(st?.track_id ?? 0)
+    trackId.value = nextTrackId
     const nextTime = Number(st?.current_time ?? 0)
     currentTime.value = nextTime
     duration.value = Number(st?.duration ?? 0)
@@ -122,7 +216,30 @@ async function loadState() {
     isPlaying.value = st?.state === 'playing'
     isShuffled.value = Boolean(st?.is_shuffled ?? false)
     repeatMode.value = st?.repeat_mode ?? 'none'
-    isLiked.value = isFavoriteSong(trackId.value)
+
+    if (nextTrackId) {
+      const directMeta = extractStatusTrackMeta(st)
+      if (directMeta.track_id) {
+        resolvedQueueRowId = nextTrackId
+        attemptedQueueRowId = nextTrackId
+        resolvedQueueMeta = directMeta
+        trackMeta.value = directMeta
+      } else if (resolvedQueueRowId === nextTrackId && resolvedQueueMeta) {
+        trackMeta.value = resolvedQueueMeta
+      } else {
+        resolvedQueueRowId = 0
+        resolvedQueueMeta = null
+        trackMeta.value = {}
+        void resolveQueueTrackMeta(nextTrackId)
+      }
+      isLiked.value = isFavoriteSong(currentBookmarkPayload())
+    } else {
+      resolvedQueueRowId = 0
+      attemptedQueueRowId = 0
+      resolvedQueueMeta = null
+      trackMeta.value = {}
+      isLiked.value = false
+    }
     syncClock(nextTime)
   } catch {
     // ignore transient poll errors
@@ -202,16 +319,11 @@ async function seekTo(event: MouseEvent) {
 
 async function toggleLike() {
   if (!trackId.value) return
-  const liked = toggleFavoriteSong({
-    id: trackId.value,
-    name: title.value,
-    ar: [{ name: artist.value }],
-    al: {
-      name: album.value,
-      picUrl: artwork.value,
-    },
-    dt: duration.value > 0 ? Math.round(duration.value * 1000) : undefined,
-  })
+  if (!trackMeta.value.track_id) {
+    const meta = await resolveQueueTrackMeta(trackId.value, true)
+    if (meta) trackMeta.value = meta
+  }
+  const liked = toggleFavoriteSong(currentBookmarkPayload())
   isLiked.value = liked
 }
 
@@ -372,6 +484,7 @@ const activeSkin = computed(() => {
   }
 })
 
+const skinTone = computed<'light' | 'dark'>(() => (isCanvasSkin.value && !activeSkin.value.lightText ? 'light' : 'dark'))
 const stopHexes = computed(() => activeSkin.value.stops.map((stop) => stop.hex))
 const studioBackdrop = computed(() => buildStageBackdrop(stopHexes.value, activeSkin.value.lightText))
 const bandGradient = computed(() => buildBandGradient(stopHexes.value))
@@ -1266,7 +1379,7 @@ onBeforeUnmount(() => {
     <!-- Unified Ambient Studio Drawer (accessible from both canvas skins and classic mode) -->
     <div
       class="lyrics-canvas"
-      :data-skin-tone="isCanvasSkin && !activeSkin.lightText ? 'light' : 'dark'"
+      :data-skin-tone="skinTone"
     >
       <div
         v-if="studioOpen"
@@ -1312,7 +1425,8 @@ onBeforeUnmount(() => {
         <Transition name="studio-drawer">
           <div
             v-if="fxOpen"
-            class="studio-drawer-scroll fixed inset-x-3 bottom-3 z-[70] max-h-[min(calc(100dvh-2.5rem),540px)] overflow-y-auto rounded-2xl shadow-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[352px]"
+            class="lyrics-canvas-portal studio-drawer-scroll fixed inset-x-3 bottom-3 z-[70] max-h-[min(calc(100dvh-2.5rem),540px)] overflow-y-auto rounded-2xl shadow-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[352px]"
+            :data-skin-tone="skinTone"
           >
             <AudioEffectsCard
               compact
