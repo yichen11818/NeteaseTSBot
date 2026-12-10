@@ -418,6 +418,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiGet, apiPost } from '../api'
 import { readServerStorage, removeServerStorage, writeServerStorage } from '../servers'
+import { clearLegacyLocalStorageLikesCache, clearLikesCache } from '../utils/likesCache'
 import { useI18n } from '../i18n'
 import { 
   Settings, 
@@ -742,6 +743,7 @@ async function setBilibiliAdminCookie() {
 
 function clearUserCookie() {
   removeServerStorage(USER_COOKIE_KEY)
+  void clearLikesCache()
   userCookie.value = ''
   status.value = 'cleared user cookie (localStorage)'
 }
@@ -803,7 +805,9 @@ async function checkUserQr() {
     if (code === 803) {
       const cookie = String(r?.cookie || '')
       if (!cookie) throw new Error('authorized but cookie is empty')
+      clearLegacyLocalStorageLikesCache()
       writeServerStorage(USER_COOKIE_KEY, cookie)
+      void clearLikesCache()
       userCookie.value = cookie
       status.value = 'user authorized'
       stopUserPoll()

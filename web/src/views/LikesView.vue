@@ -34,13 +34,21 @@ let loadMoreFrame = 0
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 
 function loadSortMode(): SortMode {
-  const raw = localStorage.getItem(SORT_STORAGE_KEY)
-  return raw === 'added' || raw === 'name' ? raw : 'default'
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY)
+    return raw === 'added' || raw === 'name' ? raw : 'default'
+  } catch {
+    return 'default'
+  }
 }
 
 function selectSort(value: SortMode) {
-  localStorage.setItem(SORT_STORAGE_KEY, value)
   sortMode.value = value
+  try {
+    localStorage.setItem(SORT_STORAGE_KEY, value)
+  } catch {
+    // Ignore storage quota or privacy mode errors so sorting still updates in memory
+  }
 }
 
 function handleScroll(event: Event) {
@@ -91,7 +99,8 @@ async function addToQueue(song: any) {
   }
 }
 
-function formatDuration(duration: number): string {
+function formatDuration(duration?: number): string {
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) return '—'
   const minutes = Math.floor(duration / 60000)
   const seconds = Math.floor((duration % 60000) / 1000)
   return `${minutes}:${seconds.toString().padStart(2, '0')}`
