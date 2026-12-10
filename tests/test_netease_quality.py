@@ -88,6 +88,20 @@ class NeteaseQualityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("ua" not in request.url.params for request in self.requests[2:]))
         self.assertNotEqual(user_agent, self.requests[0].headers["user-agent"])
 
+    async def test_explicit_level_keeps_params_and_sends_the_desktop_ua(self):
+        # The mock proves the query option is sent. Whether NeteaseCloudMusicApi
+        # turns it into the outbound User-Agent is a property of the deployed
+        # image (verified manually against 4.32.0), not of this test.
+        self.responses = [(200, self.playable("exhigh"))]
+        await main.netease.song_url_v1("22699090", "exhigh")
+
+        self.assertEqual("/song/url/v1", self.requests[0].url.path)
+        params = self.requests[0].url.params
+        self.assertEqual("22699090", params["id"])
+        self.assertEqual("exhigh", params["level"])
+        self.assertTrue(params["timestamp"].isdigit())
+        self.assertIn("NeteaseMusicDesktop/", params["ua"])
+
     async def test_standard_risk_error_ends_auto_fallback_after_legacy_retry(self):
         self.responses = [
             (400, {"code": -460}),
