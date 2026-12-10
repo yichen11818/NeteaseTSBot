@@ -99,6 +99,18 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def constant_time_eq(provided: str, expected: str) -> bool:
+    """Compare two strings in constant time.
+
+    ``hmac.compare_digest`` rejects ``str`` values that contain non-ASCII
+    characters with ``TypeError``, so any request carrying a non-ASCII token
+    or username used to surface as an unhandled 500 error. Comparing the UTF-8
+    encodings keeps the timing guarantee while letting callers answer with a
+    normal 401/403 response.
+    """
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
 def create_session(session: Session, credential: AdminCredential) -> tuple[str, AdminSession]:
     raw_token = secrets.token_urlsafe(32)
     row = AdminSession(
@@ -159,7 +171,7 @@ def require_admin(request: Request, session: Session, *, allow_password_change: 
 
 def require_csrf(request: Request, admin_session: AdminSession) -> None:
     provided = request.headers.get("x-csrf-token", "")
-    if not provided or not hmac.compare_digest(provided, admin_session.csrf_token):
+    if not provided or not constant_time_eq(provided, admin_session.csrf_token):
         raise HTTPException(status_code=403, detail="无效的 CSRF 令牌")
 
 
