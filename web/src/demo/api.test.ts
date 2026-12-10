@@ -105,6 +105,8 @@ describe('offline demo behavior', () => {
     const features = get('/features')
     expect(features.saved_queues_enabled).toBe(true)
     expect(features.kugou_enabled).toBe(true)
+    expect(features.qqmusic_configured).toBe(true)
+    expect(get('/config/public').features.qqmusic_configured).toBe(true)
 
     const saved = send('/saved-queues', { name: 'Demo Mix' })
     expect(saved.ok).toBe(true)

@@ -85,6 +85,14 @@ fn truncate_utf8_with_ellipsis(s: &str, max_bytes: usize) -> String {
     out
 }
 
+fn sanitize_finite_clamp(val: f32, default: f32, lo: f32, hi: f32) -> f32 {
+    if val.is_finite() {
+        val.clamp(lo, hi)
+    } else {
+        default.clamp(lo, hi)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedVoiceState {
@@ -201,6 +209,15 @@ struct AvatarUploadState {
     handle: tsclientlib::FiletransferHandle,
     local_path: PathBuf,
     md5_hex: String,
+    epoch: u64,
+}
+
+fn should_apply_avatar_upload_result(
+    result_epoch: u64,
+    current_epoch: u64,
+    avatar_set_done: bool,
+) -> bool {
+    !avatar_set_done && result_epoch == current_epoch
 }
 
 fn pick_avatar_file(dir: &Path) -> Option<PathBuf> {
@@ -569,20 +586,20 @@ impl VoiceService for VoiceServiceImpl {
             let mut st = self.status.lock().await;
 
             if let Some(p) = r.pan {
-                st.fx_pan = p.clamp(-1.0, 1.0);
+                st.fx_pan = sanitize_finite_clamp(p, 0.0, -1.0, 1.0);
             }
             if let Some(w) = r.width {
-                st.fx_width = w.clamp(0.0, 3.0);
+                st.fx_width = sanitize_finite_clamp(w, 1.0, 0.0, 3.0);
             }
             if let Some(s) = r.swap_lr {
                 st.fx_swap_lr = s;
             }
 
             if let Some(b) = r.bass_db {
-                st.fx_bass_db = b.clamp(0.0, 18.0);
+                st.fx_bass_db = sanitize_finite_clamp(b, 0.0, 0.0, 18.0);
             }
             if let Some(m) = r.reverb_mix {
-                st.fx_reverb_mix = m.clamp(0.0, 1.0);
+                st.fx_reverb_mix = sanitize_finite_clamp(m, 0.0, 0.0, 1.0);
             }
 
             PersistedVoiceState::from_status(&st)
@@ -949,6 +966,9 @@ async fn apply_channel_occupancy(
     auto_pause_enabled: bool,
     events_tx: &broadcast::Sender<voicev1::Event>,
 ) {
+    if !auto_pause_enabled {
+        return;
+    }
     let log_msg = {
         let playback_guard = playback.lock().await;
         let mut st = status.lock().await;
@@ -982,7 +1002,8 @@ struct Ts3EventLoopContext<'a> {
     avatar_set_done: &'a bool,
     avatar_path: &'a Option<PathBuf>,
     avatar_upload: &'a mut Option<AvatarUploadState>,
-    avatar_done_tx: &'a mpsc::Sender<String>,
+    avatar_epoch: &'a mut u64,
+    avatar_done_tx: &'a mpsc::Sender<(u64, std::result::Result<String, String>)>,
     out_buf: &'a mut VecDeque<OutPacket>,
     audio_rx: &'a mut mpsc::Receiver<OutPacket>,
     occupancy_debouncer: &'a mut OccupancyDebouncer,
@@ -1040,11 +1061,15 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                                                     false,
                                                 ) {
                                                     Ok(h) => {
+                                                        *ctx.avatar_epoch =
+                                                            ctx.avatar_epoch.wrapping_add(1);
+                                                        let epoch = *ctx.avatar_epoch;
                                                         *ctx.avatar_upload =
                                                             Some(AvatarUploadState {
                                                                 handle: h,
                                                                 local_path: p.clone(),
                                                                 md5_hex: md5_hex.clone(),
+                                                                epoch,
                                                             });
                                                         emit_log(
                                                             ctx.events_tx,
@@ -1220,6 +1245,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                 TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
                 *ctx.logged_connected = false;
                 *ctx.avatar_upload = None;
+                *ctx.avatar_epoch = ctx.avatar_epoch.wrapping_add(1);
                 ctx.occupancy_debouncer.reset();
                 ctx.out_buf.clear();
                 while ctx.audio_rx.try_recv().is_ok() {}
@@ -1236,8 +1262,8 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                     if let Some(st) = ctx.avatar_upload.take() {
                         let local_path = st.local_path;
                         let md5_hex = st.md5_hex;
+                        let epoch = st.epoch;
                         let mut stream = r.stream;
-                        let events_tx_clone = ctx.events_tx.clone();
                         let avatar_done_tx_clone = ctx.avatar_done_tx.clone();
                         tokio::spawn(async move {
                             let upload_res = tokio::time::timeout(AVATAR_UPLOAD_TIMEOUT, async {
@@ -1252,24 +1278,15 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                             })
                             .await;
 
-                            match upload_res {
-                                Ok(Ok(())) => {
-                                    let _ = avatar_done_tx_clone.send(md5_hex).await;
-                                }
-                                Ok(Err(err_msg)) => {
-                                    emit_log(&events_tx_clone, 3, err_msg);
-                                }
-                                Err(_) => {
-                                    emit_log(
-                                        &events_tx_clone,
-                                        3,
-                                        format!(
-                                            "upload avatar timed out after {}s",
-                                            AVATAR_UPLOAD_TIMEOUT.as_secs()
-                                        ),
-                                    );
-                                }
-                            }
+                            let outcome = match upload_res {
+                                Ok(Ok(())) => Ok(md5_hex),
+                                Ok(Err(err_msg)) => Err(err_msg),
+                                Err(_) => Err(format!(
+                                    "upload avatar timed out after {}s",
+                                    AVATAR_UPLOAD_TIMEOUT.as_secs()
+                                )),
+                            };
+                            let _ = avatar_done_tx_clone.send((epoch, outcome)).await;
                         });
                     }
                 }
@@ -1316,19 +1333,21 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
     }
 
     // Evaluate occupancy at most once per tick after draining all pending connection events.
-    let now = Instant::now();
-    if *ctx.logged_connected && (saw_book_events || now >= *ctx.occupancy_next) {
-        *ctx.occupancy_next = now + Duration::from_millis(500);
-        let occ_snapshot = snapshot_channel_occupancy(con);
-        if let Some(other_users) = ctx.occupancy_debouncer.observe(occ_snapshot, now) {
-            apply_channel_occupancy(
-                other_users,
-                ctx.status,
-                ctx.playback,
-                ctx.auto_pause_enabled,
-                ctx.events_tx,
-            )
-            .await;
+    if ctx.auto_pause_enabled {
+        let now = Instant::now();
+        if *ctx.logged_connected && (saw_book_events || now >= *ctx.occupancy_next) {
+            *ctx.occupancy_next = now + Duration::from_millis(500);
+            let occ_snapshot = snapshot_channel_occupancy(con);
+            if let Some(other_users) = ctx.occupancy_debouncer.observe(occ_snapshot, now) {
+                apply_channel_occupancy(
+                    other_users,
+                    ctx.status,
+                    ctx.playback,
+                    ctx.auto_pause_enabled,
+                    ctx.events_tx,
+                )
+                .await;
+            }
         }
     }
 
@@ -1483,7 +1502,9 @@ async fn ts3_actor(
         let mut logged_connected = false;
         let mut last_muted_warn = Instant::now() - Duration::from_secs(60);
         let mut avatar_upload: Option<AvatarUploadState> = None;
-        let (avatar_done_tx, mut avatar_done_rx) = mpsc::channel::<String>(2);
+        let mut avatar_epoch: u64 = 0;
+        let (avatar_done_tx, mut avatar_done_rx) =
+            mpsc::channel::<(u64, std::result::Result<String, String>)>(4);
         let mut occupancy_debouncer = OccupancyDebouncer::default();
 
         let mut send_last_tick = Instant::now();
@@ -1496,6 +1517,7 @@ async fn ts3_actor(
         let mut event_tick = tokio::time::interval(std::time::Duration::from_millis(10));
         event_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut send_tick = tokio::time::interval(std::time::Duration::from_millis(20));
+        send_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut occupancy_next = Instant::now() + Duration::from_millis(500);
 
         let conn_err: Option<String> = 'inner: loop {
@@ -1519,6 +1541,7 @@ async fn ts3_actor(
                         avatar_set_done: &avatar_set_done,
                         avatar_path: &avatar_path,
                         avatar_upload: &mut avatar_upload,
+                        avatar_epoch: &mut avatar_epoch,
                         avatar_done_tx: &avatar_done_tx,
                         out_buf: &mut out_buf,
                         audio_rx: &mut audio_rx,
@@ -1535,23 +1558,32 @@ async fn ts3_actor(
                     }
                 }
 
-                Some(md5_hex) = avatar_done_rx.recv() => {
-                    let mut cmd = OutCommand::new(
-                        Direction::C2S,
-                        Flags::empty(),
-                        PacketType::Command,
-                        "clientupdate",
-                    );
-                    cmd.write_arg("client_flag_avatar", &md5_hex);
-                    if let Ok(client) = con.get_tsproto_client_mut() {
-                        if let Err(e) = client.send_packet(cmd.into_packet()) {
-                            emit_log(&events_tx, 3, format!("set avatar flag failed: {e}"));
-                        } else {
-                            emit_log(&events_tx, 2, format!("avatar updated: {}", md5_hex));
-                            avatar_set_done = true;
+                Some((epoch, outcome)) = avatar_done_rx.recv() => {
+                    if should_apply_avatar_upload_result(epoch, avatar_epoch, avatar_set_done) {
+                        match outcome {
+                            Ok(md5_hex) => {
+                                let mut cmd = OutCommand::new(
+                                    Direction::C2S,
+                                    Flags::empty(),
+                                    PacketType::Command,
+                                    "clientupdate",
+                                );
+                                cmd.write_arg("client_flag_avatar", &md5_hex);
+                                if let Ok(client) = con.get_tsproto_client_mut() {
+                                    if let Err(e) = client.send_packet(cmd.into_packet()) {
+                                        emit_log(&events_tx, 3, format!("set avatar flag failed: {e}"));
+                                    } else {
+                                        emit_log(&events_tx, 2, format!("avatar updated: {}", md5_hex));
+                                        avatar_set_done = true;
+                                    }
+                                } else {
+                                    emit_log(&events_tx, 3, "set avatar flag skipped: ts3 not connected");
+                                }
+                            }
+                            Err(err_msg) => {
+                                emit_log(&events_tx, 3, err_msg);
+                            }
                         }
-                    } else {
-                        emit_log(&events_tx, 3, "set avatar flag skipped: ts3 not connected");
                     }
                 }
 
@@ -1592,6 +1624,7 @@ async fn ts3_actor(
                                 avatar_set_done: &avatar_set_done,
                                 avatar_path: &avatar_path,
                                 avatar_upload: &mut avatar_upload,
+                                avatar_epoch: &mut avatar_epoch,
                                 avatar_done_tx: &avatar_done_tx,
                                 out_buf: &mut out_buf,
                                 audio_rx: &mut audio_rx,
@@ -1995,11 +2028,11 @@ async fn playback_loop(
             let vol = if r <= 1.0 { r.powf(1.6) } else { r };
             (
                 vol,
-                st.fx_pan.clamp(-1.0, 1.0),
-                st.fx_width.clamp(0.0, 3.0),
+                sanitize_finite_clamp(st.fx_pan, 0.0, -1.0, 1.0),
+                sanitize_finite_clamp(st.fx_width, 1.0, 0.0, 3.0),
                 st.fx_swap_lr,
-                st.fx_bass_db.clamp(0.0, 18.0),
-                st.fx_reverb_mix.clamp(0.0, 1.0),
+                sanitize_finite_clamp(st.fx_bass_db, 0.0, 0.0, 18.0),
+                sanitize_finite_clamp(st.fx_reverb_mix, 0.0, 0.0, 1.0),
             )
         };
 
@@ -2218,11 +2251,11 @@ async fn main() -> Result<()> {
 
     if let Some(ps) = load_persisted_voice_state(&persist_file) {
         init_status.volume_percent = ps.volume_percent.clamp(0, 200);
-        init_status.fx_pan = ps.fx_pan.clamp(-1.0, 1.0);
-        init_status.fx_width = ps.fx_width.clamp(0.0, 3.0);
+        init_status.fx_pan = sanitize_finite_clamp(ps.fx_pan, 0.0, -1.0, 1.0);
+        init_status.fx_width = sanitize_finite_clamp(ps.fx_width, 1.0, 0.0, 3.0);
         init_status.fx_swap_lr = ps.fx_swap_lr;
-        init_status.fx_bass_db = ps.fx_bass_db.clamp(0.0, 18.0);
-        init_status.fx_reverb_mix = ps.fx_reverb_mix.clamp(0.0, 1.0);
+        init_status.fx_bass_db = sanitize_finite_clamp(ps.fx_bass_db, 0.0, 0.0, 18.0);
+        init_status.fx_reverb_mix = sanitize_finite_clamp(ps.fx_reverb_mix, 0.0, 0.0, 1.0);
     }
 
     let shared_status = Arc::new(Mutex::new(init_status));
@@ -2347,6 +2380,9 @@ async fn main() -> Result<()> {
             info!("Server shutting down...");
         }
     }
+
+    // Always cancel shutdown_token (e.g. if gRPC server exited with an error) so ts3_task cannot hang.
+    shutdown_token.cancel();
 
     // Stop active playback (and cleanly terminate any running ffmpeg child) before waiting or exec hot-reload.
     svc.stop_internal().await;
@@ -2485,5 +2521,97 @@ mod main_tests {
             err.to_string().contains("non-zero"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn sanitize_finite_clamp_rejects_non_finite_and_clamps_finite() {
+        assert_eq!(sanitize_finite_clamp(0.25, 0.0, -1.0, 1.0), 0.25);
+        assert_eq!(sanitize_finite_clamp(-5.0, 0.0, -1.0, 1.0), -1.0);
+        assert_eq!(sanitize_finite_clamp(5.0, 0.0, -1.0, 1.0), 1.0);
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(sanitize_finite_clamp(bad, 0.0, -1.0, 1.0), 0.0);
+            assert_eq!(sanitize_finite_clamp(bad, 1.0, 0.0, 3.0), 1.0);
+            assert_eq!(sanitize_finite_clamp(bad, 0.0, 0.0, 18.0), 0.0);
+            assert_eq!(sanitize_finite_clamp(bad, 0.0, 0.0, 1.0), 0.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn set_audio_fx_sanitizes_nan_and_inf_to_safe_defaults() {
+        let status = Arc::new(Mutex::new(SharedStatus::idle()));
+        let playback = Arc::new(Mutex::new(None));
+        let ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(
+            VoiceDuckingConfig::default(),
+        )));
+        let (ts3_audio_tx, _ts3_audio_rx) = mpsc::channel::<OutPacket>(4);
+        let (ts3_notice_tx, _ts3_notice_rx) = mpsc::channel::<(i32, String)>(4);
+        let (ts3_cmd_tx, _ts3_cmd_rx) = mpsc::channel::<OutCommand>(4);
+        let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
+        let (persist_tx, mut persist_rx) = mpsc::channel::<PersistedVoiceState>(4);
+
+        let svc = VoiceServiceImpl {
+            status: status.clone(),
+            playback,
+            ducking,
+            ts3_audio_tx,
+            ts3_notice_tx,
+            ts3_cmd_tx,
+            events_tx,
+            persist_tx,
+        };
+
+        let resp = svc
+            .set_audio_fx(Request::new(voicev1::SetAudioFxRequest {
+                pan: Some(f32::NAN),
+                width: Some(f32::INFINITY),
+                swap_lr: Some(true),
+                bass_db: Some(f32::NEG_INFINITY),
+                reverb_mix: Some(f32::NAN),
+            }))
+            .await
+            .expect("set_audio_fx should succeed");
+        assert!(resp.into_inner().ok);
+
+        let st = status.lock().await;
+        assert_eq!(st.fx_pan, 0.0);
+        assert_eq!(st.fx_width, 1.0);
+        assert!(st.fx_swap_lr);
+        assert_eq!(st.fx_bass_db, 0.0);
+        assert_eq!(st.fx_reverb_mix, 0.0);
+        drop(st);
+
+        let persisted = persist_rx
+            .try_recv()
+            .expect("persisted snapshot should be queued");
+        let serialized =
+            serde_json::to_string(&persisted).expect("sanitized FX state must serialize to JSON");
+        assert!(serialized.contains("\"fx_width\":1.0"));
+    }
+
+    #[tokio::test]
+    async fn apply_channel_occupancy_fast_returns_without_locking_when_disabled() {
+        let status = Arc::new(Mutex::new(SharedStatus::idle()));
+        let playback: Arc<Mutex<Option<PlaybackControl>>> = Arc::new(Mutex::new(None));
+        let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
+
+        // Hold both mutexes to prove disabled auto-pause never awaits playback or status locks.
+        let _playback_guard = playback.lock().await;
+        let _status_guard = status.lock().await;
+
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            apply_channel_occupancy(0, &status, &playback, false, &events_tx),
+        )
+        .await
+        .expect("apply_channel_occupancy should fast-return without locking when disabled");
+    }
+
+    #[test]
+    fn should_apply_avatar_upload_result_rejects_stale_epochs_and_done_state() {
+        assert!(should_apply_avatar_upload_result(1, 1, false));
+        assert!(!should_apply_avatar_upload_result(1, 2, false));
+        assert!(!should_apply_avatar_upload_result(2, 1, false));
+        assert!(!should_apply_avatar_upload_result(1, 1, true));
     }
 }

@@ -146,4 +146,115 @@ describe('favorites multi-source normalization and backward compatibility', () =
     expect(getFavoriteSongKey(loaded[0])).toBe('netease:5201314')
     expect(isFavoriteSong(5201314)).toBe(true)
   })
+
+  it('does not misclassify QQ Music or Jellyfin IDs containing bv/av substrings as Bilibili', () => {
+    const qqPayload = buildTrackFavoritePayload({
+      id: 11,
+      track_id: 'qqmusic:001bv9XYZ',
+      title: 'QQ Song With BV',
+      artist: 'QQ Artist',
+      duration: 215,
+    })
+    expect(toggleFavoriteSong(qqPayload)).toBe(true)
+
+    const jfPayload = buildTrackFavoritePayload({
+      id: 12,
+      track_id: 'jellyfin:av12345',
+      title: 'Jellyfin Track With AV',
+      artist: 'JF Artist',
+      duration: 180,
+    })
+    expect(toggleFavoriteSong(jfPayload)).toBe(true)
+
+    const saved = getFavoriteSongs()
+    const qqSaved = saved.find((s) => s.track_id === 'qqmusic:001bv9XYZ')!
+    expect(qqSaved).toBeDefined()
+    expect(qqSaved.source).toBe('qqmusic')
+    expect(qqSaved.song_mid).toBe('001bv9XYZ')
+    expect(qqSaved.video_id).toBeUndefined()
+    expect(qqSaved.webpage_url).toBeUndefined()
+
+    const jfSaved = saved.find((s) => s.track_id === 'jellyfin:av12345')!
+    expect(jfSaved).toBeDefined()
+    expect(jfSaved.source).toBe('jellyfin')
+    expect(jfSaved.item_id).toBe('av12345')
+    expect(jfSaved.video_id).toBeUndefined()
+    expect(jfSaved.webpage_url).toBeUndefined()
+  })
+
+  it('heals previously corrupted QQ/Jellyfin bookmarks that erroneously stored a Bilibili video_id', () => {
+    localStorage.setItem(
+      'tsbot:fav:songs',
+      JSON.stringify([
+        {
+          id: 999,
+          name: 'Legacy Corrupted QQ',
+          source: 'qqmusic',
+          track_id: 'qqmusic:001bv9XYZ',
+          song_mid: '001bv9XYZ',
+          video_id: 'BV9XYZ',
+        },
+      ]),
+    )
+    const [loaded] = getFavoriteSongs()
+    expect(loaded.source).toBe('qqmusic')
+    expect(loaded.song_mid).toBe('001bv9XYZ')
+    expect(loaded.video_id).toBeUndefined()
+  })
+
+  it('preserves replay metadata for ytdlp, url, and local bookmarks and long track durations (>1000s)', () => {
+    const ytdlpPayload = buildTrackFavoritePayload({
+      id: 21,
+      track_id: 'ytdlp:demo0002',
+      source: 'ytdlp',
+      video_id: 'bv123fakeYT',
+      webpage_url: 'https://www.youtube.com/watch?v=MVPTGNGiI-4',
+      source_url: 'https://www.youtube.com/watch?v=MVPTGNGiI-4',
+      title: 'Midnight Synthwave Drive',
+      artist: 'RetroFM',
+      album: 'YouTube',
+      duration: 1500,
+    })
+    expect(toggleFavoriteSong(ytdlpPayload)).toBe(true)
+
+    const urlPayload = buildTrackFavoritePayload({
+      id: 22,
+      track_id: 'url:stream01',
+      source: 'url',
+      source_url: 'https://radio.example.com/live.mp3',
+      title: 'Night Radio',
+      artist: 'FM 99',
+    })
+    expect(toggleFavoriteSong(urlPayload)).toBe(true)
+
+    const localPayload = buildTrackFavoritePayload({
+      id: 23,
+      track_id: 'local:0123456789abcdef',
+      source: 'local',
+      source_url: 'OST/01 - Summer.flac',
+      title: 'Summer',
+      artist: 'Joe Hisaishi',
+      duration: 194,
+    })
+    expect(toggleFavoriteSong(localPayload)).toBe(true)
+
+    const saved = getFavoriteSongs()
+    const ytSaved = saved.find((s) => s.track_id === 'ytdlp:demo0002')!
+    expect(ytSaved.source).toBe('ytdlp')
+    expect(ytSaved.video_id).toBeUndefined()
+    expect(ytSaved.webpage_url).toBe('https://www.youtube.com/watch?v=MVPTGNGiI-4')
+    expect(ytSaved.source_url).toBe('https://www.youtube.com/watch?v=MVPTGNGiI-4')
+    expect(ytSaved.dt).toBe(1_500_000)
+
+    const urlSaved = saved.find((s) => s.track_id === 'url:stream01')!
+    expect(urlSaved.source).toBe('url')
+    expect(urlSaved.source_url).toBe('https://radio.example.com/live.mp3')
+    expect(urlSaved.webpage_url).toBe('https://radio.example.com/live.mp3')
+
+    const localSaved = saved.find((s) => s.track_id === 'local:0123456789abcdef')!
+    expect(localSaved.source).toBe('local')
+    expect(localSaved.path).toBe('OST/01 - Summer.flac')
+    expect(localSaved.source_url).toBe('OST/01 - Summer.flac')
+    expect(localSaved.dt).toBe(194_000)
+  })
 })

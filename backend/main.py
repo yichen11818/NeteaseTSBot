@@ -234,14 +234,66 @@ def _load_persisted_provider_sessions() -> None:
         session.close()
 
 
+def _int_setting(val: object, default: int) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        return int(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _is_abs_or_rooted_path(raw: str) -> bool:
+    s = (raw or "").strip()
+    if not s:
+        return False
+    if s.startswith(("/", "\\")):
+        return True
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return True
+    return Path(s).is_absolute()
+
+
+def _is_local_cache_or_fs_path(raw: str) -> bool:
+    s = (raw or "").strip()
+    if not s:
+        return False
+    low = s.replace("\\", "/").lower()
+    if low.startswith(("http://", "https://")):
+        return False
+    if _is_abs_or_rooted_path(s):
+        return True
+    return "bilibili_audio" in low or "ytdlp_audio" in low or "temp_media" in low
+
+
+def _sanitize_local_source_url(raw: str, local_root: Path) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if not _is_abs_or_rooted_path(s):
+        parts = [p for p in s.replace("\\", "/").split("/") if p and p != "."]
+        if not parts:
+            return ""
+        if any(p == ".." for p in parts):
+            return Path(s).name
+        return "/".join(parts)
+    try:
+        return Path(s).resolve(strict=False).relative_to(local_root.resolve(strict=False)).as_posix()
+    except ValueError:
+        return Path(s).name
+
+
 def _active_queue_track_ids(session: Session | None = None) -> set[str]:
     owns = session is None
     db = session or new_session()
     try:
-        return {str(tid) for tid in db.scalars(select(QueueItem.track_id)).all() if tid}
+        active = {str(tid) for tid in db.scalars(select(QueueItem.track_id)).all() if tid}
     finally:
         if owns:
             db.close()
+    if _current_track_id:
+        active.add(str(_current_track_id))
+    return active
 
 
 def _cleanup_unreferenced_uploads(
@@ -406,7 +458,30 @@ async def api_token_middleware(request: Request, call_next):
 
 _chat_task: asyncio.Task[None] | None = None
 _bilibili_chat_tasks: set[asyncio.Task] = set()
+_jellyfin_report_tasks: set[asyncio.Task[Any]] = set()
 _BILIBILI_CHAT_MAX_PENDING = 4
+
+
+def _fire_jellyfin_report(coro: Any) -> asyncio.Task[Any] | None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if hasattr(coro, "close"):
+            coro.close()
+        return None
+
+    async def _runner() -> None:
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Jellyfin background report skipped: %s", type(exc).__name__)
+
+    task = loop.create_task(_runner())
+    _jellyfin_report_tasks.add(task)
+    task.add_done_callback(_jellyfin_report_tasks.discard)
+    return task
 _auto_play_retry_task: asyncio.Task[None] | None = None
 _recovery_wait = asyncio.sleep
 _recovery_state: dict[str, object] | None = None
@@ -673,7 +748,16 @@ async def _shutdown() -> None:
         _startup_resume_task.cancel()
         _startup_resume_task = None
     pos_s = await _current_playback_elapsed_s()
-    await jellyfin.report_track_stop(position_s=pos_s)
+    try:
+        await asyncio.wait_for(jellyfin.report_track_stop(position_s=pos_s), timeout=3.0)
+    except (asyncio.TimeoutError, Exception):
+        pass
+    pending_jf = list(_jellyfin_report_tasks)
+    for task in pending_jf:
+        task.cancel()
+    if pending_jf:
+        await asyncio.gather(*pending_jf, return_exceptions=True)
+    _jellyfin_report_tasks.clear()
     if _levels_task is not None:
         _levels_task.cancel()
         try:
@@ -985,13 +1069,13 @@ async def _mark_playback_paused(*, auto: bool = False) -> None:
     async with _playback_lock:
         if _play_started_at is None:
             return
-        if not auto:
+        if auto:
+            _auto_paused_by_voice = True
+        else:
             _auto_paused_by_voice = False
         if _paused_at is not None:
             return
         _paused_at = time.monotonic()
-        if auto:
-            _auto_paused_by_voice = True
 
     _schedule_ts_description_update()
 
@@ -1191,7 +1275,8 @@ async def _play_queue_item_internal(item_id: int, *, requested_by: str) -> bool:
             item.source_url = playback_source_url
         elif item.track_id.startswith("url:"):
             try:
-                playback_source_url = validate_http_url(
+                playback_source_url = await asyncio.to_thread(
+                    validate_http_url,
                     source_url,
                     allow_private=bool(settings.direct_url_allow_private),
                 )
@@ -1236,6 +1321,14 @@ async def _play_queue_item_internal(item_id: int, *, requested_by: str) -> bool:
             item.source_url = playback_source_url
             session.commit()
         else:
+            try:
+                playback_source_url = await asyncio.to_thread(
+                    validate_http_url,
+                    playback_source_url,
+                    allow_private=bool(settings.direct_url_allow_private),
+                )
+            except UniversalSourceError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
             item.source_url = playback_source_url
 
         await _start_resolved_queue_item(
@@ -1276,20 +1369,20 @@ async def _start_resolved_queue_item(
     if not await _is_play_request_current(request_generation):
         return
     if item.track_id.startswith("jellyfin:"):
-        asyncio.create_task(jellyfin.report_track_start(item.track_id.split(":", 1)[1], prev_position_s=prev_pos_s))
+        _fire_jellyfin_report(jellyfin.report_track_start(item.track_id.split(":", 1)[1], prev_position_s=prev_pos_s))
     else:
-        asyncio.create_task(jellyfin.report_track_stop(position_s=prev_pos_s))
+        _fire_jellyfin_report(jellyfin.report_track_stop(position_s=prev_pos_s))
     history_source_url = source_url
     if item.track_id.startswith(("jellyfin:", "upload:")) or has_api_key_param(source_url):
         history_source_url = ""
     elif item.track_id.startswith("ytdlp:"):
-        history_source_url, _ = split_ytdlp_source(str(item.source_url or ""))
+        webpage_url, _ = split_ytdlp_source(str(item.source_url or ""))
+        history_source_url = "" if _is_local_cache_or_fs_path(webpage_url) else webpage_url
+    elif item.track_id.startswith("bilibili:") and _is_local_cache_or_fs_path(source_url):
+        history_source_url = ""
     elif item.track_id.startswith("local:"):
         local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
-        try:
-            history_source_url = Path(str(source_url or "")).resolve(strict=False).relative_to(local_root).as_posix()
-        except ValueError:
-            history_source_url = Path(str(source_url or "")).name
+        history_source_url = _sanitize_local_source_url(str(source_url or ""), local_root)
     session.add(HistoryItem(
         track_id=item.track_id, title=item.title, artist=item.artist, album=item.album,
         duration=item.duration, cover_url=item.cover_url, source_url=history_source_url, requested_by=requested_by,
@@ -1344,7 +1437,7 @@ async def _clear_queue_internal(session: Session) -> dict:
     pos_s = await _current_playback_elapsed_s()
     await _invalidate_play_requests()
     await _set_now_playing_queue_item(None)
-    await jellyfin.report_track_stop(position_s=pos_s)
+    _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
 
     playback_stopped = False
     try:
@@ -1483,24 +1576,28 @@ async def _auto_play_next_from_queue(
 
 
 def _serialize_queue_item(row: QueueItem) -> dict:
-    source_url = _strip_netease_queue_meta(row.source_url) if row.track_id.startswith("netease:") else row.source_url
-    if row.track_id.startswith("qqmusic:"):
+    track_id = str(row.track_id or "")
+    source_url = _strip_netease_queue_meta(row.source_url) if track_id.startswith("netease:") else str(row.source_url or "")
+    if track_id.startswith("qqmusic:"):
         source_url = strip_qqmusic_source(str(row.source_url or ""))
-    track_ref = _build_track_reference(str(row.track_id or ""))
-    if row.track_id.startswith("ytdlp:"):
+    track_ref = _build_track_reference(track_id)
+    if track_id.startswith("ytdlp:") or source_url.startswith("ytdlp-ref|"):
         webpage_url, _ = split_ytdlp_source(str(row.source_url or ""))
-        source_url = webpage_url
-        if webpage_url:
-            track_ref["webpage_url"] = webpage_url
-    elif row.track_id.startswith("url:") and source_url:
+        if _is_local_cache_or_fs_path(webpage_url):
+            source_url = ""
+        else:
+            source_url = webpage_url
+            if webpage_url:
+                track_ref["webpage_url"] = webpage_url
+    elif track_id.startswith("bilibili:"):
+        if _is_local_cache_or_fs_path(source_url):
+            source_url = ""
+    elif track_id.startswith("url:") and source_url:
         track_ref["webpage_url"] = source_url
-    elif row.track_id.startswith("local:"):
+    elif track_id.startswith("local:"):
         local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
-        try:
-            source_url = Path(str(row.source_url or "")).resolve(strict=False).relative_to(local_root).as_posix()
-        except ValueError:
-            source_url = Path(str(row.source_url or "")).name
-    if row.track_id.startswith(("jellyfin:", "upload:")) or has_api_key_param(str(source_url or "")):
+        source_url = _sanitize_local_source_url(str(row.source_url or ""), local_root)
+    if track_id.startswith(("jellyfin:", "upload:")) or has_api_key_param(str(source_url or "")):
         source_url = ""
         track_ref.pop("webpage_url", None)
     return {
@@ -1545,19 +1642,22 @@ def _serialize_history_item(row: HistoryItem) -> dict:
     track_id = str(row.track_id or "")
     source_url = str(row.source_url or "")
     track_ref = _build_track_reference(track_id)
-    if track_id.startswith("ytdlp:"):
+    if track_id.startswith("ytdlp:") or source_url.startswith("ytdlp-ref|"):
         webpage_url, _ = split_ytdlp_source(source_url)
-        source_url = webpage_url
-        if webpage_url:
-            track_ref["webpage_url"] = webpage_url
+        if _is_local_cache_or_fs_path(webpage_url):
+            source_url = ""
+        else:
+            source_url = webpage_url
+            if webpage_url:
+                track_ref["webpage_url"] = webpage_url
+    elif track_id.startswith("bilibili:"):
+        if _is_local_cache_or_fs_path(source_url):
+            source_url = ""
     elif track_id.startswith("url:") and source_url:
         track_ref["webpage_url"] = source_url
     elif track_id.startswith("local:"):
         local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
-        try:
-            source_url = Path(source_url).resolve(strict=False).relative_to(local_root).as_posix()
-        except ValueError:
-            source_url = Path(source_url).name
+        source_url = _sanitize_local_source_url(source_url, local_root)
     if track_id.startswith(("jellyfin:", "upload:")) or has_api_key_param(source_url):
         source_url = ""
         track_ref.pop("webpage_url", None)
@@ -2929,12 +3029,19 @@ def _find_cached_bilibili_audio(video_id: str) -> str:
         return ""
 
     requested_paths = set(BILIBILI_AUDIO_DIR.glob(f"{video_id}.*"))
+    active_paths: set[Path] = set()
+    if _current_source_url:
+        try:
+            active_paths.add(Path(_current_source_url))
+        except (TypeError, ValueError):
+            pass
     prune_result = prune_audio_cache(
         BILIBILI_AUDIO_DIR,
         max_bytes=settings.bilibili_audio_cache_max_mb * BYTES_PER_MIB,
         ttl_seconds=settings.bilibili_audio_cache_ttl_hours * SECONDS_PER_HOUR,
         partial_ttl_seconds=settings.bilibili_audio_partial_ttl_minutes * SECONDS_PER_MINUTE,
-        protected_paths=requested_paths,
+        protected_paths=active_paths,
+        size_protected_paths=requested_paths,
     )
     if prune_result.removed_files:
         logger.info(
@@ -3194,7 +3301,11 @@ async def _resolve_bilibili_playback_payload(
 
 @app.get("/voice/status")
 async def voice_status() -> dict:
-    global _voice_unavailable_last_log, _paused_at, _auto_paused_by_voice
+    global _voice_unavailable_last_log, _paused_at, _auto_paused_by_voice, _paused_total_s
+    async with _playback_lock:
+        gen_before = _play_request_generation
+        qid_before = _current_queue_item_id
+
     voice_connected = True
     try:
         st = await voice.get_status()
@@ -3221,7 +3332,9 @@ async def voice_status() -> dict:
         "STATE_UNSPECIFIED": "idle",
     }
     state = state_map.get(str(st.state or "").strip().upper(), "idle")
+    raw_source_url = (st.now_playing_source_url or "").strip()
 
+    state_changed_desc = False
     async with _playback_lock:
         qid = _current_queue_item_id
         active_track_id = _current_track_id
@@ -3234,22 +3347,32 @@ async def voice_status() -> dict:
         cached_album = _current_album
         cached_artwork_url = _current_artwork_url
 
-    if voice_connected and qid is not None and started_at is not None:
-        if state == "paused" and paused_at is None:
-            await _mark_playback_paused()
-            async with _playback_lock:
+        same_track_context = (
+            _play_request_generation == gen_before
+            and _current_queue_item_id == qid_before
+        )
+        if voice_connected and same_track_context and qid is not None and started_at is not None:
+            if state == "paused" and paused_at is None:
+                _paused_at = time.monotonic()
                 paused_at = _paused_at
-                paused_total_s = _paused_total_s
-        elif state == "playing" and paused_at is not None:
-            await _mark_playback_resumed()
-            async with _playback_lock:
-                paused_at = _paused_at
-                paused_total_s = _paused_total_s
-        elif state == "idle" and paused_at is not None and (auto_paused or not (st.now_playing_source_url or "").strip()):
-            async with _playback_lock:
+                state_changed_desc = True
+            elif state == "playing" and paused_at is not None:
+                _paused_total_s += max(0.0, time.monotonic() - paused_at)
                 _paused_at = None
                 _auto_paused_by_voice = False
                 paused_at = None
+                paused_total_s = _paused_total_s
+                state_changed_desc = True
+            elif state == "idle" and paused_at is not None and (auto_paused or not raw_source_url):
+                _paused_total_s += max(0.0, time.monotonic() - paused_at)
+                _paused_at = None
+                _auto_paused_by_voice = False
+                paused_at = None
+                paused_total_s = _paused_total_s
+                state_changed_desc = True
+
+    if state_changed_desc:
+        _schedule_ts_description_update()
 
     # If backend has no notion of current track, treat as idle.
     if qid is None:
@@ -3286,23 +3409,32 @@ async def voice_status() -> dict:
 
     public_source_url = str(st.now_playing_source_url or "") if qid is not None else ""
     if public_source_url:
-        upload_root_str = str(upload_media.root_dir.resolve(strict=False))
-        try:
-            is_inside_uploads = Path(public_source_url).resolve(strict=False).is_relative_to(upload_media.root_dir.resolve(strict=False))
-        except Exception:
-            is_inside_uploads = public_source_url.startswith(upload_root_str)
+        if public_source_url.startswith("ytdlp-ref|"):
+            wp_url, _ = split_ytdlp_source(public_source_url)
+            public_source_url = "" if _is_local_cache_or_fs_path(wp_url) else wp_url
+    if public_source_url:
+        is_inside_internal_dir = False
+        for internal_dir in (upload_media.root_dir, BILIBILI_AUDIO_DIR, YTDLP_AUDIO_DIR):
+            dir_resolved = internal_dir.resolve(strict=False)
+            try:
+                if Path(public_source_url).resolve(strict=False).is_relative_to(dir_resolved):
+                    is_inside_internal_dir = True
+                    break
+            except Exception:
+                if public_source_url.startswith(str(dir_resolved)):
+                    is_inside_internal_dir = True
+                    break
         if (
             active_track_id.startswith(("jellyfin:", "upload:"))
             or has_api_key_param(public_source_url)
-            or is_inside_uploads
+            or is_inside_internal_dir
+            or (active_track_id.startswith(("bilibili:", "ytdlp:")) and _is_local_cache_or_fs_path(public_source_url))
+            or ("bilibili_audio" in public_source_url.replace("\\", "/").lower() or "ytdlp_audio" in public_source_url.replace("\\", "/").lower())
         ):
             public_source_url = ""
         elif active_track_id.startswith("local:"):
             local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
-            try:
-                public_source_url = Path(public_source_url).resolve(strict=False).relative_to(local_root).as_posix()
-            except ValueError:
-                public_source_url = Path(public_source_url).name
+            public_source_url = _sanitize_local_source_url(public_source_url, local_root)
 
     return {
         "state": state,
@@ -3312,6 +3444,7 @@ async def voice_status() -> dict:
         "now_playing_album": now_playing_album,
         "artwork_url": artwork_url,
         "track_id": qid,
+        "source_track_id": active_track_id if qid is not None else "",
         "current_time": current_time_s,
         "duration": (duration_ms / 1000.0) if duration_ms > 0 else 0.0,
         "volume_percent": st.volume_percent,
@@ -3435,7 +3568,7 @@ async def voice_stop() -> dict:
         return {"ok": True, "action": "superseded"}
     pos_s = await _current_playback_elapsed_s()
     await _set_now_playing_queue_item(None)
-    await jellyfin.report_track_stop(position_s=pos_s)
+    _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
     await voice.stop()
     _cleanup_unreferenced_uploads()
     return {"ok": True}
@@ -3452,7 +3585,7 @@ async def voice_next() -> dict:
     if active_item_id and _repeat_mode == "none":
         removed_rank = await _remove_queue_item_internal(active_item_id)
     await _set_now_playing_queue_item(None)
-    await jellyfin.report_track_stop(position_s=pos_s)
+    _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
     await voice.skip()
     if not await _is_play_request_current(request_generation):
         return {"ok": True, "action": "superseded"}
@@ -3481,7 +3614,7 @@ async def voice_skip() -> dict:
         
         # Stop current playback
         await _set_now_playing_queue_item(None)
-        await jellyfin.report_track_stop(position_s=pos_s)
+        _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
         await voice.skip()
         if not await _is_play_request_current(request_generation):
             return {"ok": True, "action": "superseded"}
@@ -5085,7 +5218,7 @@ async def _handle_chat_command(
                         query_or_url,
                         allow_playlist=False,
                         max_playlist_items=1,
-                        max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                        max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                         allow_private=bool(settings.direct_url_allow_private),
                         cookies_file=cookies_path,
                         proxy=str(settings.ytdlp_proxy or ""),
@@ -5126,7 +5259,8 @@ async def _handle_chat_command(
                 await reply("用法: 直链|url <http(s)音频链接>（立即播放）；urladd <链接>（加入队列）。")
                 return
             try:
-                track = build_direct_url_track(
+                track = await asyncio.to_thread(
+                    build_direct_url_track,
                     raw_url,
                     allow_private=bool(settings.direct_url_allow_private),
                 )
@@ -5285,7 +5419,7 @@ async def _handle_chat_command(
                         resolved_pl.resolved_url,
                         allow_playlist=True,
                         max_playlist_items=int(settings.ytdlp_max_playlist_items or 50),
-                        max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                        max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                         allow_private=bool(settings.direct_url_allow_private),
                         cookies_file=_active_ytdlp_cookies_file(),
                         proxy=str(settings.ytdlp_proxy or ""),
@@ -5695,7 +5829,7 @@ async def _handle_chat_command(
                                     target_url,
                                     allow_playlist=True,
                                     max_playlist_items=int(settings.ytdlp_max_playlist_items or 50),
-                                    max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                                    max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                                     allow_private=bool(settings.direct_url_allow_private),
                                     cookies_file=_active_ytdlp_cookies_file(),
                                     proxy=str(settings.ytdlp_proxy or ""),
@@ -5758,7 +5892,7 @@ async def _handle_chat_command(
                                     target_url,
                                     allow_playlist=False,
                                     max_playlist_items=1,
-                                    max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                                    max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                                     allow_private=bool(settings.direct_url_allow_private),
                                     cookies_file=_active_ytdlp_cookies_file(),
                                     proxy=str(settings.ytdlp_proxy or ""),
@@ -5871,7 +6005,7 @@ async def _handle_playback_finished(source_url: str) -> None:
         return
     elapsed_s = _last_taken_elapsed_s
     _last_taken_elapsed_s = None
-    await jellyfin.report_track_stop(position_s=elapsed_s)
+    _fire_jellyfin_report(jellyfin.report_track_stop(position_s=elapsed_s))
     async with _playback_lock:
         has_pending_request = _pending_play_request_generation is not None
         has_recovery = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
@@ -6091,7 +6225,7 @@ async def _handle_playback_error(source_url: str) -> None:
         return
     elapsed_s = _last_taken_elapsed_s
     _last_taken_elapsed_s = None
-    await jellyfin.report_track_stop(position_s=elapsed_s)
+    _fire_jellyfin_report(jellyfin.report_track_stop(position_s=elapsed_s))
     request_generation = _play_request_generation
     removed_rank = await _delete_queue_item(item_id)
     try:
@@ -6206,6 +6340,7 @@ def _public_features_payload() -> dict[str, Any]:
         "upload_media_max_mb": int(settings.upload_media_max_mb or 200),
         "jellyfin_enabled": bool(jellyfin.enabled),
         "kugou_enabled": bool(settings.kugou_enabled),
+        "qqmusic_configured": bool(qqmusic.get_cookie()),
         "qqmusic_auto_renew_enabled": bool(settings.qqmusic_auto_renew_enabled),
     }
 
@@ -6928,9 +7063,9 @@ async def _resolve_ytdlp_playback_async(raw_source: str):
             resolve_ytdlp_playback,
             raw_source,
             cache_dir=YTDLP_AUDIO_DIR,
-            max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
-            cache_ttl_hours=int(settings.ytdlp_audio_cache_ttl_hours or 72),
-            cache_max_mb=int(settings.ytdlp_audio_cache_max_mb or 2048),
+            max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
+            cache_ttl_hours=_int_setting(settings.ytdlp_audio_cache_ttl_hours, 72),
+            cache_max_mb=_int_setting(settings.ytdlp_audio_cache_max_mb, 2048),
             allow_private=bool(settings.direct_url_allow_private),
             cookies_file=cookies_path,
             proxy=str(settings.ytdlp_proxy or ""),
@@ -6983,7 +7118,7 @@ async def sources_ytdlp_resolve(req: ResolveYtdlpRequest) -> dict:
             req.url,
             allow_playlist=req.allow_playlist,
             max_playlist_items=cap,
-            max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+            max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
             allow_private=bool(settings.direct_url_allow_private),
             cookies_file=_active_ytdlp_cookies_file(),
             proxy=str(settings.ytdlp_proxy or ""),
@@ -6996,7 +7131,11 @@ async def sources_ytdlp_resolve(req: ResolveYtdlpRequest) -> dict:
 @app.post("/queue/ytdlp")
 async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
     try:
-        clean_url = validate_http_url(req.url, allow_private=bool(settings.direct_url_allow_private))
+        clean_url = await asyncio.to_thread(
+            validate_http_url,
+            req.url,
+            allow_private=bool(settings.direct_url_allow_private),
+        )
         if req.allow_playlist or not req.title.strip():
             cap = int(req.limit or settings.ytdlp_max_playlist_items or 50)
             resolved = await asyncio.to_thread(
@@ -7004,7 +7143,7 @@ async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
                 clean_url,
                 allow_playlist=req.allow_playlist,
                 max_playlist_items=cap,
-                max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                 allow_private=bool(settings.direct_url_allow_private),
                 cookies_file=_active_ytdlp_cookies_file(),
                 proxy=str(settings.ytdlp_proxy or ""),
@@ -7054,7 +7193,8 @@ async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
 @app.post("/queue/url")
 async def add_queue_direct_url(req: AddDirectUrlQueueRequest) -> dict:
     try:
-        track = build_direct_url_track(
+        track = await asyncio.to_thread(
+            build_direct_url_track,
             req.url,
             title=req.title,
             artist=req.artist,
@@ -7135,12 +7275,22 @@ async def clear_queue(session: Session = Depends(get_session)) -> dict:
 
 
 @app.post("/queue")
-def add_queue(req: AddQueueRequest, session: Session = Depends(get_session)) -> dict:
+async def add_queue(req: AddQueueRequest, session: Session = Depends(get_session)) -> dict:
+    clean_source_url = (req.source_url or "").strip()
+    if clean_source_url:
+        try:
+            clean_source_url = await asyncio.to_thread(
+                validate_http_url,
+                clean_source_url,
+                allow_private=bool(settings.direct_url_allow_private),
+            )
+        except UniversalSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     item = QueueItem(
         track_id=req.track_id,
         title=req.title,
         artist=req.artist,
-        source_url=req.source_url,
+        source_url=clean_source_url,
     )
     session.add(item)
     session.commit()
@@ -7348,7 +7498,11 @@ async def _replay_history_item(
     if track_id.startswith("ytdlp:"):
         webpage_url, _ = split_ytdlp_source(str(hist_item.source_url or ""))
         try:
-            clean_url = validate_http_url(webpage_url, allow_private=bool(settings.direct_url_allow_private))
+            clean_url = await asyncio.to_thread(
+                validate_http_url,
+                webpage_url,
+                allow_private=bool(settings.direct_url_allow_private),
+            )
         except UniversalSourceError as exc:
             raise HTTPException(status_code=exc.status_code, detail=f"无法重播 yt-dlp 历史曲目: {exc}") from exc
         ids = await asyncio.to_thread(
@@ -7390,7 +7544,8 @@ async def _replay_history_item(
 
     if track_id.startswith("url:"):
         try:
-            track = build_direct_url_track(
+            track = await asyncio.to_thread(
+                build_direct_url_track,
                 str(hist_item.source_url or ""),
                 title=str(hist_item.title or ""),
                 artist=str(hist_item.artist or ""),
@@ -8750,40 +8905,94 @@ async def api_upload_media(
     fd, tmp_str = tempfile.mkstemp(prefix="tsbot_up_", dir=str(upload_media.root_dir))
     tmp_path = Path(tmp_str)
     written = 0
+    fp_lock = threading.Lock()
+    fp = os.fdopen(fd, "wb")
+    fp_closed = False
+
+    def _write_chunk(data: bytes) -> None:
+        with fp_lock:
+            if not fp.closed:
+                fp.write(data)
+
+    def _close_fp() -> None:
+        nonlocal fp_closed
+        with fp_lock:
+            if not fp_closed:
+                fp_closed = True
+                try:
+                    fp.close()
+                except OSError:
+                    pass
+
+    def _cleanup_tmp() -> None:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     try:
-        with os.fdopen(fd, "wb") as fp:
+        try:
             async for chunk in request.stream():
                 if not chunk:
                     continue
                 written += len(chunk)
                 if written > max_bytes:
                     raise UploadMediaError(f"文件超出大小限制（上限 {max_mb} MiB）", status_code=413)
-                await asyncio.to_thread(fp.write, chunk)
-        record = await asyncio.to_thread(
-            upload_media.save_file,
-            filename=raw_name,
-            temp_path=tmp_path,
-            max_bytes=max_bytes,
-            title=title,
-            active_track_ids=_active_queue_track_ids(),
+                await asyncio.to_thread(_write_chunk, chunk)
+        finally:
+            close_fut = asyncio.ensure_future(asyncio.to_thread(_close_fp))
+            try:
+                await asyncio.shield(close_fut)
+            except BaseException:
+                close_fut.add_done_callback(lambda _f: _cleanup_tmp())
+                raise
+
+        save_task = asyncio.ensure_future(
+            asyncio.to_thread(
+                upload_media.save_file,
+                filename=raw_name,
+                temp_path=tmp_path,
+                max_bytes=max_bytes,
+                title=title,
+                active_track_ids=_active_queue_track_ids(),
+            )
         )
+        try:
+            record = await asyncio.shield(save_task)
+        except BaseException:
+            def _cleanup_orphaned_record(done_fut: asyncio.Future) -> None:
+                if done_fut.cancelled():
+                    return
+                try:
+                    orphan = done_fut.result()
+                except BaseException:
+                    return
+                if isinstance(orphan, dict) and orphan.get("upload_id"):
+                    try:
+                        upload_media.delete_upload(str(orphan["upload_id"]))
+                    except Exception:
+                        pass
+
+            save_task.add_done_callback(_cleanup_orphaned_record)
+            raise
     except UploadMediaError as exc:
-        tmp_path.unlink(missing_ok=True)
+        _cleanup_tmp()
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except HTTPException:
-        tmp_path.unlink(missing_ok=True)
+        _cleanup_tmp()
         raise
     except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
+        _cleanup_tmp()
         raise HTTPException(status_code=500, detail=f"上传处理失败: {exc}") from exc
     except BaseException:
-        tmp_path.unlink(missing_ok=True)
+        _cleanup_tmp()
         raise
 
     norm_action = (action or "queue").strip().lower()
     if norm_action not in {"play", "next", "queue"}:
         norm_action = "queue"
 
+    queued = False
     session = new_session()
     try:
         row = QueueItem(
@@ -8797,12 +9006,20 @@ async def api_upload_media(
         )
         session.add(row)
         session.commit()
+        queued = True
         session.refresh(row)
         qid = int(row.id)
         if norm_action == "next":
             async with _playback_lock:
                 cur_id = _current_queue_item_id
             move_item_next(session, qid, current_item_id=cur_id)
+    except BaseException:
+        if not queued and isinstance(record, dict) and record.get("upload_id"):
+            try:
+                upload_media.delete_upload(str(record["upload_id"]))
+            except Exception:
+                pass
+        raise
     finally:
         session.close()
 
@@ -8923,7 +9140,7 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
                     target_url,
                     allow_playlist=False,
                     max_playlist_items=1,
-                    max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                    max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                     allow_private=bool(settings.direct_url_allow_private),
                     cookies_file=_active_ytdlp_cookies_file(),
                     proxy=str(settings.ytdlp_proxy or ""),
@@ -8983,7 +9200,7 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
                     resolved.resolved_url,
                     allow_playlist=True,
                     max_playlist_items=int(settings.ytdlp_max_playlist_items or 50),
-                    max_duration_minutes=int(settings.ytdlp_max_duration_minutes or 180),
+                    max_duration_minutes=_int_setting(settings.ytdlp_max_duration_minutes, 180),
                     allow_private=bool(settings.direct_url_allow_private),
                     cookies_file=_active_ytdlp_cookies_file(),
                     proxy=str(settings.ytdlp_proxy or ""),

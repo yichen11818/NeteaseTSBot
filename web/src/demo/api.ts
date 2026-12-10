@@ -392,6 +392,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     jellyfin_enabled: false,
     kugou_enabled: true,
     qqmusic_auto_renew_enabled: true,
+    qqmusic_configured: true,
   }
 
   if (method === 'GET' && route === '/auth/status') result = auth

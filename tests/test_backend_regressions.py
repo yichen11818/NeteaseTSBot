@@ -454,7 +454,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         self.sessions = sessionmaker(bind=engine)
         with self.sessions() as session:
             session.add_all(
-                QueueItem(id=i, track_id=f"test:{i}", title=f"Track {i}", source_url=f"source:{i}")
+                QueueItem(id=i, track_id=f"test:{i}", title=f"Track {i}", source_url=f"https://93.184.216.34/source/{i}.mp3")
                 for i in [10, 20, 30]
             )
             session.commit()
@@ -499,7 +499,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
                 await main.voice_next()
                 self.assertEqual(20, main._current_queue_item_id)
                 self.assertEqual([10, 20, 30], self._queue_ids())
-                await main._handle_playback_finished("source:20")
+                await main._handle_playback_finished("https://93.184.216.34/source/20.mp3")
                 self.assertEqual(20 if mode == "one" else 30, main._current_queue_item_id)
                 await main.voice_previous()
                 self.assertEqual(10 if mode == "one" else 20, main._current_queue_item_id)
@@ -528,8 +528,8 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         self._shuffle([30, 10, 20])
         main._repeat_mode = "all"
         main._current_shuffle_index = 0
-        await main._set_now_playing_queue_item(10, "source:10")
-        await main._handle_playback_finished("source:10")
+        await main._set_now_playing_queue_item(10, "https://93.184.216.34/source/10.mp3")
+        await main._handle_playback_finished("https://93.184.216.34/source/10.mp3")
         self.assertEqual(20, main._current_queue_item_id)
 
     async def test_shuffled_next_includes_tracks_added_after_shuffle_was_enabled(self) -> None:
@@ -544,7 +544,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         await main._play_queue_item_internal(10, requested_by="test")
         with self.sessions() as session:
             main.delete_queue_item(10, session=session)
-        await main._handle_playback_finished("source:10")
+        await main._handle_playback_finished("https://93.184.216.34/source/10.mp3")
         self.assertEqual(20, main._current_queue_item_id)
 
     async def test_skip_deletes_even_in_repeat_all_and_advances_from_removed_item(self) -> None:
@@ -584,7 +584,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         async def resolve(**kwargs):
             resolving.set()
             await release.wait()
-            return ("source:20", False, "", 1000, "artist", "album", "artwork")
+            return ("https://93.184.216.34/source/20.mp3", False, "", 1000, "artist", "album", "artwork")
 
         with (
             patch.object(main, "_get_admin_cookie", return_value="test-cookie"),
@@ -593,7 +593,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(main._play_queue_item_internal(20, requested_by="manual"))
             try:
                 await asyncio.wait_for(resolving.wait(), timeout=2)
-                completion = asyncio.create_task(main._handle_playback_finished("source:10"))
+                completion = asyncio.create_task(main._handle_playback_finished("https://93.184.216.34/source/10.mp3"))
                 await asyncio.sleep(0)
             finally:
                 release.set()
@@ -636,7 +636,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         async def resolve(**kwargs):
             resolving.set()
             await release.wait()
-            return ("source:10", False, "", 1000, "artist", "album", "artwork")
+            return ("https://93.184.216.34/source/10.mp3", False, "", 1000, "artist", "album", "artwork")
 
         with (
             patch.object(main, "_get_admin_cookie", return_value="test-cookie"),
@@ -700,7 +700,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(main._current_queue_item_id)
         else:
             self.play.assert_awaited_once()
-            self.assertEqual("source:20", self.play.call_args.kwargs["source_url"])
+            self.assertEqual("https://93.184.216.34/source/20.mp3", self.play.call_args.kwargs["source_url"])
             self.assertEqual(20, main._current_queue_item_id)
         self.assertEqual([10, 20, 30], self._queue_ids())
         self.assertIsNone(main._pending_play_request_generation)
@@ -798,7 +798,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         main._repeat_mode = "one"
         await main._play_queue_item_internal(10, requested_by="test")
         for _ in range(3):
-            await main._handle_playback_finished("source:10")
+            await main._handle_playback_finished("https://93.184.216.34/source/10.mp3")
             self.assertEqual(10, main._current_queue_item_id)
             self.assertEqual([10, 20, 30], self._queue_ids())
 
@@ -808,7 +808,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         self._make_netease_item(10)
         with self._source_patches():
             main._resolve_netease_playback_payload.side_effect = HTTPException(status_code=404, detail="removed")
-            await main._handle_playback_finished("source:10")
+            await main._handle_playback_finished("https://93.184.216.34/source/10.mp3")
         self.assertEqual(20, main._current_queue_item_id)
         self.assertEqual([20, 30], self._queue_ids())
 
@@ -864,20 +864,20 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
         main._repeat_mode = "all"
         await main._play_queue_item_internal(20, requested_by="test")
         await main.voice_repeat(main.RepeatRequest(mode="none"))
-        await main._handle_playback_finished("source:20")
+        await main._handle_playback_finished("https://93.184.216.34/source/20.mp3")
         self.assertEqual(30, main._current_queue_item_id)
         self.assertEqual([10, 30], self._queue_ids())
 
     async def test_stale_finished_event_does_not_advance_new_track(self) -> None:
         await main._play_queue_item_internal(20, requested_by="test")
-        await main._handle_playback_finished("source:10")
+        await main._handle_playback_finished("https://93.184.216.34/source/10.mp3")
         self.assertEqual(20, main._current_queue_item_id)
         self.assertEqual(1, self.play.await_count)
 
     async def test_playback_error_advances_from_failed_item_in_repeat_one(self) -> None:
         main._repeat_mode = "one"
         await main._play_queue_item_internal(20, requested_by="test")
-        await main._handle_playback_error("source:20")
+        await main._handle_playback_error("https://93.184.216.34/source/20.mp3")
         self.assertEqual(30, main._current_queue_item_id)
         self.assertEqual([10, 30], self._queue_ids())
 
@@ -896,7 +896,7 @@ class PlaybackControlsTests(unittest.IsolatedAsyncioTestCase):
             await main._set_now_playing_queue_item(None)
 
         with patch.object(main.voice, "send_notice", AsyncMock(side_effect=stop_during_notice)):
-            await main._handle_playback_error("source:10")
+            await main._handle_playback_error("https://93.184.216.34/source/10.mp3")
         self.assertIsNone(main._current_queue_item_id)
         self.assertEqual(1, self.play.await_count)
 

@@ -232,6 +232,7 @@ class JellyfinClient:
         self._device_id = str(uuid.uuid4())
         self._auth_lock = asyncio.Lock()
         self._login_lock = self._auth_lock
+        self._report_lock = asyncio.Lock()
         self._current_session: dict[str, Any] | None = None
 
     def configure(self, cfg: JellyfinConfig) -> None:
@@ -607,44 +608,47 @@ class JellyfinClient:
             logger.debug("Jellyfin playback report skipped (%s): %s", path, type(exc).__name__)
 
     async def report_track_start(self, item_id: str, *, prev_position_s: float | None = None) -> None:
-        if self._current_session is not None:
-            prev = self._current_session
-            prev_pos = prev["last_pos_s"] if prev_position_s is None else max(0.0, float(prev_position_s))
+        async with self._report_lock:
+            if self._current_session is not None:
+                prev = self._current_session
+                self._current_session = None
+                prev_pos = prev["last_pos_s"] if prev_position_s is None else max(0.0, float(prev_position_s))
+                await self._report_safe(
+                    "/Sessions/Playing/Stopped",
+                    {
+                        "ItemId": prev["item_id"],
+                        "PlaySessionId": prev["session_id"],
+                        "PositionTicks": int(round(prev_pos * TICKS_PER_SECOND)),
+                    },
+                )
+            clean_id = str(item_id or "").strip()
+            if not _JELLYFIN_ID_RE.fullmatch(clean_id):
+                self._current_session = None
+                return
+            session_id = str(uuid.uuid4())
+            self._current_session = {"item_id": clean_id, "session_id": session_id, "last_pos_s": 0.0}
+            await self._report_safe(
+                "/Sessions/Playing",
+                {
+                    "ItemId": clean_id,
+                    "PlaySessionId": session_id,
+                    "PositionTicks": 0,
+                    "CanSeek": True,
+                },
+            )
+
+    async def report_track_stop(self, *, position_s: float | None = None) -> None:
+        async with self._report_lock:
+            if self._current_session is None:
+                return
+            cur = self._current_session
+            self._current_session = None
+            pos = cur["last_pos_s"] if position_s is None else max(0.0, float(position_s))
             await self._report_safe(
                 "/Sessions/Playing/Stopped",
                 {
-                    "ItemId": prev["item_id"],
-                    "PlaySessionId": prev["session_id"],
-                    "PositionTicks": int(round(prev_pos * TICKS_PER_SECOND)),
+                    "ItemId": cur["item_id"],
+                    "PlaySessionId": cur["session_id"],
+                    "PositionTicks": int(round(pos * TICKS_PER_SECOND)),
                 },
             )
-        clean_id = str(item_id or "").strip()
-        if not _JELLYFIN_ID_RE.fullmatch(clean_id):
-            self._current_session = None
-            return
-        session_id = str(uuid.uuid4())
-        self._current_session = {"item_id": clean_id, "session_id": session_id, "last_pos_s": 0.0}
-        await self._report_safe(
-            "/Sessions/Playing",
-            {
-                "ItemId": clean_id,
-                "PlaySessionId": session_id,
-                "PositionTicks": 0,
-                "CanSeek": True,
-            },
-        )
-
-    async def report_track_stop(self, *, position_s: float | None = None) -> None:
-        if self._current_session is None:
-            return
-        cur = self._current_session
-        self._current_session = None
-        pos = cur["last_pos_s"] if position_s is None else max(0.0, float(position_s))
-        await self._report_safe(
-            "/Sessions/Playing/Stopped",
-            {
-                "ItemId": cur["item_id"],
-                "PlaySessionId": cur["session_id"],
-                "PositionTicks": int(round(pos * TICKS_PER_SECOND)),
-            },
-        )

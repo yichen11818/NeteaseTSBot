@@ -150,7 +150,7 @@ def _request(path: str, params: dict[str, object], *, cookie: str | None = None)
     if cookie:
         cookies.update(
             {
-                key: value
+                key.strip(): value.strip()
                 for key, value in (item.split("=", 1) for item in cookie.split(";") if "=" in item)
                 if key.strip()
             }

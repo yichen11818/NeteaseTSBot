@@ -1,20 +1,77 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .jellyfin import has_api_key_param
 from .models import QueueItem, SavedQueue, beijing_now
 from .queue_order import ordered_queue_items
+from .universal_sources import resolve_local_root, split_ytdlp_source
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _is_abs_or_rooted_path(raw: str) -> bool:
+    s = (raw or "").strip()
+    if not s:
+        return False
+    if s.startswith(("/", "\\")):
+        return True
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return True
+    return Path(s).is_absolute()
+
+
+def _is_local_cache_path(raw: str) -> bool:
+    s = (raw or "").strip()
+    if not s:
+        return False
+    low = s.replace("\\", "/").lower()
+    if low.startswith(("http://", "https://")):
+        return False
+    if _is_abs_or_rooted_path(s):
+        return True
+    return "bilibili_audio" in low or "ytdlp_audio" in low or "temp_media" in low
+
+
+def _sanitize_local_rel_path(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if not _is_abs_or_rooted_path(s):
+        parts = [p for p in s.replace("\\", "/").split("/") if p and p != "."]
+        if not parts or any(p == ".." for p in parts):
+            return ""
+        return "/".join(parts)
+    local_root = resolve_local_root(settings.local_music_dir, _REPO_ROOT)
+    try:
+        return Path(s).resolve(strict=False).relative_to(local_root).as_posix()
+    except ValueError:
+        return ""
 
 
 def _sanitize_saved_source_url(track_id: str, source_url: str) -> str:
     tid = str(track_id or "").strip()
     url = str(source_url or "").strip()
     if tid.startswith("jellyfin:") or tid.startswith("upload:") or has_api_key_param(url):
+        return ""
+    if tid.startswith("ytdlp:") or url.startswith("ytdlp-ref|"):
+        webpage_url, _ = split_ytdlp_source(url)
+        if not webpage_url or _is_local_cache_path(webpage_url):
+            return ""
+        return webpage_url
+    if tid.startswith("bilibili:"):
+        if _is_local_cache_path(url):
+            return ""
+        return url
+    if tid.startswith("local:"):
+        return _sanitize_local_rel_path(url)
+    if _is_local_cache_path(url):
         return ""
     return url
 

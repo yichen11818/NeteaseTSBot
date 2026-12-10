@@ -15,7 +15,7 @@ This directory provides ready-to-use deployment packages and submission manifest
 Copy `deploy/appstores/1panel/tsbot` into your 1Panel host's local app store directory (typically `/opt/1panel/resource/apps/local/tsbot`), then click **App Store → Update App List** in 1Panel.
 
 ### CasaOS / ZimaOS (Custom Install → Import)
-Open **App Store → Custom Install → Import**, upload or paste [casaos/tsbot/docker-compose.yml](casaos/tsbot/docker-compose.yml), and replace `TSBOT_COOKIE_KEY` with a strong random secret before installing.
+Open **App Store → Custom Install → Import**, upload or paste [casaos/tsbot/docker-compose.yml](casaos/tsbot/docker-compose.yml), and install directly — leave `TSBOT_COOKIE_KEY` empty to auto-generate and persist a random secret in `/app/data/.cookie_key` on first launch (or set your own secret).
 
 ### 飞牛 fnOS / 绿联 UGOS Pro / 群晖 Container Manager / Portainer
 Create a new Compose project / stack, paste [nas/docker-compose.nas.yml](nas/docker-compose.nas.yml), replace `TSBOT_COOKIE_KEY`, and deploy. Retrieve the one-time `admin` password from `./logs/initial-admin-password.txt`.

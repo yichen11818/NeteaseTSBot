@@ -17,8 +17,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend import main
+from backend import bilibili_collections, main
 from backend.auth import SESSION_COOKIE, create_session
+from backend.bilibili_cache import prune_audio_cache
 from backend.db import Base
 from backend.jellyfin import (
     JellyfinClient,
@@ -31,7 +32,7 @@ from backend.jellyfin import (
     validate_jellyfin_tag,
 )
 from backend.kugou import KugouClient, KugouError, map_kugou_playlist, map_kugou_song
-from backend.models import AdminCredential, HistoryItem, QueueItem, Secret
+from backend.models import AdminCredential, HistoryItem, QueueItem, Secret, beijing_now
 from backend.qqmusic_session import QQCredential, QQManagedSession
 from backend.runtime_config import _voice_env, initialize_runtime_settings, update_settings
 from backend.saved_queues import extract_saved_queue_items, save_current_queue
@@ -42,6 +43,7 @@ from backend.song_ref import (
     resolve_share_short_link,
     resolve_share_text,
 )
+from backend.universal_sources import UniversalSourceError, validate_http_url
 from backend.upload_media import MediaProbe, UploadMediaError, UploadMediaManager, parse_ffmpeg_probe
 from backend.voice_client import VoiceStatus
 from scripts.multi_server_config import Deployment, Server
@@ -889,6 +891,8 @@ class PlaybackLifecycleHistoryAndChatTests(unittest.IsolatedAsyncioTestCase):
             await main._set_now_playing_queue_item(qid, "http://jf/Audio/jf1/stream", track_id="jellyfin:jf1", duration_ms=200000)
             main._play_started_at = time.monotonic() - 45.0
             await main.voice_next()
+            if main._jellyfin_report_tasks:
+                await asyncio.gather(*list(main._jellyfin_report_tasks))
             report_stop.assert_awaited_once()
             pos_arg = report_stop.await_args.kwargs["position_s"]
             self.assertIsNotNone(pos_arg)
@@ -898,8 +902,458 @@ class PlaybackLifecycleHistoryAndChatTests(unittest.IsolatedAsyncioTestCase):
             await main._set_now_playing_queue_item(qid, "http://jf/Audio/jf1/stream", track_id="jellyfin:jf1", duration_ms=200000)
             main._play_started_at = time.monotonic() - 30.0
             await main.voice_stop()
+            if main._jellyfin_report_tasks:
+                await asyncio.gather(*list(main._jellyfin_report_tasks))
             report_stop.assert_awaited_once()
             self.assertGreaterEqual(report_stop.await_args.kwargs["position_s"], 25.0)
+
+
+class SecondPassHardeningAndBugfixesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_post_queue_and_fallback_playback_reject_ssrf_and_local_paths(self) -> None:
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+
+        def _override_session():
+            db = sessions()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        main.app.dependency_overrides[main.get_session] = _override_session
+        self.addCleanup(main.app.dependency_overrides.clear)
+
+        bad_urls = [
+            "file:///etc/passwd",
+            "/etc/passwd",
+            "C:\\Windows\\System32\\drivers\\etc\\hosts",
+            "http://127.0.0.1:8009/health",
+            "http://localhost:8009/health",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/internal.mp3",
+        ]
+        with (
+            patch.object(main, "new_session", sessions),
+            patch.object(main.settings, "direct_url_allow_private", False),
+            patch("backend.universal_sources.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
+        ):
+            client = TestClient(main.app)
+            self.addCleanup(client.close)
+            for bad in bad_urls:
+                with self.subTest(bad=bad):
+                    r = client.post(
+                        "/queue",
+                        json={"track_id": "custom:1", "title": "Evil", "artist": "X", "source_url": bad},
+                    )
+                    self.assertEqual(r.status_code, 400)
+
+            r_ok = client.post(
+                "/queue",
+                json={"track_id": "custom:ok", "title": "Ok", "artist": "A", "source_url": "https://example.com/a.mp3"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+            r_empty = client.post(
+                "/queue",
+                json={"track_id": "netease:123", "title": "Empty", "artist": "A", "source_url": ""},
+            )
+            self.assertEqual(r_empty.status_code, 200)
+
+            # Even if a raw QueueItem row with an unknown prefix and unsafe path exists in DB,
+            # _play_queue_item_internal's else fallback must reject it before voice.play().
+            play_mock = AsyncMock()
+            with patch.object(main.voice, "play", play_mock):
+                for bad in ("/etc/passwd", "file:///etc/passwd", "http://127.0.0.1:8009/health"):
+                    with self.subTest(db_bad=bad):
+                        with sessions() as session:
+                            q = QueueItem(track_id="raw:evil", title="Evil", artist="X", source_url=bad)
+                            session.add(q)
+                            session.commit()
+                            qid = int(q.id)
+                        with self.assertRaises(HTTPException) as ctx:
+                            await main._play_queue_item_internal(qid, requested_by="test")
+                        self.assertIn(ctx.exception.status_code, (400, 403))
+                play_mock.assert_not_awaited()
+
+    async def test_auto_pause_upgrade_and_stale_voice_status_race_and_idle_clock(self) -> None:
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+        with sessions() as session:
+            q1 = QueueItem(track_id="netease:1", title="S1", artist="A", source_url="")
+            q2 = QueueItem(track_id="netease:2", title="S2", artist="A", source_url="")
+            session.add_all([q1, q2])
+            session.commit()
+            qid1, qid2 = int(q1.id), int(q2.id)
+
+        with (
+            patch.object(main, "new_session", sessions),
+            patch.object(main, "_schedule_ts_description_update", lambda: None),
+        ):
+            # 1) _mark_playback_paused(auto=True) upgrades _auto_paused_by_voice even when already paused
+            await main._set_now_playing_queue_item(qid1, "https://example.com/1.mp3", track_id="netease:1", duration_ms=180000)
+            await main._mark_playback_paused(auto=False)
+            first_paused_at = main._paused_at
+            self.assertIsNotNone(first_paused_at)
+            self.assertFalse(main._auto_paused_by_voice)
+
+            await main._mark_playback_paused(auto=True)
+            self.assertTrue(main._auto_paused_by_voice)
+            self.assertEqual(main._paused_at, first_paused_at)
+
+            # 2) voice_status clearing _paused_at on STATE_IDLE must accumulate paused duration (no time jump)
+            now = time.monotonic()
+            main._play_started_at = now - 120.0
+            main._paused_at = now - 100.0
+            main._paused_total_s = 0.0
+            idle_st = VoiceStatus(state="STATE_IDLE", now_playing_title="", now_playing_source_url="", volume_percent=100, teamspeak_connected=True)
+            with patch.object(main.voice, "get_status", AsyncMock(return_value=idle_st)):
+                st_out = await main.voice_status()
+            self.assertIsNone(main._paused_at)
+            self.assertFalse(main._auto_paused_by_voice)
+            self.assertAlmostEqual(st_out["current_time"], 20.0, delta=2.0)
+
+            # 3) Stale voice.get_status() returning STATE_PAUSED for qid1 after switching to qid2 must NOT pause qid2
+            await main._set_now_playing_queue_item(qid1, "https://example.com/1.mp3", track_id="netease:1", duration_ms=180000)
+
+            async def slow_stale_status():
+                await main._begin_play_request(qid2)
+                await main._set_now_playing_queue_item(qid2, "https://example.com/2.mp3", track_id="netease:2", duration_ms=180000)
+                return VoiceStatus(state="STATE_PAUSED", now_playing_title="S1", now_playing_source_url="https://example.com/1.mp3", volume_percent=100, teamspeak_connected=True)
+
+            with patch.object(main.voice, "get_status", AsyncMock(side_effect=slow_stale_status)):
+                await main.voice_status()
+            self.assertEqual(main._current_queue_item_id, qid2)
+            self.assertIsNone(main._paused_at)
+            await main._set_now_playing_queue_item(None)
+
+    async def test_active_queue_track_ids_protects_currently_playing_upload_and_cancel_cleans_orphan(self) -> None:
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+
+        def _override_session():
+            db = sessions()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        main.app.dependency_overrides[main.get_session] = _override_session
+        self.addCleanup(main.app.dependency_overrides.clear)
+
+        with tempfile.TemporaryDirectory() as td:
+            mgr = UploadMediaManager(root_dir=Path(td))
+            valid_probe = parse_ffmpeg_probe(
+                "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:10.00\n  Stream #0:0: Audio: mp3\n"
+            )
+            with (
+                patch.object(main, "new_session", sessions),
+                patch.object(main, "upload_media", mgr),
+                patch.object(main.settings, "upload_media_enabled", True),
+                patch.object(main.settings, "upload_media_max_mb", 5),
+                patch.object(main, "_schedule_ts_description_update", lambda: None),
+                patch.object(main, "_auto_start_if_idle", AsyncMock(return_value=False)),
+                patch("backend.upload_media.probe_media_file", return_value=valid_probe),
+            ):
+                client = TestClient(main.app)
+                self.addCleanup(client.close)
+                r_up = client.post("/upload/media?filename=playing.mp3", content=b"ID3" + b"\x00" * 64)
+                self.assertEqual(r_up.status_code, 200)
+                qid = r_up.json()["id"]
+                uid = r_up.json()["upload"]["upload_id"]
+                tid = r_up.json()["upload"]["track_id"]
+                rec = mgr.get_record(uid)
+                self.assertIsNotNone(rec)
+                uploaded_file = Path(rec["file_path"])
+
+                # Mark as currently playing
+                await main._set_now_playing_queue_item(qid, str(uploaded_file), track_id=tid, duration_ms=10000)
+                self.assertIn(tid, main._active_queue_track_ids())
+
+                # Deleting from queue while playing must NOT delete the disk file
+                r_rm = client.delete(f"/queue/{qid}")
+                self.assertEqual(r_rm.status_code, 200)
+                self.assertTrue(uploaded_file.is_file())
+
+                # Deleting upload directly while playing must be rejected with 409
+                r_del = client.delete(f"/upload/media/{uid}")
+                self.assertEqual(r_del.status_code, 409)
+                self.assertTrue(uploaded_file.is_file())
+
+                await main._set_now_playing_queue_item(None)
+
+                # Cancelling api_upload_media while save_file is running must clean up the orphaned record
+                started = threading.Event()
+                release = threading.Event()
+                orig_save = mgr.save_file
+
+                def slow_save_file(**kwargs):
+                    started.set()
+                    release.wait(timeout=5.0)
+                    return orig_save(**kwargs)
+
+                class FakeRequest:
+                    headers: dict[str, str] = {}
+
+                    async def stream(self):
+                        yield b"ID3" + b"\x00" * 64
+
+                with patch.object(mgr, "save_file", side_effect=slow_save_file):
+                    task = asyncio.create_task(
+                        main.api_upload_media(FakeRequest(), filename="cancel_me.mp3", action="queue")  # type: ignore[arg-type]
+                    )
+                    await asyncio.to_thread(started.wait, 5.0)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    release.set()
+                    # Give threadpool + done_callback a moment to complete and delete orphan
+                    for _ in range(50):
+                        await asyncio.sleep(0.02)
+                        if not any(it["original_name"] == "cancel_me.mp3" for it in mgr.list_items()):
+                            break
+                    self.assertFalse(any(it["original_name"] == "cancel_me.mp3" for it in mgr.list_items()))
+
+    async def test_features_qqmusic_configured_and_voice_status_source_track_id(self) -> None:
+        with patch.object(main.qqmusic, "get_cookie", return_value=""):
+            self.assertFalse(main._public_features_payload()["qqmusic_configured"])
+        with patch.object(main.qqmusic, "get_cookie", return_value="uin=12345; qm_keyst=secret"):
+            payload = main._public_features_payload()
+            self.assertTrue(payload["qqmusic_configured"])
+            self.assertNotIn("12345", str(payload))
+            self.assertNotIn("secret", str(payload))
+
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+        with (
+            patch.object(main, "new_session", sessions),
+            patch.object(main, "_schedule_ts_description_update", lambda: None),
+        ):
+            await main._set_now_playing_queue_item(7, "https://example.com/x.mp3", track_id="kugou:abc|1|2", duration_ms=100000)
+            st = VoiceStatus(state="STATE_PLAYING", now_playing_title="X", now_playing_source_url="https://example.com/x.mp3", volume_percent=100, teamspeak_connected=True)
+            with patch.object(main.voice, "get_status", AsyncMock(return_value=st)):
+                out = await main.voice_status()
+            self.assertEqual(out["track_id"], 7)
+            self.assertEqual(out["source_track_id"], "kugou:abc|1|2")
+            await main._set_now_playing_queue_item(None)
+            with patch.object(main.voice, "get_status", AsyncMock(return_value=st)):
+                idle_out = await main.voice_status()
+            self.assertEqual(idle_out["source_track_id"], "")
+
+    async def test_local_relative_path_preserved_and_cache_paths_redacted(self) -> None:
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+        with tempfile.TemporaryDirectory() as td:
+            music_root = Path(td) / "music"
+            (music_root / "OST").mkdir(parents=True)
+            abs_song = music_root / "OST" / "01 - Summer.flac"
+            abs_song.write_bytes(b"fLaC")
+
+            with (
+                patch.object(main, "new_session", sessions),
+                patch.object(main.settings, "local_music_dir", str(music_root)),
+                patch.object(main, "_schedule_ts_description_update", lambda: None),
+            ):
+                # Relative local: paths must preserve subdirectory in queue & history serializers
+                now_dt = beijing_now()
+                q_local_rel = QueueItem(id=1, track_id="local:abc", title="Summer", artist="Joe", source_url="OST/01 - Summer.flac")
+                h_local_rel = HistoryItem(id=1, track_id="local:abc", title="Summer", artist="Joe", source_url="OST/01 - Summer.flac", requested_by="web", played_at=now_dt)
+                self.assertEqual(main._serialize_queue_item(q_local_rel)["source_url"], "OST/01 - Summer.flac")
+                self.assertEqual(main._serialize_history_item(h_local_rel)["source_url"], "OST/01 - Summer.flac")
+
+                # Absolute local: path inside music_root resolves to relative POSIX path
+                q_local_abs = QueueItem(id=2, track_id="local:abc", title="Summer", artist="Joe", source_url=str(abs_song))
+                self.assertEqual(main._serialize_queue_item(q_local_abs)["source_url"], "OST/01 - Summer.flac")
+
+                # Bilibili & yt-dlp host cache paths must be redacted in queue, history, voice_status, and saved_queues
+                q_bili = QueueItem(id=3, track_id="bilibili:BV1xx411c7mD", title="Bili", artist="UP", source_url="/app/tmp/bilibili_audio/BV1xx411c7mD.m4a")
+                h_bili = HistoryItem(id=2, track_id="bilibili:BV1xx411c7mD", title="Bili", artist="UP", source_url="/app/tmp/bilibili_audio/BV1xx411c7mD.m4a", requested_by="web", played_at=now_dt)
+                self.assertEqual(main._serialize_queue_item(q_bili)["source_url"], "")
+                self.assertEqual(main._serialize_history_item(h_bili)["source_url"], "")
+
+                q_yt = QueueItem(id=4, track_id="ytdlp:deadbeef", title="YT", artist="Ch", source_url="ytdlp-ref|https://youtu.be/dQw4w9WgXcQ|/app/tmp/ytdlp_audio/deadbeef.webm")
+                h_yt = HistoryItem(id=3, track_id="ytdlp:deadbeef", title="YT", artist="Ch", source_url="/app/tmp/ytdlp_audio/deadbeef.webm", requested_by="web", played_at=now_dt)
+                self.assertEqual(main._serialize_queue_item(q_yt)["source_url"], "https://youtu.be/dQw4w9WgXcQ")
+                self.assertNotIn("ytdlp_audio", str(main._serialize_queue_item(q_yt)))
+                self.assertEqual(main._serialize_history_item(h_yt)["source_url"], "")
+
+                # voice_status redacts bilibili_audio / ytdlp_audio host paths
+                await main._set_now_playing_queue_item(3, "/app/tmp/bilibili_audio/BV1xx411c7mD.m4a", track_id="bilibili:BV1xx411c7mD", duration_ms=60000)
+                st_bili = VoiceStatus(state="STATE_PLAYING", now_playing_title="Bili", now_playing_source_url="/app/tmp/bilibili_audio/BV1xx411c7mD.m4a", volume_percent=100, teamspeak_connected=True)
+                with patch.object(main.voice, "get_status", AsyncMock(return_value=st_bili)):
+                    out_bili = await main.voice_status()
+                self.assertEqual(out_bili["now_playing_source_url"], "")
+                await main._set_now_playing_queue_item(None)
+
+                # saved_queues redacts bilibili/ytdlp cache paths and stores relative path for local:
+                with sessions() as session:
+                    session.add_all([
+                        QueueItem(track_id="bilibili:BV1xx411c7mD", title="Bili", artist="UP", source_url="/app/tmp/bilibili_audio/BV1xx411c7mD.m4a"),
+                        QueueItem(track_id="ytdlp:deadbeef", title="YT", artist="Ch", source_url="ytdlp-ref|https://youtu.be/dQw4w9WgXcQ|/app/tmp/ytdlp_audio/deadbeef.webm"),
+                        QueueItem(track_id="local:abc", title="Summer", artist="Joe", source_url=str(abs_song)),
+                    ])
+                    session.commit()
+                    saved = save_current_queue(session, name="redaction-check")
+                    by_tid = {it["track_id"]: it["source_url"] for it in saved["items"]}
+                    self.assertEqual(by_tid["bilibili:BV1xx411c7mD"], "")
+                    self.assertEqual(by_tid["ytdlp:deadbeef"], "https://youtu.be/dQw4w9WgXcQ")
+                    self.assertEqual(by_tid["local:abc"], "OST/01 - Summer.flac")
+
+    async def test_jellyfin_report_lock_serialization_and_non_blocking_controls(self) -> None:
+        client = JellyfinClient()
+        client.configure(JellyfinConfig(enabled=True, server_url="http://jf.example:8096", api_key="k", user_id="u"))
+        events: list[str] = []
+
+        async def fake_request(method: str, path: str, *, params=None, json_body=None, retried=False):
+            events.append(f"begin:{path}:{json_body.get('ItemId')}")
+            await asyncio.sleep(0.02)
+            events.append(f"end:{path}:{json_body.get('ItemId')}")
+            return None
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            t1 = asyncio.create_task(client.report_track_start("itemA"))
+            await asyncio.sleep(0.005)
+            t2 = asyncio.create_task(client.report_track_stop(position_s=12.0))
+            await asyncio.gather(t1, t2)
+
+        # Start must fully complete before Stop begins (strictly serialized by _report_lock)
+        self.assertEqual(
+            events,
+            [
+                "begin:/Sessions/Playing:itemA",
+                "end:/Sessions/Playing:itemA",
+                "begin:/Sessions/Playing/Stopped:itemA",
+                "end:/Sessions/Playing/Stopped:itemA",
+            ],
+        )
+
+        # Slow/hanging Jellyfin report_track_stop must NOT block voice_stop / voice_next / voice_skip
+        block_ev = asyncio.Event()
+
+        async def hanging_stop(**kwargs):
+            await block_ev.wait()
+
+        engine, sessions = _make_memory_sessions()
+        self.addCleanup(engine.dispose)
+        with sessions() as session:
+            q = QueueItem(track_id="jellyfin:jf9", title="JF9", artist="A", source_url="")
+            session.add(q)
+            session.commit()
+            qid = int(q.id)
+
+        with (
+            patch.object(main, "new_session", sessions),
+            patch.object(main.jellyfin, "report_track_stop", side_effect=hanging_stop),
+            patch.object(main.voice, "stop", AsyncMock()),
+            patch.object(main.voice, "skip", AsyncMock()),
+            patch.object(main, "_continue_auto_play", AsyncMock()),
+            patch.object(main, "_schedule_ts_description_update", lambda: None),
+        ):
+            await main._set_now_playing_queue_item(qid, "http://jf/stream", track_id="jellyfin:jf9", duration_ms=100000)
+            t0 = time.monotonic()
+            await asyncio.wait_for(main.voice_stop(), timeout=0.5)
+            self.assertLess(time.monotonic() - t0, 0.5)
+
+            await main._set_now_playing_queue_item(qid, "http://jf/stream", track_id="jellyfin:jf9", duration_ms=100000)
+            await asyncio.wait_for(main.voice_next(), timeout=0.5)
+
+            await main._set_now_playing_queue_item(qid, "http://jf/stream", track_id="jellyfin:jf9", duration_ms=100000)
+            await asyncio.wait_for(main.voice_skip(), timeout=0.5)
+            block_ev.set()
+            if main._jellyfin_report_tasks:
+                await asyncio.gather(*list(main._jellyfin_report_tasks), return_exceptions=True)
+
+    def test_validate_http_url_invalid_port_and_cache_ttl_protection_and_ytdlp_zero_and_cookie_strip(self) -> None:
+        # 1) Invalid URL port raises UniversalSourceError (400), never unhandled ValueError
+        for bad_port in ("https://example.com:99999/a.mp3", "https://example.com:notaport/a.mp3"):
+            with self.subTest(bad_port=bad_port):
+                with self.assertRaises(UniversalSourceError) as ctx:
+                    validate_http_url(bad_port, allow_private=False, resolve_dns=True)
+                self.assertEqual(ctx.exception.status_code, 400)
+
+        # 2) prune_audio_cache skips TTL eviction for protected_paths
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td)
+            playing = cache_dir / "BVPLAYING.m4a"
+            expired = cache_dir / "BVEXPIRED.m4a"
+            playing.write_bytes(b"playing")
+            expired.write_bytes(b"expired")
+            old_ts = time.time() - 7200
+            import os as _os
+            _os.utime(playing, (old_ts, old_ts))
+            _os.utime(expired, (old_ts, old_ts))
+
+            res = prune_audio_cache(cache_dir, ttl_seconds=3600, protected_paths={playing})
+            self.assertEqual(res.removed_files, 1)
+            self.assertTrue(playing.exists())
+            self.assertFalse(expired.exists())
+
+            # _find_cached_bilibili_audio protects _current_source_url from TTL eviction
+            expired2 = cache_dir / "BVEXPIRED2.m4a"
+            expired2.write_bytes(b"expired2")
+            _os.utime(expired2, (old_ts, old_ts))
+            with (
+                patch.object(main, "BILIBILI_AUDIO_DIR", cache_dir),
+                patch.object(main, "_current_source_url", str(playing)),
+                patch.object(main.settings, "bilibili_audio_cache_ttl_hours", 1),
+                patch.object(main.settings, "bilibili_audio_cache_max_mb", 0),
+            ):
+                main._find_cached_bilibili_audio("BVEXPIRED2")
+            self.assertTrue(playing.exists())
+            self.assertFalse(expired2.exists())
+
+        # 3) _int_setting & _resolve_ytdlp_playback_async honor explicit 0 (unlimited) instead of defaults
+        self.assertEqual(main._int_setting(0, 180), 0)
+        self.assertEqual(main._int_setting(0, 72), 0)
+        self.assertEqual(main._int_setting(0, 2048), 0)
+        self.assertEqual(main._int_setting(None, 180), 180)
+        captured_yt_kwargs: dict[str, object] = {}
+
+        def fake_resolve_playback(raw_source, **kwargs):
+            captured_yt_kwargs.update(kwargs)
+            return SimpleNamespace(playback_target="", cached_path="", webpage_url=raw_source, metadata=None)
+
+        with (
+            patch.multiple(
+                main.settings,
+                ytdlp_max_duration_minutes=0,
+                ytdlp_audio_cache_ttl_hours=0,
+                ytdlp_audio_cache_max_mb=0,
+            ),
+            patch.object(main, "resolve_ytdlp_playback", side_effect=fake_resolve_playback),
+        ):
+            asyncio.run(main._resolve_ytdlp_playback_async("https://youtu.be/dQw4w9WgXcQ"))
+        self.assertEqual(captured_yt_kwargs["max_duration_minutes"], 0)
+        self.assertEqual(captured_yt_kwargs["cache_ttl_hours"], 0)
+        self.assertEqual(captured_yt_kwargs["cache_max_mb"], 0)
+
+        # 4) bilibili_collections._request strips whitespace from cookie keys AND values
+        captured_cookies: dict[str, str] = {}
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                captured_cookies.update(kwargs.get("cookies") or {})
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def get(self, url, params=None):
+                resp = MagicMock()
+                resp.raise_for_status = MagicMock()
+                resp.json = MagicMock(return_value={"code": 0, "data": {"ok": True}})
+                return resp
+
+        with patch("backend.bilibili_collections.httpx.Client", FakeClient):
+            bilibili_collections._request(
+                "/x/v3/fav/folder/info",
+                {"media_id": 1},
+                cookie=" SESSDATA = abc123 ;  bili_jct = csrf_tok ",
+            )
+        self.assertEqual(captured_cookies.get("SESSDATA"), "abc123")
+        self.assertEqual(captured_cookies.get("bili_jct"), "csrf_tok")
+        self.assertNotIn(" bili_jct ", captured_cookies)
 
 
 class DeploymentAndWorkflowFilesTests(unittest.TestCase):
@@ -922,6 +1376,15 @@ class DeploymentAndWorkflowFilesTests(unittest.TestCase):
         self.assertIn("yichen11818/webspeak-plugin-tsbot", wf_text)
         self.assertIn("neteasetsbot-updated", wf_text)
         self.assertIn("web/**", wf_text)
+        self.assertIn("FORCE=true", wf_text)
+        self.assertIn("force: $force", wf_text)
+
+        appstores_readme = (ROOT / "deploy" / "appstores" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("/app/data/.cookie_key", appstores_readme)
+
+        casaos_compose = (ROOT / "deploy" / "appstores" / "casaos" / "tsbot" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("TSBot v1.3.1", casaos_compose)
+        self.assertNotIn("TSBot v1.3.0", casaos_compose)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,7 @@ const kugouEnabled = ref(true)
 const jellyfinEnabled = ref(false)
 const uploadMediaEnabled = ref(false)
 const uploadMediaMaxMb = ref(200)
+const qqMusicConfigured = ref(false)
 const isUniversalPlatform = () => selectedPlatform.value === 'ytdlp' || selectedPlatform.value === 'url' || selectedPlatform.value === 'local'
 const isExtendedPlatform = () => selectedPlatform.value === 'kugou' || selectedPlatform.value === 'jellyfin' || selectedPlatform.value === 'upload'
 
@@ -60,6 +61,7 @@ async function loadFeatureFlags() {
     kugouEnabled.value = res?.kugou_enabled !== false
     jellyfinEnabled.value = Boolean(res?.jellyfin_enabled)
     uploadMediaEnabled.value = Boolean(res?.upload_media_enabled)
+    qqMusicConfigured.value = Boolean(res?.qqmusic_configured)
     const maxMb = Number(res?.upload_media_max_mb)
     if (Number.isFinite(maxMb) && maxMb > 0) uploadMediaMaxMb.value = maxMb
   } catch {
@@ -76,7 +78,6 @@ function onUniversalStatus(msg: string) {
 function onUniversalError(msg: string) {
   showActionError(msg)
 }
-const qqMusicConfigured = ref(false)
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 
 // 搜索历史和分页
@@ -101,16 +102,6 @@ function isLocalFav(song: any): boolean {
 function toggleLocalFav(song: any) {
   toggleFavoriteSong(song)
   refreshFavoriteSongIds()
-}
-
-// Check QQ Music configuration status (public endpoint works for non-admins)
-async function checkQQMusicConfigStatus() {
-  try {
-    const status = await apiGet<any>('/qqmusic/login/status')
-    qqMusicConfigured.value = Boolean(status?.logged_in)
-  } catch (e) {
-    qqMusicConfigured.value = false
-  }
 }
 
 // 搜索历史管理
@@ -808,7 +799,6 @@ onMounted(() => {
   loadHotSearches()
   loadDefaultKeyword()
   refreshFavoriteSongIds()
-  checkQQMusicConfigStatus()
   loadSearchHistory()
   if (DEMO_MODE) {
     keywords.value = 'TSBot'

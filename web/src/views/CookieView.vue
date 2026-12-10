@@ -669,17 +669,25 @@ const bilibiliAdminManualCookie = ref('')
 
 const status = ref('')
 
+let isUnmounted = false
+
 let userTimer: number | null = null
 let adminTimer: number | null = null
 let qqAdminTimer: number | null = null
 let kugouAdminTimer: number | null = null
 let bilibiliAdminTimer: number | null = null
 
-let userChecking = false
-let adminChecking = false
-let qqAdminChecking = false
-let kugouAdminChecking = false
-let bilibiliAdminChecking = false
+let userQrGen = 0
+let adminQrGen = 0
+let qqQrGen = 0
+let kugouQrGen = 0
+let biliQrGen = 0
+
+let userCheckingGen = 0
+let adminCheckingGen = 0
+let qqAdminCheckingGen = 0
+let kugouAdminCheckingGen = 0
+let bilibiliAdminCheckingGen = 0
 
 function getAdminHeaders(): Record<string, string> {
   return {}
@@ -689,28 +697,34 @@ async function load() {
   status.value = ''
   userCookie.value = readServerStorage(USER_COOKIE_KEY)
   const st = await apiGet<{ admin_cookie_set: boolean }>('/admin/status')
+  if (isUnmounted) return
   adminStatus.value = !!st?.admin_cookie_set
 
   try {
     const qst = await apiGet<{ admin_cookie_set: boolean; session?: any }>('/admin/qqmusic/status', getAdminHeaders())
+    if (isUnmounted) return
     qqAdminStatus.value = !!qst?.admin_cookie_set
     qqSession.value = qst?.session || null
   } catch {
+    if (isUnmounted) return
     qqAdminStatus.value = false
     qqSession.value = null
   }
 
   try {
     const kst = await apiGet<any>('/admin/kugou/status', getAdminHeaders())
+    if (isUnmounted) return
     kugouAdminStatus.value = !!kst?.admin_cookie_set || !!kst?.logged_in
     kugouNickname.value = String(kst?.nickname || '')
   } catch {
+    if (isUnmounted) return
     kugouAdminStatus.value = false
     kugouNickname.value = ''
   }
 
   try {
     const bst = await apiGet<any>('/admin/bilibili/status', getAdminHeaders())
+    if (isUnmounted) return
     bilibiliAdminStatus.value = !!bst?.admin_cookie_set
     bilibiliPlaywrightDependencyInstalled.value = !!bst?.playwright_dependency_installed
     bilibiliPlaywrightBrowserInstalled.value = !!bst?.playwright_browser_installed
@@ -720,6 +734,7 @@ async function load() {
     bilibiliPlaywrightLog.value = String(bst?.playwright_install_log_tail || '')
     if (bilibiliPlaywrightInstalling.value) startPlaywrightInstallPoll()
   } catch {
+    if (isUnmounted) return
     bilibiliAdminStatus.value = false
     bilibiliPlaywrightDependencyInstalled.value = false
     bilibiliPlaywrightBrowserInstalled.value = false
@@ -749,8 +764,16 @@ function stopPlaywrightInstallPoll() {
 }
 
 async function pollPlaywrightInstall() {
+  if (isUnmounted) {
+    stopPlaywrightInstallPoll()
+    return
+  }
   try {
     const state = await apiGet<any>('/admin/bilibili/playwright/install', getAdminHeaders())
+    if (isUnmounted) {
+      stopPlaywrightInstallPoll()
+      return
+    }
     applyPlaywrightInstallState(state)
     if (!bilibiliPlaywrightInstalling.value) {
       stopPlaywrightInstallPoll()
@@ -763,6 +786,7 @@ async function pollPlaywrightInstall() {
 
 function startPlaywrightInstallPoll() {
   stopPlaywrightInstallPoll()
+  if (isUnmounted) return
   bilibiliPlaywrightTimer = window.setInterval(pollPlaywrightInstall, 2000)
 }
 
@@ -770,9 +794,11 @@ async function installBilibiliChromium() {
   status.value = ''
   try {
     const state = await apiPost<any>('/admin/bilibili/playwright/install', {}, getAdminHeaders())
+    if (isUnmounted) return
     applyPlaywrightInstallState(state)
     startPlaywrightInstallPoll()
   } catch (e: any) {
+    if (isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
@@ -803,13 +829,20 @@ async function setAdminCookie() {
 }
 
 async function startQQAdminQr() {
+  const gen = ++qqQrGen
   status.value = ''
   try {
     stopQQAdminPoll()
+    qqAdminCheckingGen = 0
     qqAdminQrImg.value = ''
     qqAdminAuthUrl.value = ''
+    qqAdminQrKey.value = ''
+    qqAdminPtqrtoken.value = ''
+    qqAdminPtLoginSig.value = ''
 
     const keyRes = await apiGet<any>('/qqmusic/login/qr/key')
+    if (gen !== qqQrGen || isUnmounted) return
+
     const imgBase64 = String(keyRes?.qr_image_base64 || '')
     qqAdminQrImg.value = imgBase64 ? `data:image/png;base64,${imgBase64}` : String(keyRes?.qr_url || '')
     qqAdminQrKey.value = String(keyRes?.qr_key || '')
@@ -819,21 +852,28 @@ async function startQQAdminQr() {
     if (!qqAdminQrKey.value || !qqAdminPtqrtoken.value) throw new Error('failed to get qqmusic qr key')
 
     status.value = 'qqmusic admin qr created'
-    qqAdminTimer = window.setInterval(checkQQAdminQr, 1500)
+    stopQQAdminPoll()
+    qqAdminTimer = window.setInterval(() => {
+      void checkQQAdminQr(gen)
+    }, 1500)
   } catch (e: any) {
+    if (gen !== qqQrGen || isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
 
-async function checkQQAdminQr() {
-  if (qqAdminChecking || !qqAdminQrKey.value || !qqAdminPtqrtoken.value) return
-  qqAdminChecking = true
+async function checkQQAdminQr(gen: number) {
+  if (isUnmounted || gen !== qqQrGen || qqAdminCheckingGen === gen || !qqAdminQrKey.value || !qqAdminPtqrtoken.value) {
+    return
+  }
+  qqAdminCheckingGen = gen
   try {
     const r = await apiGet<any>(
       `/qqmusic/login/qr/check?qr_key=${encodeURIComponent(qqAdminQrKey.value)}` +
         `&ptqrtoken=${encodeURIComponent(qqAdminPtqrtoken.value)}` +
         `&pt_login_sig=${encodeURIComponent(qqAdminPtLoginSig.value)}`
     )
+    if (gen !== qqQrGen || isUnmounted) return
     const st = String(r?.status || '')
 
     if (st === 'waiting') {
@@ -860,18 +900,23 @@ async function checkQQAdminQr() {
 
       qqAdminAuthUrl.value = authUrl
       await apiPost<any>('/admin/qqmusic/qr/confirm', { auth_url: authUrl }, getAdminHeaders())
+      if (gen !== qqQrGen || isUnmounted) return
       await load()
+      if (gen !== qqQrGen || isUnmounted) return
       status.value = 'qqmusic admin authorized (cookie saved server-side)'
       return
     }
 
     status.value = `qqmusic qr unknown: status=${st}`
   } catch (e: any) {
+    if (gen !== qqQrGen || isUnmounted) return
     stopQQAdminPoll()
     qqAdminQrImg.value = ''
     status.value = String(e?.message ?? e)
   } finally {
-    qqAdminChecking = false
+    if (qqAdminCheckingGen === gen) {
+      qqAdminCheckingGen = 0
+    }
   }
 }
 
@@ -933,14 +978,18 @@ async function refreshQQAdminSession() {
 }
 
 async function startKugouAdminQr() {
+  const gen = ++kugouQrGen
   status.value = ''
   try {
     stopKugouAdminPoll()
+    kugouAdminCheckingGen = 0
     kugouQrImg.value = ''
     kugouQrUrl.value = ''
     kugouQrKey.value = ''
 
     const res = await apiGet<any>('/admin/kugou/qr/key', getAdminHeaders())
+    if (gen !== kugouQrGen || isUnmounted) return
+
     kugouQrKey.value = String(res?.key || '')
     kugouQrUrl.value = String(res?.qr_url || '')
     const b64 = String(res?.qr_image_base64 || '')
@@ -948,17 +997,22 @@ async function startKugouAdminQr() {
     if (!kugouQrKey.value) throw new Error('failed to get kugou qr key')
 
     status.value = bi('酷狗登录二维码已生成，请使用酷狗 App 扫码', 'Kugou QR created. Scan with Kugou Music app.')
-    kugouAdminTimer = window.setInterval(checkKugouAdminQr, 2000)
+    stopKugouAdminPoll()
+    kugouAdminTimer = window.setInterval(() => {
+      void checkKugouAdminQr(gen)
+    }, 2000)
   } catch (e: any) {
+    if (gen !== kugouQrGen || isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
 
-async function checkKugouAdminQr() {
-  if (kugouAdminChecking || !kugouQrKey.value) return
-  kugouAdminChecking = true
+async function checkKugouAdminQr(gen: number) {
+  if (isUnmounted || gen !== kugouQrGen || kugouAdminCheckingGen === gen || !kugouQrKey.value) return
+  kugouAdminCheckingGen = gen
   try {
     const res = await apiPost<any>('/admin/kugou/qr/check', { key: kugouQrKey.value }, getAdminHeaders())
+    if (gen !== kugouQrGen || isUnmounted) return
     const st = String(res?.status || '')
     if (st === 'waiting') {
       status.value = bi('酷狗二维码等待扫码…', 'Kugou QR waiting...')
@@ -974,6 +1028,7 @@ async function checkKugouAdminQr() {
       kugouQrUrl.value = ''
       kugouQrKey.value = ''
       await load()
+      if (gen !== kugouQrGen || isUnmounted) return
       status.value = bi('酷狗后台授权成功', 'Kugou admin authorized')
       return
     }
@@ -983,12 +1038,15 @@ async function checkKugouAdminQr() {
     kugouQrKey.value = ''
     status.value = bi('酷狗二维码已过期', 'Kugou QR expired')
   } catch (e: any) {
+    if (gen !== kugouQrGen || isUnmounted) return
     stopKugouAdminPoll()
     kugouQrImg.value = ''
     kugouQrUrl.value = ''
     status.value = String(e?.message ?? e)
   } finally {
-    kugouAdminChecking = false
+    if (kugouAdminCheckingGen === gen) {
+      kugouAdminCheckingGen = 0
+    }
   }
 }
 
@@ -1032,33 +1090,42 @@ async function setQQAdminCookie() {
 }
 
 async function startBilibiliAdminQr() {
+  const gen = ++biliQrGen
   status.value = ''
   try {
     stopBilibiliAdminPoll()
+    bilibiliAdminCheckingGen = 0
     bilibiliAdminQrImg.value = ''
     bilibiliAdminQrSessionId.value = ''
 
     const result = await apiPost<any>('/admin/bilibili/qr/start', {}, getAdminHeaders())
+    if (gen !== biliQrGen || isUnmounted) return
+
     const imgBase64 = String(result?.qr_image_base64 || '')
     bilibiliAdminQrImg.value = imgBase64 ? `data:image/png;base64,${imgBase64}` : ''
     bilibiliAdminQrSessionId.value = String(result?.session_id || '')
     if (!bilibiliAdminQrSessionId.value || !bilibiliAdminQrImg.value) throw new Error('failed to create bilibili qr')
 
     status.value = 'bilibili admin qr created'
-    bilibiliAdminTimer = window.setInterval(checkBilibiliAdminQr, 1500)
+    stopBilibiliAdminPoll()
+    bilibiliAdminTimer = window.setInterval(() => {
+      void checkBilibiliAdminQr(gen)
+    }, 1500)
   } catch (e: any) {
+    if (gen !== biliQrGen || isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
 
-async function checkBilibiliAdminQr() {
-  if (bilibiliAdminChecking || !bilibiliAdminQrSessionId.value) return
-  bilibiliAdminChecking = true
+async function checkBilibiliAdminQr(gen: number) {
+  if (isUnmounted || gen !== biliQrGen || bilibiliAdminCheckingGen === gen || !bilibiliAdminQrSessionId.value) return
+  bilibiliAdminCheckingGen = gen
   try {
     const result = await apiGet<any>(
       `/admin/bilibili/qr/check?session_id=${encodeURIComponent(bilibiliAdminQrSessionId.value)}`,
       getAdminHeaders(),
     )
+    if (gen !== biliQrGen || isUnmounted) return
     const qrStatus = String(result?.status || '')
 
     if (qrStatus === 'waiting') {
@@ -1084,17 +1151,21 @@ async function checkBilibiliAdminQr() {
         ? 'bilibili admin authorized (cookie saved server-side)'
         : String(result?.message || bi('扫码已确认，但服务器还没拿到完整登录 Cookie，请重试一次', 'QR scan confirmed, but the server did not receive a complete login cookie. Please try again.'))
       await load()
+      if (gen !== biliQrGen || isUnmounted) return
       status.value = nextStatus
       return
     }
 
     status.value = `bilibili qr unknown: status=${qrStatus}${result?.message ? ` (${String(result.message)})` : ''}`
   } catch (e: any) {
+    if (gen !== biliQrGen || isUnmounted) return
     stopBilibiliAdminPoll()
     bilibiliAdminQrImg.value = ''
     status.value = String(e?.message ?? e)
   } finally {
-    bilibiliAdminChecking = false
+    if (bilibiliAdminCheckingGen === gen) {
+      bilibiliAdminCheckingGen = 0
+    }
   }
 }
 
@@ -1155,30 +1226,42 @@ function stopBilibiliAdminPoll() {
 }
 
 async function startUserQr() {
+  const gen = ++userQrGen
   status.value = ''
   try {
     stopUserPoll()
+    userCheckingGen = 0
     userQrImg.value = ''
+    userQrKey.value = ''
     const keyRes = await apiGet<any>('/netease/qr/key')
+    if (gen !== userQrGen || isUnmounted) return
+
     const key = keyRes?.data?.unikey || keyRes?.data?.key || keyRes?.unikey
     userQrKey.value = String(key || '')
     if (!userQrKey.value) throw new Error('failed to get qr key')
 
     const createRes = await apiGet<any>(`/netease/qr/create?key=${encodeURIComponent(userQrKey.value)}`)
+    if (gen !== userQrGen || isUnmounted) return
+
     userQrImg.value = String(createRes?.data?.qrimg || '')
 
     status.value = 'user qr created'
-    userTimer = window.setInterval(checkUserQr, 1500)
+    stopUserPoll()
+    userTimer = window.setInterval(() => {
+      void checkUserQr(gen)
+    }, 1500)
   } catch (e: any) {
+    if (gen !== userQrGen || isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
 
-async function checkUserQr() {
-  if (userChecking || !userQrKey.value) return
-  userChecking = true
+async function checkUserQr(gen: number) {
+  if (isUnmounted || gen !== userQrGen || userCheckingGen === gen || !userQrKey.value) return
+  userCheckingGen = gen
   try {
     const r = await apiGet<any>(`/netease/qr/check?key=${encodeURIComponent(userQrKey.value)}`)
+    if (gen !== userQrGen || isUnmounted) return
     const code = Number(r?.code)
     if (code === 803) {
       stopUserPoll()
@@ -1189,6 +1272,7 @@ async function checkUserQr() {
       clearLegacyLocalStorageLikesCache()
       writeServerStorage(USER_COOKIE_KEY, cookie)
       await clearLikesCache()
+      if (gen !== userQrGen || isUnmounted) return
       userCookie.value = cookie
       status.value = 'user authorized'
       return
@@ -1210,40 +1294,55 @@ async function checkUserQr() {
     }
     status.value = `user qr unknown: code=${code}`
   } catch (e: any) {
+    if (gen !== userQrGen || isUnmounted) return
     stopUserPoll()
     userQrImg.value = ''
     status.value = String(e?.message ?? e)
   } finally {
-    userChecking = false
+    if (userCheckingGen === gen) {
+      userCheckingGen = 0
+    }
   }
 }
 
 async function startAdminQr() {
+  const gen = ++adminQrGen
   status.value = ''
   try {
     stopAdminPoll()
+    adminCheckingGen = 0
     adminQrImg.value = ''
+    adminQrKey.value = ''
     const headers = getAdminHeaders()
     const keyRes = await apiGet<any>('/admin/qr/key', headers)
+    if (gen !== adminQrGen || isUnmounted) return
+
     const key = keyRes?.data?.unikey || keyRes?.data?.key || keyRes?.unikey
     adminQrKey.value = String(key || '')
     if (!adminQrKey.value) throw new Error('failed to get admin qr key')
 
     const createRes = await apiGet<any>(`/admin/qr/create?key=${encodeURIComponent(adminQrKey.value)}`, headers)
+    if (gen !== adminQrGen || isUnmounted) return
+
     adminQrImg.value = String(createRes?.data?.qrimg || '')
 
     status.value = 'admin qr created'
-    adminTimer = window.setInterval(checkAdminQr, 1500)
+    stopAdminPoll()
+    adminTimer = window.setInterval(() => {
+      void checkAdminQr(gen)
+    }, 1500)
   } catch (e: any) {
+    if (gen !== adminQrGen || isUnmounted) return
     status.value = String(e?.message ?? e)
   }
 }
 
-async function checkAdminQr() {
-  if (adminChecking || !adminQrKey.value) return
-  adminChecking = true
+async function checkAdminQr(gen: number) {
+  if (isUnmounted || gen !== adminQrGen || adminCheckingGen === gen || !adminQrKey.value) return
+  adminCheckingGen = gen
   try {
     const r = await apiGet<any>(`/admin/qr/check?key=${encodeURIComponent(adminQrKey.value)}`, getAdminHeaders())
+    if (gen !== adminQrGen || isUnmounted) return
     const code = Number(r?.code)
     if (code === 803) {
       stopAdminPoll()
@@ -1251,6 +1350,7 @@ async function checkAdminQr() {
       adminQrKey.value = ''
       if (r?.admin_cookie_set) {
         await load()
+        if (gen !== adminQrGen || isUnmounted) return
         status.value = 'admin authorized (cookie saved server-side)'
       } else {
         status.value = String(r?.message || 'admin authorized, but no usable cookie was returned')
@@ -1274,16 +1374,25 @@ async function checkAdminQr() {
     }
     status.value = `admin qr unknown: code=${code}`
   } catch (e: any) {
+    if (gen !== adminQrGen || isUnmounted) return
     stopAdminPoll()
     adminQrImg.value = ''
     status.value = String(e?.message ?? e)
   } finally {
-    adminChecking = false
+    if (adminCheckingGen === gen) {
+      adminCheckingGen = 0
+    }
   }
 }
 
 onMounted(load)
 onUnmounted(() => {
+  isUnmounted = true
+  userQrGen++
+  adminQrGen++
+  qqQrGen++
+  kugouQrGen++
+  biliQrGen++
   stopUserPoll()
   stopAdminPoll()
   stopQQAdminPoll()

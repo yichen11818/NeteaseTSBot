@@ -151,8 +151,8 @@ x-casaos:
   version: "1.3.1"
   update_at: "2026-12-09"
   release_notes:
-    en_US: Initial release of TSBot v1.3.0 with multi-arch amd64/arm64 images, universal audio sources (yt-dlp, direct URLs, local library), bilingual EN/ZH Web UI, 16 themes, and 5 panoramic player layouts.
-    zh_CN: 首次上架 TSBot v1.3.0：支持 amd64/arm64 双架构、yt-dlp/直链电台/本地音频与 QQ/B站/网易云音源、中英双语界面、16 套主题与 5 套全景播放页。
+    en_US: Initial release of TSBot v1.3.1 with multi-arch amd64/arm64 images, universal audio sources (yt-dlp, direct URLs, local library), bilingual EN/ZH Web UI, 16 themes, and 5 panoramic player layouts.
+    zh_CN: 首次上架 TSBot v1.3.1：支持 amd64/arm64 双架构、yt-dlp/直链电台/本地音频与 QQ/B站/网易云音源、中英双语界面、16 套主题与 5 套全景播放页。
   architectures:
     - amd64
     - arm64

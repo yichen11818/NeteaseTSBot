@@ -19,6 +19,8 @@ export type FavoriteSong = {
   album?: string
   artwork_url?: string
   webpage_url?: string
+  source_url?: string
+  path?: string
   description?: string
   ar?: NeteaseArtist[]
   al?: NeteaseAlbum
@@ -69,6 +71,29 @@ function normalizeBilibiliVideoId(value: any): string {
     return `BV${token.slice(2)}`
   }
   return token.toLowerCase()
+}
+
+function isBilibiliUrl(value: any): boolean {
+  const raw = String(value ?? '').trim()
+  if (!raw) return false
+  return /(?:^|\/\/|\.)(?:bilibili\.com|b23\.tv)(?:\/|$|\?)/i.test(raw)
+}
+
+function extractBilibiliVideoId(input: any, parsedRef?: ParsedTrackRef): string {
+  const rawTrackId = typeof input === 'string' ? input.trim() : String(input?.track_id ?? '').trim()
+  const ref = parsedRef ?? parseTrackRef(rawTrackId)
+  const biliTrackId = rawTrackId.toLowerCase().startsWith('bilibili:') ? rawTrackId : ''
+  const biliWebUrl = isBilibiliUrl(input?.webpage_url) ? input.webpage_url : ''
+  const biliArcUrl = isBilibiliUrl(input?.arcurl) ? input.arcurl : ''
+
+  return (
+    normalizeBilibiliVideoId(input?.video_id)
+    || normalizeBilibiliVideoId(input?.bvid)
+    || normalizeBilibiliVideoId(ref.video_id)
+    || normalizeBilibiliVideoId(biliTrackId)
+    || normalizeBilibiliVideoId(biliWebUrl)
+    || normalizeBilibiliVideoId(biliArcUrl)
+  )
 }
 
 function normalizeProtocolUrl(value: any): string {
@@ -162,6 +187,8 @@ export function buildTrackFavoritePayload(track: {
   video_id?: string
   item_id?: string
   webpage_url?: string
+  source_url?: string
+  path?: string
   title?: string
   name?: string
   artist?: string
@@ -184,6 +211,15 @@ export function buildTrackFavoritePayload(track: {
         : typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
           ? Math.round(track.duration * 1000)
           : undefined
+  const rawSourceUrl = String(track.source_url || '').trim()
+  const rawWebpageUrl = String(track.webpage_url || '').trim()
+  const rawPath = String(track.path || '').trim()
+  const keepSourceUrl = source === 'ytdlp' || source === 'url' || source === 'local'
+  const sourceUrl = keepSourceUrl ? (rawSourceUrl || (source === 'local' ? rawPath : rawWebpageUrl) || undefined) : undefined
+  const webpageUrl = source === 'ytdlp' || source === 'url'
+    ? (rawWebpageUrl || rawSourceUrl || undefined)
+    : (rawWebpageUrl || undefined)
+  const path = source === 'local' ? (rawPath || rawSourceUrl || undefined) : (rawPath || undefined)
 
   return {
     ...(trackId ? {} : { id: track.id }),
@@ -191,9 +227,11 @@ export function buildTrackFavoritePayload(track: {
     source,
     song_id: track.song_id || parsed.song_id,
     song_mid: track.song_mid || parsed.song_mid,
-    video_id: track.video_id || parsed.video_id,
+    video_id: !source || source === 'bilibili' ? (track.video_id || parsed.video_id) : undefined,
     item_id: track.item_id || parsed.item_id,
-    webpage_url: track.webpage_url,
+    webpage_url: webpageUrl,
+    source_url: sourceUrl,
+    path,
     name: track.title || track.name || '',
     artist: track.artist || '',
     album: track.album || '',
@@ -215,16 +253,20 @@ function inferSongSource(input: any): string {
   const parsed = parseTrackRef(rawTrackId)
   if (parsed.source) return parsed.source
 
-  if (normalizeBilibiliVideoId(input?.video_id || input?.bvid || input?.webpage_url || input?.arcurl || input?.track_id)) {
-    return 'bilibili'
-  }
-
   if (String(input?.song_mid || input?.songmid || input?.mid || '').trim()) {
     return 'qqmusic'
   }
 
   if (String(input?.item_id || '').trim()) {
     return 'jellyfin'
+  }
+
+  if (extractBilibiliVideoId(input, parsed)) {
+    return 'bilibili'
+  }
+
+  if (String(input?.path || '').trim()) {
+    return 'local'
   }
 
   return 'netease'
@@ -235,9 +277,7 @@ function buildFavoriteSongKey(input: any, source = inferSongSource(input)): stri
   const parsedRef = parseTrackRef(rawTrackId)
 
   if (source === 'bilibili') {
-    const videoId = normalizeBilibiliVideoId(
-      input?.video_id || input?.bvid || parsedRef.video_id || rawTrackId || input?.webpage_url || input?.arcurl,
-    )
+    const videoId = extractBilibiliVideoId(input, parsedRef)
     if (videoId) return `bilibili:${videoId}`
   }
 
@@ -350,12 +390,34 @@ function getSongArtworkUrl(input: any, source: string): string {
 }
 
 function getSongWebpageUrl(input: any, source: string): string {
-  if (source !== 'bilibili') return ''
-  const explicit = normalizeProtocolUrl(input?.webpage_url || input?.arcurl || input?.url)
-  if (explicit) return explicit
+  if (source === 'bilibili') {
+    const explicit = normalizeProtocolUrl(input?.webpage_url || input?.arcurl || input?.url)
+    if (explicit) return explicit
 
-  const videoId = normalizeBilibiliVideoId(input?.video_id || input?.bvid || input?.track_id)
-  return videoId ? `https://www.bilibili.com/video/${videoId}` : ''
+    const videoId = extractBilibiliVideoId(input)
+    return videoId ? `https://www.bilibili.com/video/${videoId}` : ''
+  }
+
+  if (source === 'ytdlp' || source === 'url') {
+    return normalizeProtocolUrl(input?.webpage_url || input?.source_url || input?.url)
+  }
+
+  return normalizeProtocolUrl(input?.webpage_url)
+}
+
+function getSongSourceUrl(input: any, source: string): string {
+  if (source === 'ytdlp' || source === 'url') {
+    return normalizeProtocolUrl(input?.source_url || input?.webpage_url || input?.url)
+  }
+  if (source === 'local') {
+    return String(input?.source_url || input?.path || '').trim()
+  }
+  return ''
+}
+
+function getSongPath(input: any, source: string): string {
+  if (source !== 'local') return ''
+  return String(input?.path || input?.source_url || '').trim()
 }
 
 function normalizeArtistList(input: any, artistName: string): NeteaseArtist[] | undefined {
@@ -417,9 +479,7 @@ function normalizeSong(input: any): FavoriteSong | null {
   const artworkUrl = getSongArtworkUrl(input, source)
   const dt = parseDurationMs(input?.dt ?? input?.duration_ms ?? input?.duration)
   const parsedRef = parseTrackRef(trackKey || String(input?.track_id || ''))
-  const videoId = normalizeBilibiliVideoId(
-    input?.video_id || input?.bvid || parsedRef.video_id || input?.track_id || input?.webpage_url || input?.arcurl,
-  )
+  const videoId = source === 'bilibili' ? extractBilibiliVideoId(input, parsedRef) : ''
   const songMid = String(input?.song_mid || input?.songmid || input?.mid || parsedRef.song_mid || '').trim()
   const songId = String(
     input?.song_id
@@ -430,6 +490,8 @@ function normalizeSong(input: any): FavoriteSong | null {
   const albumMid = String(input?.album_mid || input?.album?.mid || input?.albummid || '').trim()
   const description = String(input?.description || input?.desc || '').trim()
   const webpageUrl = getSongWebpageUrl(input, source)
+  const sourceUrl = getSongSourceUrl(input, source)
+  const path = getSongPath(input, source)
 
   return {
     id,
@@ -445,6 +507,8 @@ function normalizeSong(input: any): FavoriteSong | null {
     album: album || undefined,
     artwork_url: artworkUrl || undefined,
     webpage_url: webpageUrl || undefined,
+    source_url: sourceUrl || undefined,
+    path: path || undefined,
     description: description || undefined,
     ar: normalizeArtistList(input, artist),
     al: normalizeAlbum(input, album, artworkUrl),

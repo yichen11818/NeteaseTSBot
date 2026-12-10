@@ -54,9 +54,8 @@ def load_discord_config(
     file_vals = read_voice_config_file(Path(cfg_path_raw))
 
     def pick(key: str, default: str = "") -> str:
-        val = file_vals.get(key)
-        if val is not None and val != "":
-            return val
+        if key in file_vals:
+            return file_vals[key]
         env_val = env.get(key)
         if env_val is not None and env_val != "":
             return env_val
@@ -68,15 +67,18 @@ def load_discord_config(
     else:
         prefix = env.get("TSBOT_DISCORD_COMMAND_PREFIX", "!").strip()
 
+    log_level = (pick("TSBOT_LOG_LEVEL", "INFO").strip() or "INFO").upper()
+    state_file = pick("TSBOT_VOICE_STATE_FILE", "./logs/voice_state.json").strip() or "./logs/voice_state.json"
+
     return DiscordVoiceConfig(
         token=pick("TSBOT_DISCORD_TOKEN", "").strip(),
         guild_id=_parse_optional_int(pick("TSBOT_DISCORD_GUILD_ID", "")),
         voice_channel_id=_parse_optional_int(pick("TSBOT_DISCORD_VOICE_CHANNEL_ID", "")),
         text_channel_id=_parse_optional_int(pick("TSBOT_DISCORD_TEXT_CHANNEL_ID", "")),
         command_prefix=prefix,
-        log_level=pick("TSBOT_LOG_LEVEL", "INFO").upper(),
+        log_level=log_level,
         config_revision=pick("TSBOT_VOICE_CONFIG_REVISION", "").strip(),
-        state_file=pick("TSBOT_VOICE_STATE_FILE", "./logs/voice_state.json").strip(),
+        state_file=state_file,
     )
 
 

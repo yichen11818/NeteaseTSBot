@@ -91,13 +91,20 @@ def validate_http_url(
     if len(url) > 4096:
         raise UniversalSourceError("URL is too long")
 
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise UniversalSourceError("无效的 URL 格式") from exc
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"}:
         raise UniversalSourceError("Only http:// and https:// URLs are supported")
     hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         raise UniversalSourceError("URL is missing a valid hostname")
+    try:
+        port = parsed.port
+    except (OSError, ValueError) as exc:
+        raise UniversalSourceError("无效的 URL 端口") from exc
 
     if not allow_private:
         if hostname == "localhost" or hostname.endswith(_BLOCKED_HOST_SUFFIXES):
@@ -111,7 +118,7 @@ def validate_http_url(
                 raise UniversalSourceError("Private, loopback, or link-local IP URLs are blocked", status_code=403)
         elif resolve_dns:
             try:
-                infos = socket.getaddrinfo(hostname, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+                infos = socket.getaddrinfo(hostname, port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
             except OSError:
                 infos = []
             for info in infos:

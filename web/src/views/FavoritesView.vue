@@ -60,17 +60,34 @@ function formatDuration(durationMs?: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`
 }
 
+const EXPLICIT_NON_BILIBILI_SOURCES = new Set([
+  'qqmusic',
+  'kugou',
+  'jellyfin',
+  'ytdlp',
+  'url',
+  'local',
+  'upload',
+  'netease',
+])
+
 function isBilibiliSong(song: FavoriteSong): boolean {
-  return song.source === 'bilibili' || String(song.track_id || '').startsWith('bilibili:') || !!song.video_id
+  const parsed = parseTrackRef(song.track_id)
+  const explicit = String(song.source || parsed.source || '').trim().toLowerCase()
+  if (explicit && explicit !== 'bilibili') return false
+  return explicit === 'bilibili' || String(song.track_id || '').toLowerCase().startsWith('bilibili:') || !!song.video_id
 }
 
 function getSongSource(song: FavoriteSong): string {
-  if (isBilibiliSong(song)) return 'bilibili'
   const parsed = parseTrackRef(song.track_id)
   const explicit = String(song.source || parsed.source || '').trim().toLowerCase()
+  if (explicit === 'bilibili') return 'bilibili'
+  if (EXPLICIT_NON_BILIBILI_SOURCES.has(explicit)) return explicit
   if (explicit) return explicit
   if (song.song_mid) return 'qqmusic'
   if (song.item_id) return 'jellyfin'
+  if (song.path) return 'local'
+  if (isBilibiliSong(song)) return 'bilibili'
   return 'netease'
 }
 
@@ -88,7 +105,21 @@ function getSongArtwork(song: FavoriteSong): string {
 }
 
 function getSongWebpageUrl(song: FavoriteSong): string {
-  return song.webpage_url || ''
+  const source = getSongSource(song)
+  const raw = String(
+    song.webpage_url
+    || (source === 'ytdlp' || source === 'url' ? song.source_url : '')
+    || '',
+  ).trim()
+  return /^https?:\/\//i.test(raw) ? raw : ''
+}
+
+function extractLocalPath(trackId?: string): string {
+  const raw = String(trackId || '').trim()
+  if (!raw.toLowerCase().startsWith('local:')) return ''
+  const suffix = raw.slice('local:'.length).trim()
+  if (!suffix || /^[0-9a-f]{16}$/i.test(suffix)) return ''
+  return suffix
 }
 
 function getSongSourceLabel(song: FavoriteSong): string {
@@ -173,6 +204,53 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       play_now: playNow,
     })
     return
+  }
+
+  if (source === 'ytdlp') {
+    const targetUrl = String(song.webpage_url || song.source_url || '').trim()
+    if (!targetUrl) {
+      throw new Error(bi('未找到原视频链接', 'Original media URL not found'))
+    }
+    await apiPost('/queue/ytdlp', {
+      url: targetUrl,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      cover_url: getSongArtwork(song),
+      duration_ms: song.dt,
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'url') {
+    const streamUrl = String(song.source_url || song.webpage_url || '').trim()
+    if (!streamUrl) {
+      throw new Error(bi('未找到直链音频地址', 'Direct stream URL not found'))
+    }
+    await apiPost('/queue/url', {
+      url: streamUrl,
+      title: song.name,
+      artist: getSongArtists(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'local') {
+    const localPath = String(song.path || song.source_url || extractLocalPath(song.track_id)).trim()
+    if (!localPath) {
+      throw new Error(bi('未找到本地音频路径', 'Local audio path not found'))
+    }
+    await apiPost('/queue/local', {
+      path: localPath,
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'upload') {
+    throw new Error(bi('临时上传曲目不支持从收藏重播', 'Temporary uploads cannot be replayed from bookmarks'))
   }
 
   await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
@@ -342,12 +420,12 @@ onMounted(refresh)
 
               <div class="flex items-center justify-end gap-1">
                 <a
-                  v-if="isBilibiliSong(song) && getSongWebpageUrl(song)"
+                  v-if="(isBilibiliSong(song) || getSongSource(song) === 'ytdlp' || getSongSource(song) === 'url') && getSongWebpageUrl(song)"
                   :href="getSongWebpageUrl(song)"
                   target="_blank"
                   rel="noreferrer noopener"
                   class="music-list-action"
-                  :title="bi('打开原视频', 'Open original video')"
+                  :title="isBilibiliSong(song) ? bi('打开原视频', 'Open original video') : bi('打开原链接', 'Open original link')"
                 >
                   <ExternalLink :size="16" />
                 </a>

@@ -27,3 +27,7 @@ services:
       - ./data:/app/data
       - ./music:/app/music:ro
       - voicetmp:/app/tmp
+
+  backend:
+    environment:
+      TSBOT_VOICE_DRIVER: discord

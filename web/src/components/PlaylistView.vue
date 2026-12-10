@@ -321,6 +321,8 @@ interface Track {
   video_id?: string
   item_id?: string
   webpage_url?: string
+  source_url?: string
+  path?: string
   title: string
   artist: string
   album?: string

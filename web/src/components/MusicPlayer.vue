@@ -249,6 +249,8 @@ interface Track {
   video_id?: string
   item_id?: string
   webpage_url?: string
+  source_url?: string
+  path?: string
   title: string
   artist: string
   album?: string
@@ -256,7 +258,22 @@ interface Track {
   artwork?: string
 }
 
-type TrackRefMeta = Pick<Track, 'track_id' | 'source' | 'song_id' | 'song_mid' | 'video_id' | 'item_id' | 'webpage_url'>
+type TrackRefMeta = Pick<
+  Track,
+  'track_id' | 'source' | 'song_id' | 'song_mid' | 'video_id' | 'item_id' | 'webpage_url' | 'source_url' | 'path'
+>
+
+function hasCanonicalTrackRef(meta: TrackRefMeta | null | undefined): boolean {
+  return Boolean(meta?.track_id && meta.track_id.includes(':'))
+}
+
+function needsReplayMetaHydration(meta: TrackRefMeta | null | undefined): boolean {
+  if (!meta) return false
+  if (meta.source === 'ytdlp') return !meta.webpage_url && !meta.source_url
+  if (meta.source === 'url') return !meta.source_url && !meta.webpage_url
+  if (meta.source === 'local') return !meta.path && !meta.source_url
+  return false
+}
 
 function extractStatusTrackMeta(state: any): TrackRefMeta {
   const rawRef = String(
@@ -266,14 +283,29 @@ function extractStatusTrackMeta(state: any): TrackRefMeta {
     || '',
   ).trim()
   const parsed = parseTrackRef(rawRef)
+  const source = String(state?.source || parsed.source || '').trim().toLowerCase() || undefined
+  const explicitSourceUrl = String(state?.source_url || '').trim()
+  const playingSourceUrl = String(state?.now_playing_source_url || '').trim()
+  const explicitWebpageUrl = String(state?.webpage_url || '').trim()
+  const webpageUrl = explicitWebpageUrl || (source === 'url' ? (explicitSourceUrl || playingSourceUrl) : '')
+  const sourceUrl = source === 'ytdlp'
+    ? (explicitSourceUrl || explicitWebpageUrl)
+    : (source === 'url' || source === 'local')
+      ? (explicitSourceUrl || playingSourceUrl)
+      : ''
+  const path = source === 'local'
+    ? String(state?.path || explicitSourceUrl || playingSourceUrl || '').trim()
+    : ''
   return {
     track_id: parsed.track_id || rawRef || undefined,
-    source: String(state?.source || parsed.source || '').trim() || undefined,
+    source,
     song_id: state?.song_id || parsed.song_id,
     song_mid: state?.song_mid || parsed.song_mid,
-    video_id: state?.video_id || parsed.video_id,
+    video_id: source === 'bilibili' ? (state?.video_id || parsed.video_id) : undefined,
     item_id: state?.item_id || parsed.item_id,
-    webpage_url: state?.webpage_url || undefined,
+    webpage_url: webpageUrl || undefined,
+    source_url: sourceUrl || undefined,
+    path: path || undefined,
   }
 }
 
@@ -339,7 +371,8 @@ const isLiked = ref(false)
 let resolvedQueueRowId = 0
 let attemptedQueueRowId = 0
 let resolvedQueueMeta: TrackRefMeta | null = null
-let queueMetaRequest: { rowId: number; promise: Promise<TrackRefMeta | null> } | null = null
+let queueMetaReqToken = 0
+let queueMetaRequest: { rowId: number; token: number; promise: Promise<TrackRefMeta | null> } | null = null
 let timer: number | null = null
 let pollInterval = 1000 // Dynamic polling interval
 let lastUpdateTime = 0
@@ -651,60 +684,78 @@ async function setPlaybackMode(mode: PlaybackMode) {
 
 async function resolveQueueTrackMeta(queueRowId: number, force = false): Promise<TrackRefMeta | null> {
   if (!queueRowId) return null
-  if (resolvedQueueRowId === queueRowId && resolvedQueueMeta?.track_id) return resolvedQueueMeta
-  if (!force && attemptedQueueRowId === queueRowId) return resolvedQueueMeta
+  if (!force && resolvedQueueRowId === queueRowId && hasCanonicalTrackRef(resolvedQueueMeta)) {
+    return resolvedQueueMeta
+  }
+  if (!force && attemptedQueueRowId === queueRowId) {
+    return resolvedQueueRowId === queueRowId ? resolvedQueueMeta : null
+  }
   if (queueMetaRequest && queueMetaRequest.rowId === queueRowId) {
     return await queueMetaRequest.promise
   }
 
   attemptedQueueRowId = queueRowId
+  const token = ++queueMetaReqToken
   const promise = (async (): Promise<TrackRefMeta | null> => {
     try {
       const list = await apiGet<any[]>('/queue')
+      if (currentTrack.value?.id !== queueRowId) return null
       const match = Array.isArray(list) ? list.find((item) => Number(item?.id) === queueRowId) : null
       if (!match) return null
       const parsed = parseTrackRef(match.track_id)
+      const source = String(match.source || parsed.source || '').trim().toLowerCase() || undefined
+      const rawSourceUrl = String(match.source_url || '').trim()
+      const isUrlLike = source === 'ytdlp' || source === 'url'
+      const isLocal = source === 'local'
       const meta: TrackRefMeta = {
         track_id: parsed.track_id || (match.track_id ? String(match.track_id).trim() : undefined),
-        source: String(match.source || parsed.source || '').trim() || undefined,
+        source,
         song_id: match.song_id || parsed.song_id,
         song_mid: match.song_mid || parsed.song_mid,
-        video_id: match.video_id || parsed.video_id,
+        video_id: source === 'bilibili' ? (match.video_id || parsed.video_id) : undefined,
         item_id: match.item_id || parsed.item_id,
-        webpage_url: match.webpage_url || undefined,
+        webpage_url: match.webpage_url || (isUrlLike && rawSourceUrl ? rawSourceUrl : undefined),
+        source_url: (isUrlLike || isLocal) && rawSourceUrl ? rawSourceUrl : undefined,
+        path: isLocal ? (match.path || rawSourceUrl || undefined) : undefined,
       }
-      if (meta.track_id) {
+      if (currentTrack.value?.id !== queueRowId) return null
+      if (hasCanonicalTrackRef(meta)) {
         resolvedQueueRowId = queueRowId
         resolvedQueueMeta = meta
-        if (currentTrack.value && currentTrack.value.id === queueRowId) {
-          currentTrack.value = { ...currentTrack.value, ...meta }
-          isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
-        }
+        currentTrack.value = { ...currentTrack.value, ...meta }
+        isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
+        return meta
       }
-      return meta
+      return null
     } catch {
       return null
     } finally {
-      if (queueMetaRequest?.rowId === queueRowId) {
+      if (queueMetaRequest?.token === token) {
         queueMetaRequest = null
       }
     }
   })()
 
-  queueMetaRequest = { rowId: queueRowId, promise }
+  queueMetaRequest = { rowId: queueRowId, token, promise }
   return await promise
 }
 
 async function toggleLike() {
   if (!currentTrack.value) return
-  if (!currentTrack.value.track_id && currentTrack.value.id) {
-    const meta = await resolveQueueTrackMeta(currentTrack.value.id, true)
-    if (meta && currentTrack.value) {
+  const targetRowId = currentTrack.value.id
+  if (targetRowId && (!hasCanonicalTrackRef(currentTrack.value) || needsReplayMetaHydration(currentTrack.value))) {
+    const meta = await resolveQueueTrackMeta(targetRowId, true)
+    if (!currentTrack.value || currentTrack.value.id !== targetRowId) return
+    if (meta) {
       currentTrack.value = { ...currentTrack.value, ...meta }
     }
   }
   const track = currentTrack.value
-  if (!track) return
+  if (!track || track.id !== targetRowId) return
+  if (!hasCanonicalTrackRef(track)) {
+    showError(bi('曲目信息尚未同步完成，暂时无法收藏', 'Track metadata is not ready yet; cannot bookmark'))
+    return
+  }
   const liked = toggleFavoriteSong(
     buildTrackFavoritePayload({
       ...track,
@@ -744,18 +795,24 @@ async function loadPlayerState() {
     const nextTrackId = Number(state.track_id || 0)
     if (nextTrackId && state.now_playing_title) {
       const directMeta = extractStatusTrackMeta(state)
-      if (directMeta.track_id) {
+      if (hasCanonicalTrackRef(directMeta)) {
+        const prevSameRow = resolvedQueueRowId === nextTrackId ? resolvedQueueMeta : null
+        const mergedMeta: TrackRefMeta = {
+          ...(prevSameRow || {}),
+          ...directMeta,
+          webpage_url: directMeta.webpage_url || prevSameRow?.webpage_url,
+          source_url: directMeta.source_url || prevSameRow?.source_url,
+          path: directMeta.path || prevSameRow?.path,
+        }
         resolvedQueueRowId = nextTrackId
         attemptedQueueRowId = nextTrackId
-        resolvedQueueMeta = directMeta
+        resolvedQueueMeta = mergedMeta
       } else if (resolvedQueueRowId !== nextTrackId) {
         resolvedQueueRowId = 0
         resolvedQueueMeta = null
       }
 
-      const activeMeta = directMeta.track_id
-        ? directMeta
-        : (resolvedQueueRowId === nextTrackId ? resolvedQueueMeta : null)
+      const activeMeta = resolvedQueueRowId === nextTrackId ? resolvedQueueMeta : null
 
       currentTrack.value = {
         id: nextTrackId,
@@ -766,8 +823,10 @@ async function loadPlayerState() {
         artwork: state.artwork_url,
       }
 
-      isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
-      if (!currentTrack.value.track_id) {
+      if (hasCanonicalTrackRef(currentTrack.value)) {
+        isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
+      } else {
+        isLiked.value = false
         void resolveQueueTrackMeta(nextTrackId)
       }
     } else {

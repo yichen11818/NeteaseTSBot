@@ -27,6 +27,7 @@ def prune_audio_cache(
     ttl_seconds: float = 0,
     partial_ttl_seconds: float = 3600,
     protected_paths: set[Path] | None = None,
+    size_protected_paths: set[Path] | None = None,
     now: float | None = None,
 ) -> CachePruneResult:
     if not directory.exists():
@@ -34,6 +35,7 @@ def prune_audio_cache(
 
     now = time.time() if now is None else now
     protected = {path.resolve(strict=False) for path in (protected_paths or set())}
+    size_protected = protected | {path.resolve(strict=False) for path in (size_protected_paths or set())}
     retained: list[tuple[Path, int, float]] = []
     removed_files = 0
     removed_bytes = 0
@@ -61,7 +63,7 @@ def prune_audio_cache(
                 removed_bytes += size
             continue
 
-        if ttl_seconds > 0 and age >= ttl_seconds:
+        if ttl_seconds > 0 and age >= ttl_seconds and resolved not in protected:
             files, size = _unlink(path)
             removed_files += files
             removed_bytes += size
@@ -74,7 +76,7 @@ def prune_audio_cache(
         for path, size, _ in sorted(retained, key=lambda item: (item[2], item[0].name)):
             if total_bytes <= max_bytes:
                 break
-            if path.resolve(strict=False) in protected:
+            if path.resolve(strict=False) in size_protected:
                 continue
             files, removed_size = _unlink(path)
             if files:

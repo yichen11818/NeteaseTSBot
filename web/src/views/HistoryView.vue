@@ -16,7 +16,13 @@ import {
 } from 'lucide-vue-next'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
-import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import {
+  buildTrackFavoritePayload,
+  getFavoriteSongKey,
+  getFavoriteSongs,
+  isFavoriteSong,
+  toggleFavoriteSong,
+} from '../utils/favorites'
 import { useI18n } from '../i18n'
 
 const { bi, isEn, locale } = useI18n()
@@ -121,14 +127,19 @@ function getTrackWebpageUrl(track: any): string {
   return `https://www.bilibili.com/video/${videoId}`
 }
 
+function toFavoritePayload(track: any) {
+  return buildTrackFavoritePayload({ ...track, duration: track?.duration })
+}
+
 function isLocalFav(track: any): boolean {
-  const key = getFavoriteSongKey(track)
+  const payload = toFavoritePayload(track)
+  const key = getFavoriteSongKey(payload)
   if (!key) return false
-  return favoriteSongKeys.value.has(key) || isFavoriteSong(track)
+  return favoriteSongKeys.value.has(key) || isFavoriteSong(payload)
 }
 
 function toggleLocalFav(track: any) {
-  toggleFavoriteSong(track)
+  toggleFavoriteSong(toFavoritePayload(track))
   refreshFavoriteSongIds()
 }
 

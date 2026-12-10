@@ -1559,6 +1559,8 @@ body[data-theme] input[type="checkbox"] {
   accent-color: var(--t-accent);
 }
 
+body[data-theme][data-tone="dark"] input.console-studio-range,
+body[data-theme] input.console-studio-range,
 body[data-theme] .console-studio-range,
 .console-studio-range {
   -webkit-appearance: none;
@@ -1976,6 +1978,8 @@ body[data-theme] .lyrics-canvas .canvas-scrub-input,
   border-color: transparent !important;
 }
 
+body[data-theme][data-tone="dark"] .lyrics-canvas input.canvas-studio-range,
+body[data-theme][data-tone="dark"] .lyrics-canvas-portal input.canvas-studio-range,
 body[data-theme] .lyrics-canvas .canvas-studio-range,
 .lyrics-canvas .canvas-studio-range,
 body[data-theme] .lyrics-canvas-portal .canvas-studio-range,
@@ -1986,8 +1990,18 @@ body[data-theme] .lyrics-canvas-portal .canvas-studio-range,
   height: 5px;
   border-radius: 9999px;
   background-color: rgb(128 128 128 / 0.28) !important;
+  color: #0f172a !important;
   border: none !important;
   cursor: pointer;
+}
+
+body[data-theme][data-tone="dark"] .lyrics-canvas[data-skin-tone="dark"] input.canvas-studio-range,
+body[data-theme][data-tone="dark"] .lyrics-canvas-portal[data-skin-tone="dark"] input.canvas-studio-range,
+body[data-theme] .lyrics-canvas[data-skin-tone="dark"] .canvas-studio-range,
+.lyrics-canvas[data-skin-tone="dark"] .canvas-studio-range,
+body[data-theme] .lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-range,
+.lyrics-canvas-portal[data-skin-tone="dark"] .canvas-studio-range {
+  color: #f8fafc !important;
 }
 
 .lyrics-canvas .canvas-studio-range::-webkit-slider-thumb,
