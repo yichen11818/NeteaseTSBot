@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     cookie_key: str = "dev-cookie-key"
     netease_api_base: str = "http://47.113.188.213:3000/"
     netease_default_quality: str = "auto"
+    netease_playback_user_agent: str = Field(default="", max_length=512, pattern=r"^[ -~]*$")
     qqmusic_default_quality: str = "320"
     
     # 日志配置

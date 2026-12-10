@@ -43,18 +43,22 @@ class NeteaseClient:
             params={"keywords": keywords, "limit": limit, "offset": offset, "type": type_},
         )
 
-    async def song_url(self, song_id: str, cookie: str | None = None, br: int | None = None) -> dict[str, Any]:
+    def _playback_params(self, song_id: str) -> dict[str, Any]:
         params: dict[str, Any] = {"id": song_id, "timestamp": int(time.time() * 1000)}
+        user_agent = settings.netease_playback_user_agent.strip()
+        if user_agent:
+            params["ua"] = user_agent
+        return params
+
+    async def song_url(self, song_id: str, cookie: str | None = None, br: int | None = None) -> dict[str, Any]:
+        params = self._playback_params(song_id)
         if br is not None:
             params["br"] = int(br)
         return await self._get("/song/url", params=params, cookie=cookie)
 
     async def song_url_v1(self, song_id: str, level: str, cookie: str | None = None) -> dict[str, Any]:
-        params: dict[str, Any] = {
-            "id": song_id,
-            "level": level,
-            "timestamp": int(time.time() * 1000),
-        }
+        params = self._playback_params(song_id)
+        params["level"] = level
         return await self._get("/song/url/v1", params=params, cookie=self._ensure_pc_os_cookie(cookie))
 
     async def song_detail(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:
