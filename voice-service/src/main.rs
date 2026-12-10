@@ -1054,13 +1054,16 @@ struct Ts3EventLoopContext<'a> {
 }
 
 fn teamspeak_chat_event(
-    own_client: ClientId,
+    own_client: Option<ClientId>,
     target: MessageTarget,
     invoker: Invoker,
     message: String,
 ) -> Option<voicev1::ChatEvent> {
     // TeamSpeak can echo our own channel messages back to this connection.
-    if invoker.id == own_client {
+    // Without a connection state the sender cannot be told apart from ourselves,
+    // so the message is forwarded instead of being dropped: a lost command is
+    // worse than a possible echo.
+    if Some(invoker.id) == own_client {
         return None;
     }
 
@@ -1203,22 +1206,25 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                             invoker,
                             message,
                         } => {
-                            let Ok(state) = con.get_state() else {
-                                continue;
-                            };
-                            let Some(mut chat) =
-                                teamspeak_chat_event(state.own_client, target, invoker, message)
-                            else {
+                            let state = con.get_state().ok();
+                            let Some(mut chat) = teamspeak_chat_event(
+                                state.as_ref().map(|st| st.own_client),
+                                target,
+                                invoker,
+                                message,
+                            ) else {
                                 continue;
                             };
 
                             if !chat.invoker_unique_id.is_empty() {
-                                for client in state.clients.values() {
-                                    if let Some(uid) = client.uid.as_ref() {
-                                        if uid.to_string() == chat.invoker_unique_id {
-                                            chat.invoker_avatar_hash = client.avatar_hash.clone();
-                                            chat.invoker_description = client.description.clone();
-                                            break;
+                                if let Some(state) = state.as_ref() {
+                                    for client in state.clients.values() {
+                                        if let Some(uid) = client.uid.as_ref() {
+                                            if uid.to_string() == chat.invoker_unique_id {
+                                                chat.invoker_avatar_hash = client.avatar_hash.clone();
+                                                chat.invoker_description = client.description.clone();
+                                                break;
+                                            }
                                         }
                                     }
                                 }
@@ -2464,7 +2470,7 @@ mod main_tests {
 
         for target in [MessageTarget::Channel, MessageTarget::Server] {
             assert!(teamspeak_chat_event(
-                own_client,
+                Some(own_client),
                 target,
                 invoker.clone(),
                 "当前: Track\n状态: STATE_PLAYING".to_string(),
@@ -2476,7 +2482,7 @@ mod main_tests {
     #[test]
     fn teamspeak_chat_forwards_status_from_another_client_with_the_same_name() {
         let event = teamspeak_chat_event(
-            ClientId(42),
+            Some(ClientId(42)),
             MessageTarget::Channel,
             Invoker {
                 id: ClientId(43),
@@ -2490,6 +2496,63 @@ mod main_tests {
         assert_eq!(event.invoker_name, "Music Bot");
         assert_eq!(event.target_mode, 2);
         assert_eq!(event.message, "status");
+    }
+
+    #[test]
+    fn teamspeak_chat_forwards_when_the_connection_state_is_unavailable() {
+        // Losing a command because `get_state` failed would be worse than the
+        // echo this guard exists to drop, so an unknown sender is forwarded.
+        let event = teamspeak_chat_event(
+            None,
+            MessageTarget::Channel,
+            Invoker {
+                id: ClientId(42),
+                name: "Music Bot".to_string(),
+                uid: None,
+            },
+            "status".to_string(),
+        )
+        .expect("a message is forwarded when the own client id is unknown");
+
+        assert_eq!(event.target_mode, 2);
+        assert_eq!(event.message, "status");
+    }
+
+    #[test]
+    fn teamspeak_chat_drops_an_own_poke_echo() {
+        assert!(teamspeak_chat_event(
+            Some(ClientId(42)),
+            MessageTarget::Poke(ClientId(43)),
+            Invoker {
+                id: ClientId(42),
+                name: "Music Bot".to_string(),
+                uid: None,
+            },
+            "status".to_string(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn teamspeak_chat_maps_a_private_message_and_keeps_the_unique_id() {
+        let event = teamspeak_chat_event(
+            Some(ClientId(42)),
+            MessageTarget::Client(ClientId(43)),
+            Invoker {
+                id: ClientId(43),
+                name: "Listener".to_string(),
+                uid: Some(tsclientlib::UidBuf(b"unique-id".to_vec())),
+            },
+            "status".to_string(),
+        )
+        .expect("a private command is forwarded");
+
+        assert_eq!(event.target_mode, 1);
+        assert_eq!(event.invoker_name, "Listener");
+        assert!(
+            !event.invoker_unique_id.is_empty(),
+            "a known unique id must reach the backend for playlist attribution"
+        );
     }
 
     #[test]
