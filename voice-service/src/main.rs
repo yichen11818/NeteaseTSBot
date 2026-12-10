@@ -37,7 +37,7 @@ use voice_service::pcm_buffer::{max_frames_from_config, PcmBuffer, PcmFrame};
 
 use tsclientlib::{Connection, DisconnectOptions, Identity, StreamItem, Version};
 use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutAudio, OutCommand, OutPacket, PacketType};
-use tsclientlib::{events, MessageTarget};
+use tsclientlib::{events, ClientId, Invoker, MessageTarget};
 use tsclientlib::ChannelId;
 
 pub mod tsbot {
@@ -1053,6 +1053,35 @@ struct Ts3EventLoopContext<'a> {
     events_tx: &'a broadcast::Sender<voicev1::Event>,
 }
 
+fn teamspeak_chat_event(
+    own_client: ClientId,
+    target: MessageTarget,
+    invoker: Invoker,
+    message: String,
+) -> Option<voicev1::ChatEvent> {
+    // TeamSpeak can echo our own channel messages back to this connection.
+    if invoker.id == own_client {
+        return None;
+    }
+
+    let target_mode = match target {
+        MessageTarget::Client(_) | MessageTarget::Poke(_) => 1,
+        MessageTarget::Channel => 2,
+        MessageTarget::Server => 3,
+    };
+    Some(voicev1::ChatEvent {
+        target_mode,
+        invoker_unique_id: invoker
+            .uid
+            .as_ref()
+            .map(|uid| uid.as_ref().to_string())
+            .unwrap_or_default(),
+        invoker_name: invoker.name,
+        message,
+        ..Default::default()
+    })
+}
+
 async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_>) -> Option<String> {
     let mut saw_book_events = false;
     let mut conn_err: Option<String> = None;
@@ -1174,29 +1203,22 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                             invoker,
                             message,
                         } => {
-                            let mode = match target {
-                                MessageTarget::Client(_) | MessageTarget::Poke(_) => 1,
-                                MessageTarget::Channel => 2,
-                                MessageTarget::Server => 3,
+                            let Ok(state) = con.get_state() else {
+                                continue;
+                            };
+                            let Some(mut chat) =
+                                teamspeak_chat_event(state.own_client, target, invoker, message)
+                            else {
+                                continue;
                             };
 
-                            let uid = invoker
-                                .uid
-                                .as_ref()
-                                .map(|u| u.as_ref().to_string())
-                                .unwrap_or_default();
-
-                            let mut avatar_hash = String::new();
-                            let mut description = String::new();
-                            if !uid.is_empty() {
-                                if let Ok(st) = con.get_state() {
-                                    for c in st.clients.values() {
-                                        if let Some(cuid) = c.uid.as_ref() {
-                                            if cuid.to_string() == uid {
-                                                avatar_hash = c.avatar_hash.clone();
-                                                description = c.description.clone();
-                                                break;
-                                            }
+                            if !chat.invoker_unique_id.is_empty() {
+                                for client in state.clients.values() {
+                                    if let Some(uid) = client.uid.as_ref() {
+                                        if uid.to_string() == chat.invoker_unique_id {
+                                            chat.invoker_avatar_hash = client.avatar_hash.clone();
+                                            chat.invoker_description = client.description.clone();
+                                            break;
                                         }
                                     }
                                 }
@@ -1204,16 +1226,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
 
                             let _ = ctx.events_tx.send(voicev1::Event {
                                 unix_ms: now_unix_ms(),
-                                payload: Some(voicev1::event::Payload::Chat(
-                                    voicev1::ChatEvent {
-                                        target_mode: mode,
-                                        invoker_unique_id: uid,
-                                        invoker_name: invoker.name,
-                                        message,
-                                        invoker_avatar_hash: avatar_hash,
-                                        invoker_description: description,
-                                    },
-                                )),
+                                payload: Some(voicev1::event::Payload::Chat(chat)),
                             });
                         }
                         events::Event::PropertyRemoved {
@@ -2439,6 +2452,45 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod main_tests {
     use super::*;
+
+    #[test]
+    fn teamspeak_chat_drops_own_status_echo_without_a_unique_id() {
+        let own_client = ClientId(42);
+        let invoker = Invoker {
+            id: own_client,
+            name: "Music Bot".to_string(),
+            uid: None,
+        };
+
+        for target in [MessageTarget::Channel, MessageTarget::Server] {
+            assert!(teamspeak_chat_event(
+                own_client,
+                target,
+                invoker.clone(),
+                "当前: Track\n状态: STATE_PLAYING".to_string(),
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn teamspeak_chat_forwards_status_from_another_client_with_the_same_name() {
+        let event = teamspeak_chat_event(
+            ClientId(42),
+            MessageTarget::Channel,
+            Invoker {
+                id: ClientId(43),
+                name: "Music Bot".to_string(),
+                uid: None,
+            },
+            "status".to_string(),
+        )
+        .expect("another client's command is forwarded");
+
+        assert_eq!(event.invoker_name, "Music Bot");
+        assert_eq!(event.target_mode, 2);
+        assert_eq!(event.message, "status");
+    }
 
     #[test]
     fn truncate_utf8_preserves_multibyte_boundaries() {
