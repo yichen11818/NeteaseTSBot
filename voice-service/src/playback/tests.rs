@@ -7,6 +7,10 @@ fn service() -> VoiceServiceImpl {
     VoiceServiceImpl {
         status: Arc::new(Mutex::new(SharedStatus::idle())),
         playback: Arc::new(Mutex::new(None)),
+        ducking: Arc::new(std::sync::Mutex::new(
+            voice_service::ducking::VoiceDuckingState::new(Default::default()),
+        )),
+        auto_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ts3_audio_tx: mpsc::channel(1).0,
         ts3_notice_tx: mpsc::channel(1).0,
         ts3_cmd_tx: mpsc::channel(1).0,

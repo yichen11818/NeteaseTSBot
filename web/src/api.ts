@@ -133,3 +133,56 @@ export async function apiPutFile<T>(path: string, file: File, extraHeaders?: Rec
     },
   )
 }
+
+export async function apiPostFile<T>(
+  path: string,
+  file: File,
+  options?: {
+    extraHeaders?: Record<string, string>
+    onProgress?: (percent: number) => void
+  },
+): Promise<T> {
+  if (DEMO_MODE) {
+    const { demoRequest } = await import('./demo/api')
+    return demoRequest(path, { method: 'POST', body: file }) as T
+  }
+  const headers = buildHeaders(options?.extraHeaders, file.type || 'application/octet-stream')
+  if (typeof XMLHttpRequest === 'undefined') {
+    return await requestJson<T>(path, { method: 'POST', headers, body: file })
+  }
+  return await new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${apiBase()}${path}`, true)
+    xhr.withCredentials = true
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v)
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && options?.onProgress) {
+        options.onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)))
+      }
+    }
+    xhr.onload = () => {
+      const text = (xhr.responseText || '').trim()
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(text) as T)
+        } catch {
+          reject(new Error('Invalid JSON response'))
+        }
+        return
+      }
+      let msg = text || `HTTP ${xhr.status}`
+      try {
+        const obj = JSON.parse(text)
+        if (typeof obj?.detail === 'string' && obj.detail.trim()) msg = obj.detail.trim()
+        else if (typeof obj?.message === 'string' && obj.message.trim()) msg = obj.message.trim()
+      } catch {
+      }
+      reject(new Error(msg))
+    }
+    xhr.onerror = () => reject(new Error('Network error during upload'))
+    xhr.onabort = () => reject(new Error('Upload aborted'))
+    xhr.send(file)
+  })
+}

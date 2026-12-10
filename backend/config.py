@@ -69,6 +69,21 @@ class Settings(BaseSettings):
     playback_exhausted_action: str = "SKIP"
     playback_cooldown_seconds: int = 300
     playback_failed_tracks_before_cooldown: int = 3
+    saved_queues_enabled: bool = False
+    auto_resume_queue_on_startup: bool = False
+    upload_media_enabled: bool = False
+    upload_media_max_mb: int = 200
+    qqmusic_auto_renew_enabled: bool = True
+    jellyfin_enabled: bool = False
+    jellyfin_url: str = ""
+    jellyfin_auth_mode: str = "apikey"
+    jellyfin_api_key: str = ""
+    jellyfin_user_id: str = ""
+    jellyfin_username: str = ""
+    jellyfin_password: str = ""
+    jellyfin_quality: str = "direct"
+    kugou_enabled: bool = True
+    kugou_default_quality: str = "320"
 
     def get_api_tokens(self) -> list[str]:
         tokens: list[str] = []

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,9 @@ mod playback;
 mod pcm_playback_tests;
 
 use playback::PlaybackRequest;
-use voice_service::playback_status::SharedStatus;
+use voice_service::auto_pause::{decide_occupancy_action, occupancy_from_channel_count, OccupancyAction};
+use voice_service::ducking::{VoiceDuckingConfig, VoiceDuckingState};
+use voice_service::playback_status::{SharedStatus, STATE_PAUSED, STATE_PLAYING};
 
 use voice_service::pcm_buffer::{max_frames_from_config, PcmBuffer, PcmFrame};
 
@@ -236,6 +238,8 @@ impl Drop for ChildKillOnDrop {
 struct VoiceServiceImpl {
     status: Arc<Mutex<SharedStatus>>,
     playback: Arc<Mutex<Option<PlaybackControl>>>,
+    ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
+    auto_paused: Arc<AtomicBool>,
     ts3_audio_tx: mpsc::Sender<OutPacket>,
     ts3_notice_tx: mpsc::Sender<(i32, String)>,
     ts3_cmd_tx: mpsc::Sender<OutCommand>,
@@ -317,10 +321,11 @@ impl VoiceService for VoiceServiceImpl {
         &self,
         _req: Request<voicev1::Empty>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
+        self.auto_paused.store(false, Ordering::SeqCst);
         {
             let mut st = self.status.lock().await;
-            if st.state == 2 {
-                st.state = 3; // STATE_PAUSED
+            if st.state == STATE_PLAYING {
+                st.state = STATE_PAUSED;
             }
         }
 
@@ -421,10 +426,11 @@ impl VoiceService for VoiceServiceImpl {
         &self,
         _req: Request<voicev1::Empty>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
+        self.auto_paused.store(false, Ordering::SeqCst);
         {
             let mut st = self.status.lock().await;
-            if st.state == 3 {
-                st.state = 2; // STATE_PLAYING
+            if st.state == STATE_PAUSED {
+                st.state = STATE_PLAYING;
             }
         }
 
@@ -910,13 +916,116 @@ fn resolve_repo_relative(path: &str) -> PathBuf {
     fallback.join(rel)
 }
 
+fn env_u64(key: &str, default: u64) -> u64 {
+    env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(default)
+}
+
+fn ducking_config_from_env() -> VoiceDuckingConfig {
+    VoiceDuckingConfig {
+        enabled: env_flag("TSBOT_VOICE_DUCKING_ENABLED"),
+        volume_percent: env_u64("TSBOT_VOICE_DUCKING_VOLUME_PERCENT", 30).min(100) as u8,
+        attack_ms: env_u64("TSBOT_VOICE_DUCKING_ATTACK_MS", 50),
+        hold_ms: env_u64("TSBOT_VOICE_DUCKING_HOLD_MS", 700),
+        release_ms: env_u64("TSBOT_VOICE_DUCKING_RELEASE_MS", 500),
+    }
+    .normalized()
+}
+
+fn snapshot_channel_occupancy(con: &Connection) -> Option<(usize, HashSet<u16>)> {
+    let st = con.get_state().ok()?;
+    let own = st.clients.get(&st.own_client)?;
+    let own_id = own.id;
+    let own_channel = own.channel;
+    let mut clients_in_channel = 0usize;
+    let mut other_ids = HashSet::<u16>::new();
+    for c in st.clients.values() {
+        if c.channel == own_channel {
+            clients_in_channel += 1;
+            if c.id != own_id {
+                other_ids.insert(c.id.0);
+            }
+        }
+    }
+    Some((clients_in_channel, other_ids))
+}
+
+async fn apply_channel_occupancy(
+    snapshot: Option<(usize, HashSet<u16>)>,
+    status: &Arc<Mutex<SharedStatus>>,
+    playback: &Arc<Mutex<Option<PlaybackControl>>>,
+    ducking: &Arc<std::sync::Mutex<VoiceDuckingState>>,
+    auto_paused: &Arc<AtomicBool>,
+    auto_pause_enabled: bool,
+    events_tx: &broadcast::Sender<voicev1::Event>,
+) {
+    let Some((clients_in_channel, other_ids)) = snapshot else {
+        return;
+    };
+
+    if let Ok(mut d) = ducking.lock() {
+        d.retain_speakers(&other_ids);
+    }
+
+    let Some(other_users) = occupancy_from_channel_count(clients_in_channel, true) else {
+        return;
+    };
+
+    let current_state = status.lock().await.state;
+    let is_auto_paused = auto_paused.load(Ordering::SeqCst);
+    match decide_occupancy_action(current_state, is_auto_paused, auto_pause_enabled, other_users) {
+        OccupancyAction::Pause => {
+            let mut changed = false;
+            {
+                let mut st = status.lock().await;
+                if st.state == STATE_PLAYING {
+                    st.state = STATE_PAUSED;
+                    changed = true;
+                }
+            }
+            if changed {
+                auto_paused.store(true, Ordering::SeqCst);
+                if let Some(pb) = playback.lock().await.as_ref() {
+                    let _ = pb.paused_tx.send(true);
+                }
+                emit_log(events_tx, 2, "auto_paused: channel empty");
+            }
+        }
+        OccupancyAction::Resume => {
+            let mut changed = false;
+            {
+                let mut st = status.lock().await;
+                if st.state == STATE_PAUSED {
+                    st.state = STATE_PLAYING;
+                    changed = true;
+                }
+            }
+            if changed {
+                auto_paused.store(false, Ordering::SeqCst);
+                if let Some(pb) = playback.lock().await.as_ref() {
+                    let _ = pb.paused_tx.send(false);
+                }
+                emit_log(events_tx, 2, "auto_resumed: listener joined");
+            }
+        }
+        OccupancyAction::None => {}
+    }
+}
+
 async fn ts3_actor(
     mut audio_rx: mpsc::Receiver<OutPacket>,
     mut notice_rx: mpsc::Receiver<(i32, String)>,
     mut cmd_rx: mpsc::Receiver<OutCommand>,
+    status: Arc<Mutex<SharedStatus>>,
+    playback: Arc<Mutex<Option<PlaybackControl>>>,
+    ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
+    auto_paused: Arc<AtomicBool>,
     events_tx: broadcast::Sender<voicev1::Event>,
     shutdown_token: CancellationToken,
 ) -> Result<()> {
+    let auto_pause_enabled = env_flag("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL");
     let host = get_env("TSBOT_TS3_HOST", "127.0.0.1");
     let port = get_env("TSBOT_TS3_PORT", "9987");
     let port = port.trim_start_matches(':').to_string();
@@ -1002,6 +1111,11 @@ async fn ts3_actor(
 
     'outer: loop {
         TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
+        if let Ok(mut d) = ducking.lock() {
+            d.reset();
+        }
+        auto_paused.store(false, Ordering::SeqCst);
+
         if shutdown_token.is_cancelled() {
             break;
         }
@@ -1059,6 +1173,7 @@ async fn ts3_actor(
 
         let mut event_tick = tokio::time::interval(std::time::Duration::from_millis(50));
         let mut send_tick = tokio::time::interval(std::time::Duration::from_millis(20));
+        let mut occupancy_next = Instant::now() + Duration::from_millis(500);
 
         'inner: loop {
             tokio::select! {
@@ -1178,6 +1293,31 @@ async fn ts3_actor(
                                         });
                                     }
                                 }
+                                let occ_snapshot = snapshot_channel_occupancy(&con);
+                                apply_channel_occupancy(
+                                    occ_snapshot,
+                                    &status,
+                                    &playback,
+                                    &ducking,
+                                    &auto_paused,
+                                    auto_pause_enabled,
+                                    &events_tx,
+                                )
+                                .await;
+                            }
+
+                            Some(Some(Ok(StreamItem::Audio(audio)))) => {
+                                match audio.data().data() {
+                                    AudioData::S2C { from, data, .. }
+                                    | AudioData::S2CWhisper { from, data, .. } => {
+                                        if !data.is_empty() {
+                                            if let Ok(mut d) = ducking.lock() {
+                                                d.handle_voice_activity(*from, Instant::now());
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
                             }
 
                             Some(Some(Ok(StreamItem::FileUpload(h, r)))) => {
@@ -1262,6 +1402,21 @@ async fn ts3_actor(
 
                     if conn_err.is_some() {
                         break 'inner;
+                    }
+
+                    if logged_connected && Instant::now() >= occupancy_next {
+                        occupancy_next = Instant::now() + Duration::from_millis(500);
+                        let occ_snapshot = snapshot_channel_occupancy(&con);
+                        apply_channel_occupancy(
+                            occ_snapshot,
+                            &status,
+                            &playback,
+                            &ducking,
+                            &auto_paused,
+                            auto_pause_enabled,
+                            &events_tx,
+                        )
+                        .await;
                     }
                 }
 
@@ -1375,6 +1530,11 @@ async fn ts3_actor(
         };
         let _ = tokio::time::timeout(Duration::from_millis(500), drain).await;
 
+        if let Ok(mut d) = ducking.lock() {
+            d.reset();
+        }
+        auto_paused.store(false, Ordering::SeqCst);
+
         if shutdown_token.is_cancelled() {
             break;
         }
@@ -1407,6 +1567,7 @@ async fn playback_loop(
     mut paused_rx: watch::Receiver<bool>,
     cancel: CancellationToken,
     status: Arc<Mutex<SharedStatus>>,
+    ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
 ) -> Result<()> {
     let playback_started = Instant::now();
     let start_time_s = if start_time_s.is_finite() {
@@ -1737,6 +1898,10 @@ async fn playback_loop(
             }
         }
 
+        if let Ok(mut d) = ducking.lock() {
+            d.apply_to_stereo_frame(&mut float_buf, fs, now);
+        }
+
         let len = encoder
             .encode_float(&float_buf, &mut opus_out)
             .map_err(|e| anyhow!("opus encode failed: {e}"))?;
@@ -1838,17 +2003,6 @@ async fn main() -> Result<()> {
         });
     }
 
-    let ts3_task = {
-        let events_tx_clone = events_tx.clone();
-        let shutdown_token_clone = shutdown_token.clone();
-        tokio::spawn(async move {
-            if let Err(e) = ts3_actor(ts3_audio_rx, ts3_notice_rx, ts3_cmd_rx, events_tx_clone, shutdown_token_clone).await {
-                error!(%e, "ts3 actor exited");
-            }
-            TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
-        })
-    };
-
     let persist_file = resolve_repo_relative(&get_env("TSBOT_VOICE_STATE_FILE", "./logs/voice_state.json"));
 
     let mut init_status = SharedStatus::idle();
@@ -1861,6 +2015,45 @@ async fn main() -> Result<()> {
         init_status.fx_bass_db = ps.fx_bass_db.clamp(0.0, 18.0);
         init_status.fx_reverb_mix = ps.fx_reverb_mix.clamp(0.0, 1.0);
     }
+
+    let shared_status = Arc::new(Mutex::new(init_status));
+    let shared_playback = Arc::new(Mutex::new(None));
+    let ducking_cfg = ducking_config_from_env();
+    let shared_ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(ducking_cfg)));
+    let shared_auto_paused = Arc::new(AtomicBool::new(false));
+    info!(
+        ducking_enabled = ducking_cfg.enabled,
+        ducking_volume_percent = ducking_cfg.volume_percent,
+        auto_pause_empty_channel = env_flag("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL"),
+        "voice behavior flags loaded"
+    );
+
+    let ts3_task = {
+        let status_clone = shared_status.clone();
+        let playback_clone = shared_playback.clone();
+        let ducking_clone = shared_ducking.clone();
+        let auto_paused_clone = shared_auto_paused.clone();
+        let events_tx_clone = events_tx.clone();
+        let shutdown_token_clone = shutdown_token.clone();
+        tokio::spawn(async move {
+            if let Err(e) = ts3_actor(
+                ts3_audio_rx,
+                ts3_notice_rx,
+                ts3_cmd_rx,
+                status_clone,
+                playback_clone,
+                ducking_clone,
+                auto_paused_clone,
+                events_tx_clone,
+                shutdown_token_clone,
+            )
+            .await
+            {
+                error!(%e, "ts3 actor exited");
+            }
+            TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
+        })
+    };
 
     let (persist_tx, mut persist_rx) = mpsc::channel::<PersistedVoiceState>(32);
     {
@@ -1914,8 +2107,10 @@ async fn main() -> Result<()> {
     }
 
     let svc = VoiceServiceImpl {
-        status: Arc::new(Mutex::new(init_status)),
-        playback: Arc::new(Mutex::new(None)),
+        status: shared_status,
+        playback: shared_playback,
+        ducking: shared_ducking,
+        auto_paused: shared_auto_paused,
         ts3_audio_tx,
         ts3_notice_tx,
         ts3_cmd_tx,

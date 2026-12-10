@@ -24,10 +24,13 @@ export const zhCN = {
 
   'source.netease': '网易云音乐',
   'source.qqmusic': 'QQ 音乐',
+  'source.kugou': '酷狗音乐',
+  'source.jellyfin': 'Jellyfin',
   'source.bilibili': 'B 站视频',
   'source.ytdlp': 'YouTube / yt-dlp',
   'source.url': '直链 / 电台',
   'source.local': '本地音频',
+  'source.upload': '拖拽上传',
 
   'search.title': '搜索媒体',
   'search.platformLabel': '媒体平台:',

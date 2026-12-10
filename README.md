@@ -7,8 +7,8 @@
 <p><strong>TeamSpeak 3 / 6 &amp; Discord 多平台音乐机器人</strong></p>
 
 <p>
-通过聊天指令或中英双语 Web 控制台点播 <b>网易云音乐、QQ 音乐、Bilibili、YouTube (yt-dlp)、直链电台与本地音频</b>，<br />
-内置播放队列、逐字双语歌词、5 套全景播放页、16 套主题、实时音效与多架构 Docker / NAS 应用商店模板。
+通过聊天指令或中英双语 Web 控制台点播 <b>网易云音乐、QQ 音乐、酷狗直连、Jellyfin 私有曲库、Bilibili、YouTube (yt-dlp)、直链电台、本地音频与拖拽上传临时音视频</b>，<br />
+内置人声闪避、频道无人自动暂停、队列清单与重启续播、逐字双语歌词、5 套全景播放页、16 套主题、实时音效与多架构 Docker / NAS 应用商店模板。
 </p>
 
 <p>
@@ -149,11 +149,12 @@
 
 | 能力维度 | 说明 |
 | --- | --- |
-| **TeamSpeak 语音支持** | 通过独立的 Rust `voice-service` 原生连接 **TS3 / TS6** 频道播放立体声音频并收发聊天指令 |
-| **三平台音乐源** | **网易云音乐**（外接 `NeteaseCloudMusicApi`）、**QQ 音乐**（内建）与 **Bilibili 音频**（内建，含分 P / 合集 / 收藏夹 / AI 字幕） |
+| **TeamSpeak 语音支持** | 通过独立的 Rust `voice-service` 原生连接 **TS3 / TS6** 频道播放立体声音频、收发聊天指令，并支持可选 **人声闪避（Voice Ducking）** 与 **频道无人自动暂停/恢复** |
+| **多平台音乐源** | **网易云音乐**（外接 `NeteaseCloudMusicApi`）、**QQ 音乐**（内建，含 24h 托管自动续期）、**酷狗音乐**（内建直连 + KRC 歌词解码）、**Jellyfin 私有曲库**（可选，支持电台与同步歌词）与 **Bilibili 音频**（内建，含分 P / 合集 / 收藏夹 / AI 字幕） |
 | **全景播放页** | **5 套可切换布局**（经典两栏 / 居中画板 / 逐字流体 / 黑胶唱机 / Hi-Fi 磁带机）+ **4 种动态渲染背景** + **24 组预设** + **OKLab 封面自动取色** |
 | **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、**中英双语界面（i18n，支持 `?lang=en` 与一键切换）**、自适应 4 柱声波 Logo |
-| **通用音源扩展** | 内建 **`yt-dlp`**（YouTube / SoundCloud / 播客等千余站点搜索与歌单解析）、**直链 / 网络电台**（默认 SSRF 防护）与 **本地音频库**（支持目录浏览与同名 `.lrc` 歌词） |
+| **通用音源与快捷点歌** | 内建 **`yt-dlp`**（YouTube / SoundCloud / 播客等千余站点）、**直链 / 网络电台**（SSRF 防护）、**本地音频库**、可选 **网页拖拽上传音视频临时播歌**（视频自动抽音轨、播完自动清理），以及 **App 分享文案/短链自动识别**与聊天 `!play #序号` |
+| **队列清单与续播** | 支持可选 **保存/替换/追加已存队列清单**（Web + `!save` / `!load` / `!queues`）及 **服务重启自动恢复队列播放** |
 | **可选 Discord 驱动** | 复用同一 gRPC 语音契约，搭配 `docker-compose.discord.yml` 即可接入 Discord（支持强制 **DAVE 端到端语音加密**与 `!join` / `!leave`） |
 | **NAS / 面板商店** | [deploy/appstores/](deploy/appstores/README.md) 内置 **1Panel / CasaOS / Unraid / 飞牛 fnOS / 绿联 / 群晖** 粘贴即用模板 |
 | **播控与输出音效** | 四态播控循环、滚轮微调音量与数字滚动动画，控制台与播放页统一的毛玻璃「输出音效」浮层（支持 `audio_fx_admin_only` 权限锁定） |
@@ -243,10 +244,24 @@ npx NeteaseCloudMusicApi@latest
 # docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
 ```
 
-#### QQ 音乐（内建）
+#### QQ 音乐（内建 + 托管自动续期）
 
 - 后端直接提供搜索、歌曲详情、歌单详情、歌词、专辑/歌手/MV 信息与播放链接，无需额外部署独立 QQ 音乐 API 服务。
 - 播放链接、用户歌单等依赖登录态的能力通常需要管理员 QQ 音乐 Cookie，可在 Web 控制台扫码登录或通过 `/admin/qqmusic/*` 接口写入。
+- **托管自动续期状态面板**：通过扫码登录拿到 OAuth 续期凭据后，后端会每 24 小时或在到期前自动续期；授权页实时展示续期状态（运行中 / 重试中 / 需重新扫码 / 仅手动 Cookie）、上次与下次续期时间，并提供「立即续期」按钮。
+
+#### 酷狗音乐（内建直连）
+
+- 内建纯 Python 酷狗直连适配器，**无需额外部署 API 容器**，支持搜索、播放、推荐歌单、私人电台 FM、KRC 加密歌词解码为 LRC，以及可选的扫码/Cookie 登录。
+
+#### Jellyfin 私有音乐库（可选）
+
+- 在「系统配置 → 音乐接口配置 → Jellyfin」中开启，支持 **API Key + User ID** 或 **用户名密码** 两种认证方式与「测试连接」按钮。
+- 支持搜索曲目、浏览专辑与歌单、Instant Mix 电台、直连或转码串流、同步歌词、封面后端代理（不向浏览器暴露 API Key）与播放进度回传。
+
+#### 网页拖拽上传本地音视频临时播歌（可选）
+
+- 在「系统配置 → 队列与上传」开启后，搜索页新增「拖拽上传」标签，支持拖拽音频或视频文件（视频自动通过 FFmpeg 无损抽音轨，支持立即播放 / 下一首 / 加入队尾），歌曲播放结束、停止、移除或清空队列后自动清理临时文件。
 
 #### Bilibili 音频（内建）
 
@@ -265,7 +280,10 @@ npx NeteaseCloudMusicApi@latest
 | `歌单 id:<ID>` | `playlist id:<ID>` | 直接按网易云歌单 ID 加入队列，无需先搜索（如 `歌单 id:123456789`，ID 须为正整数）。 |
 | `选择 <编号>` | `select <number>` | 从最近一次歌单搜索结果中选择歌单并加入可用曲目；空闲时自动播放。 |
 | `播放` | `play` | 无参数时立即播放队列中的第一首歌曲。 |
-| `播放 <ID或关键词>` | `play <ID or keywords>` | 检索并立即播放指定歌曲。 |
+| `播放 <ID/关键词/分享链接/#序号>` | `play <ID / keywords / share URL / #N>` | 检索并立即播放；支持直接粘贴网易云/QQ/B站/酷狗 App 分享文案或短链（`163cn.tv`、`c*.y.qq.com`、`b23.tv`、`t*.kugou.com`），或配合搜索缓存使用 `#1`～`#10` 快捷选曲。 |
+| `搜索 [-n\|-q\|-k\|-j] <关键词>` | `search [-n\|-q\|-k\|-j] <keywords>` | 按平台检索歌曲（网易云 / QQ / 酷狗 / Jellyfin）并缓存结果供 `#序号` 点播；长消息自动按 UTF-8 字节分段防截断。 |
+| `酷狗 <关键词>` / `jellyfin <关键词>` | `kg <keywords>` / `jf <keywords>` | 直接点播酷狗或 Jellyfin 曲目（对应 `kgadd` / `jfadd` 仅加入队尾）。 |
+| `保存队列 <名称>` / `加载队列 [-a] <名称>` / `队列清单` | `save <name>` / `load [-a] <name>` / `queues` | 保存当前队列为清单、替换或追加（`-a`）已存清单、列出所有已存清单（需开启队列清单开关）。 |
 | `清空` | `clear` | 清空播放队列、停止当前播放、取消正在加载的曲目并重置随机队列。 |
 | `随机` / `随机播放` | `random` / `shuffle` | 切换为随机播放；空闲时立即从当前队列随机选曲。 |
 | `顺序` / `顺序播放` | `order` | 切换回顺序播放。 |
@@ -638,6 +656,12 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | 补充单次部署连接多个 TeamSpeak 服务器的多机器人使用需求（[Issue #18](https://github.com/yichen11818/NeteaseTSBot/issues/18)）。 |
 
 也感谢所有试用、讨论和分享项目的朋友。欢迎通过 [贡献指南](CONTRIBUTING.md) 继续参与，或提交 PR 补充遗漏的贡献记录。
+
+### 开源借鉴与特别致谢
+
+- **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)**（MIT）— 人声闪避、频道无人自动暂停、已存队列清单与重启续播、Jellyfin 曲库适配、拖拽上传临时音视频、QQ 音乐托管自动续期、App 分享短链解析与酷狗直连等能力参考了该项目的思路与实现。
+- **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)**（MIT）— 酷狗音乐客户端加密、签名与 KRC 歌词解码协议参考。
+- **[Jellyfin](https://jellyfin.org/)** — 开源媒体服务器，提供开放的音乐库与播放汇报 API。
 
 ### 社区支持与友情链接
 

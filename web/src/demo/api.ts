@@ -132,6 +132,16 @@ function initialHistory(): Track[] {
   return source.map((song, idx) => toQueueTrack(song, idx + 1))
 }
 
+type SavedQueueDemo = {
+  id: number
+  name: string
+  description: string
+  item_count: number
+  created_at: string
+  updated_at: string
+  tracks: Track[]
+}
+
 let queue = initialQueue()
 let nextId = queue.length + 1
 let currentId: number | null = queue[0]?.id ?? null
@@ -143,6 +153,18 @@ let shuffled = false
 let repeat = 'all'
 let history = initialHistory()
 let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
+let savedQueues: SavedQueueDemo[] = [
+  {
+    id: 1,
+    name: 'Late Night Focus',
+    description: '',
+    item_count: Math.min(3, queue.length),
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    tracks: queue.slice(0, 3).map((t) => ({ ...t })),
+  },
+]
+let nextSavedQueueId = 2
 
 const initialSettings = () => ({
   'web.app_name': 'TSBot',
@@ -215,6 +237,18 @@ export function resetDemo() {
   repeat = 'all'
   history = initialHistory()
   fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
+  savedQueues = [
+    {
+      id: 1,
+      name: 'Late Night Focus',
+      description: '',
+      item_count: Math.min(3, queue.length),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      tracks: queue.slice(0, 3).map((t) => ({ ...t })),
+    },
+  ]
+  nextSavedQueueId = 2
   settings = initialSettings()
   applyPending = false
 }
@@ -350,12 +384,24 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   updateClock()
   let result: unknown
 
+  const demoFeatures = {
+    saved_queues_enabled: true,
+    auto_resume_queue_on_startup: false,
+    upload_media_enabled: false,
+    upload_media_max_mb: 200,
+    jellyfin_enabled: false,
+    kugou_enabled: true,
+    qqmusic_auto_renew_enabled: true,
+  }
+
   if (method === 'GET' && route === '/auth/status') result = auth
+  else if (method === 'GET' && route === '/features') result = demoFeatures
   else if (method === 'GET' && route === '/config/public') {
     result = {
       app_name: settings['web.app_name'],
       app_icon: '',
       log_level: 'WARN',
+      features: demoFeatures,
       music_quality: {
         netease: {
           default: settings['backend.netease_default_quality'],
@@ -365,6 +411,8 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
           default: settings['backend.qqmusic_default_quality'],
           options: qualityOptions['backend.qqmusic_default_quality'],
         },
+        kugou: { default: '320', options: ['128', '320', 'flac', 'high'] },
+        jellyfin: { default: 'direct', options: ['direct', '320', '192', '128'] },
       },
     }
   } else if (method === 'GET' && route === '/voice/status') {
@@ -737,11 +785,174 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         check('netease', '网易云 API', '模拟音乐接口就绪'),
       ],
     }
+  } else if (route === '/saved-queues' && method === 'GET') {
+    result = {
+      enabled: true,
+      items: savedQueues.map(({ tracks: _tracks, ...meta }) => meta),
+    }
+  } else if (route === '/saved-queues' && method === 'POST') {
+    const name = String(body.name || '').trim()
+    if (!name) throw new Error('清单名称不能为空')
+    if (!queue.length) throw new Error('当前播放队列为空')
+    const nowIso = new Date().toISOString()
+    const existing = savedQueues.find((q) => q.name.toLowerCase() === name.toLowerCase())
+    let entry: SavedQueueDemo
+    if (existing) {
+      existing.tracks = queue.map((t) => ({ ...t }))
+      existing.item_count = existing.tracks.length
+      existing.updated_at = nowIso
+      entry = existing
+    } else {
+      entry = {
+        id: nextSavedQueueId++,
+        name,
+        description: String(body.description || ''),
+        item_count: queue.length,
+        created_at: nowIso,
+        updated_at: nowIso,
+        tracks: queue.map((t) => ({ ...t })),
+      }
+      savedQueues.unshift(entry)
+    }
+    const { tracks: _tracks, ...meta } = entry
+    result = { ok: true, saved_queue: { ...meta, skipped_uploads: 0 } }
+  } else if (/^\/saved-queues\/\d+\/load$/.test(route) && method === 'POST') {
+    const id = Number(route.split('/')[2])
+    const found = savedQueues.find((q) => q.id === id)
+    if (!found) throw new Error('未找到对应的已存队列清单')
+    const mode = body.mode === 'append' ? 'append' : 'replace'
+    const cloned = found.tracks.map((t) => ({ ...t, id: nextId++ }))
+    if (mode === 'replace') {
+      queue = cloned
+      if (cloned.length && body.auto_play !== false) choose(cloned[0].id)
+    } else {
+      queue.push(...cloned)
+      if (currentId === null && cloned.length && body.auto_play !== false) choose(cloned[0].id)
+    }
+    result = { ok: true, loaded_count: cloned.length, mode }
+  } else if (/^\/saved-queues\/\d+$/.test(route) && method === 'DELETE') {
+    const id = Number(route.split('/')[2])
+    savedQueues = savedQueues.filter((q) => q.id !== id)
+    result = { ok: true }
+  } else if (route === '/kugou/search' && method === 'GET') {
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const songs = data.songs
+      .filter((song) => `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword))
+      .map((song) => ({
+        id: `demo${song.id}hash|0|0`,
+        name: song.name,
+        artist: song.artists.join(' / '),
+        album: song.album,
+        duration_ms: song.durationSec * 1000,
+        cover_url: song.cover || fallbackCover,
+      }))
+    result = { songs, total: songs.length }
+  } else if (route === '/kugou/playlists' && method === 'GET') {
+    result = {
+      playlists: data.playlists.slice(0, 6).map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        cover_url: p.cover || fallbackCover,
+        track_count: p.trackCount,
+      })),
+    }
+  } else if (route === '/kugou/fm' && method === 'GET') {
+    result = {
+      songs: data.songs.slice(0, 5).map((song) => ({
+        id: `demo${song.id}hash|0|0`,
+        name: song.name,
+        artist: song.artists.join(' / '),
+        album: song.album,
+        duration_ms: song.durationSec * 1000,
+        cover_url: song.cover || fallbackCover,
+      })),
+    }
+  } else if (route === '/queue/kugou' && method === 'POST') {
+    const id = nextId++
+    const item: Track = {
+      id,
+      title: String(body.title || body.song_id || 'Kugou Track'),
+      artist: String(body.artist || 'Kugou'),
+      album: String(body.album || ''),
+      artwork: String(body.cover_url || fallbackCover),
+      duration: body.duration_ms ? Math.max(1, Math.round(Number(body.duration_ms) / 1000)) : 210,
+      track_id: `kugou:${String(body.song_id || id)}`,
+    }
+    queue.push(item)
+    if (body.play_now) choose(id)
+    result = { ok: true, id }
+  } else if (route === '/jellyfin/status' && method === 'GET') {
+    result = { enabled: false, configured: false }
+  } else if (route === '/upload/media' && method === 'GET') {
+    result = { enabled: false, max_mb: 200, items: [] }
+  } else if (route === '/resolve/share' && method === 'POST') {
+    const text = String(body.text || '').trim()
+    if (!/https?:\/\//i.test(text)) {
+      result = { matched: false }
+    } else {
+      const sample = data.songs[0]
+      const item = toQueueTrack(sample, nextId++, 'netease')
+      if (body.enqueue) {
+        queue.push(item)
+        if (body.play_now) choose(item.id)
+      }
+      result = {
+        matched: true,
+        kind: 'song',
+        platform: 'netease',
+        id: String(sample.id),
+        enqueued: Boolean(body.enqueue),
+        queue_id: body.enqueue ? item.id : undefined,
+        title: sample.name,
+        artist: sample.artists.join(' / '),
+      }
+    }
+  } else if (route === '/admin/qqmusic/refresh' && method === 'POST') {
+    const nowIso = new Date().toISOString()
+    const nextIso = new Date(Date.now() + 86_400_000).toISOString()
+    result = {
+      ok: true,
+      result: 'refreshed',
+      message: '演示模式：已模拟续期 QQ 音乐凭据',
+      session: {
+        renewal_status: 'scheduled',
+        auto_renew_enabled: true,
+        has_renewal_material: true,
+        uin: '10001',
+        authorized_at: nowIso,
+        last_refresh_at: nowIso,
+        next_refresh_at: nextIso,
+        failures: 0,
+        last_error: '',
+      },
+    }
   } else if (
-    ['/admin/status', '/admin/qqmusic/status', '/admin/bilibili/status', '/qqmusic/login/status'].includes(route) &&
+    ['/admin/status', '/admin/qqmusic/status', '/admin/bilibili/status', '/admin/kugou/status', '/qqmusic/login/status'].includes(route) &&
     method === 'GET'
   ) {
-    result = { admin_cookie_set: true, logged_in: true, playwright_available: true, demo: true }
+    const nowIso = new Date().toISOString()
+    const nextIso = new Date(Date.now() + 86_400_000).toISOString()
+    result = {
+      admin_cookie_set: true,
+      logged_in: true,
+      nickname: route === '/admin/kugou/status' ? 'TSBot Demo' : undefined,
+      playwright_available: true,
+      demo: true,
+      session:
+        route === '/admin/qqmusic/status'
+          ? {
+              renewal_status: 'scheduled',
+              auto_renew_enabled: true,
+              has_renewal_material: true,
+              uin: '10001',
+              authorized_at: nowIso,
+              last_refresh_at: nowIso,
+              next_refresh_at: nextIso,
+              failures: 0,
+              last_error: '',
+            }
+          : undefined,
+    }
   } else {
     throw new Error('演示模式不连接真实账号或服务。请部署后使用此功能。')
   }

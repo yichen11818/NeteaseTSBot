@@ -17,6 +17,15 @@
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button
+              v-if="savedQueuesEnabled"
+              @click="showSavedQueues = true"
+              class="btn-secondary text-sm py-1.5 px-3"
+              :title="bi('已存队列清单', 'Saved Queues')"
+            >
+              <Bookmark :size="16" />
+              <span class="hidden sm:inline">{{ bi('清单', 'Saved') }}</span>
+            </button>
+            <button
               @click="loadTracks"
               class="btn-secondary text-sm py-1.5 px-3"
               :disabled="loading"
@@ -55,6 +64,12 @@
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
+      <div
+        v-if="actionStatus"
+        class="max-w-6xl mx-auto mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+      >
+        {{ actionStatus }}
+      </div>
       <!-- Loading state -->
       <div v-if="loading && !tracks.length" class="flex items-center justify-center h-64">
         <LoadingSpinner :text="bi('加载队列中...', 'Loading queue...')" />
@@ -256,6 +271,13 @@
       </div>
     </div>
   </div>
+  <SavedQueuesModal
+    :visible="showSavedQueues"
+    :has-tracks="tracks.length > 0"
+    @close="showSavedQueues = false"
+    @loaded="onSavedQueueLoaded"
+    @error="showActionError"
+  />
   <FloatingErrorToast :message="actionError" />
 </template>
 
@@ -275,12 +297,14 @@ import {
   AlertCircle,
   GripVertical,
   Trash2,
-  ListMusic
+  ListMusic,
+  Bookmark
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiDelete } from '../api'
 import LoadingSpinner from './LoadingSpinner.vue'
 import EmptyState from './EmptyState.vue'
 import FloatingErrorToast from './FloatingErrorToast.vue'
+import SavedQueuesModal from './SavedQueuesModal.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useI18n } from '../i18n'
@@ -301,6 +325,9 @@ const tracks = ref<Track[]>([])
 const loading = ref(false)
 const error = ref('')
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
+const { message: actionStatus, showMessage: showActionStatus } = useTransientMessage()
+const savedQueuesEnabled = ref(false)
+const showSavedQueues = ref(false)
 const searchQuery = ref('')
 const selectedTracks = ref<Set<number>>(new Set())
 const currentPlayingId = ref<number | null>(null)
@@ -515,7 +542,22 @@ function formatDuration(seconds?: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
+async function loadFeatureFlags() {
+  try {
+    const res = await apiGet<any>('/features')
+    savedQueuesEnabled.value = Boolean(res?.saved_queues_enabled)
+  } catch {
+    savedQueuesEnabled.value = false
+  }
+}
+
+function onSavedQueueLoaded(msg: string) {
+  showActionStatus(msg)
+  void loadTracks()
+}
+
 onMounted(() => {
+    void loadFeatureFlags()
     void loadTracks()
     refreshTimer = window.setInterval(() => {
         if (isDragging.value || savingOrder.value) return

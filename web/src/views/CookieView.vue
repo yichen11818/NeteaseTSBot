@@ -8,7 +8,7 @@
           {{ bi('系统设置', 'System Settings') }}
         </h1>
         <span class="text-sm text-gray-500 hidden md:inline-block border-l border-gray-200 pl-4 h-5 leading-5">
-          {{ bi('管理您的网易云、QQ音乐、B站登录状态和系统配置', 'Manage your Netease, QQ Music, and Bilibili sessions and system settings') }}
+          {{ bi('管理您的网易云、QQ音乐、酷狗、B站登录状态和系统配置', 'Manage your Netease, QQ Music, Kugou, and Bilibili sessions and system settings') }}
         </span>
       </div>
     </div>
@@ -222,6 +222,88 @@
                     <CheckCircle2 :size="16" />
                     {{ bi('服务器已配置有效 Cookie', 'Valid cookie configured on server') }}
                   </div>
+
+                  <!-- Managed Auto-Renewal Status Panel -->
+                  <div
+                    v-if="qqAdminStatus || qqSession"
+                    class="rounded-2xl border border-gray-200 bg-gray-50/70 p-4 md:p-5 space-y-3"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                      <div class="flex items-center gap-2">
+                        <Clock :size="15" class="text-gray-500" />
+                        <span class="text-sm font-bold text-gray-900">
+                          {{ bi('托管自动续期状态', 'Managed Auto-Renewal Status') }}
+                        </span>
+                        <span
+                          :class="[
+                            'text-xs px-2.5 py-0.5 rounded-full font-semibold border',
+                            qqRenewalBadgeClass(qqSession?.renewal_status),
+                          ]"
+                        >
+                          {{ qqRenewalLabel(qqSession?.renewal_status) }}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        @click="refreshQQAdminSession"
+                        :disabled="qqRefreshing || !qqAdminStatus"
+                        class="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
+                      >
+                        <RefreshCw :size="14" :class="{ 'animate-spin': qqRefreshing }" />
+                        {{ qqRefreshing ? bi('续期中…', 'Refreshing…') : bi('立即续期', 'Refresh Now') }}
+                      </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-gray-600">
+                      <div class="rounded-lg bg-white border border-gray-100 px-3 py-2">
+                        <div class="text-gray-400">{{ bi('登录账号 (UIN)', 'Account (UIN)') }}</div>
+                        <div class="font-mono font-medium text-gray-800 mt-0.5 truncate">
+                          {{ qqSession?.uin || '—' }}
+                        </div>
+                      </div>
+                      <div class="rounded-lg bg-white border border-gray-100 px-3 py-2">
+                        <div class="text-gray-400">{{ bi('最近续期时间', 'Last Refreshed') }}</div>
+                        <div class="font-mono font-medium text-gray-800 mt-0.5 truncate">
+                          {{ formatSessionTime(qqSession?.last_refresh_at || qqSession?.authorized_at) }}
+                        </div>
+                      </div>
+                      <div class="rounded-lg bg-white border border-gray-100 px-3 py-2">
+                        <div class="text-gray-400">{{ bi('下次计划续期', 'Next Scheduled Refresh') }}</div>
+                        <div class="font-mono font-medium text-gray-800 mt-0.5 truncate">
+                          {{ formatSessionTime(qqSession?.next_refresh_at) }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      v-if="qqSession?.renewal_status === 'reauth_required' || qqSession?.last_error"
+                      :class="[
+                        'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs',
+                        qqSession?.renewal_status === 'reauth_required'
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800',
+                      ]"
+                    >
+                      <AlertCircle :size="15" class="shrink-0 mt-0.5" />
+                      <span>
+                        {{
+                          qqSession?.last_error ||
+                          bi('QQ 音乐托管登录已失效，请重新点击上方「扫码授权」。', 'QQ Music managed session expired. Please authorize again via QR code.')
+                        }}
+                      </span>
+                    </div>
+                    <p
+                      v-else-if="qqSession?.renewal_status === 'cookie_only'"
+                      class="text-xs text-gray-500 leading-relaxed"
+                    >
+                      {{
+                        bi(
+                          '当前为手动 Cookie 模式，不具备自动续期凭据；如需 24 小时定时托管续期，请使用上方「扫码授权」。',
+                          'Currently in manual cookie mode without refresh credentials. Use QR Authorization above to enable 24h managed auto-renewal.',
+                        )
+                      }}
+                    </p>
+                  </div>
                 </div>
 
                 <div
@@ -409,6 +491,110 @@
             </div>
           </div>
         </section>
+
+        <!-- Kugou Music Admin Section -->
+        <section class="theme-settings-panel bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden relative">
+          <div v-if="!embedded" class="absolute top-0 right-0 p-6 opacity-[0.03] pointer-events-none">
+            <Shield :size="200" class="text-black" />
+          </div>
+
+          <div class="p-5 md:p-8 relative z-10">
+            <div class="flex items-center justify-between mb-6 md:mb-8">
+              <div>
+                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                  {{ bi('酷狗音乐后台授权（可选）', 'Kugou Music Server Authorization (Optional)') }}
+                  <span
+                    :class="[
+                      'text-xs px-2.5 py-1 rounded-full font-semibold border transition-colors',
+                      kugouAdminStatus
+                        ? 'bg-green-50 text-green-700 border-green-200'
+                        : 'bg-gray-100 text-gray-600 border-gray-200'
+                    ]"
+                  >
+                    {{ kugouAdminStatus ? bi('已授权', 'Authorized') : bi('未授权', 'Not authorized') }}
+                  </span>
+                </h2>
+                <p class="text-gray-500 text-sm mt-2">
+                  {{ bi('酷狗直连搜索与试听默认免登录；如需 VIP/高音质播放或减少风控，可扫码或手动配置登录 Cookie', 'Kugou direct search works without login; sign in optionally for VIP/higher quality or to reduce verification prompts') }}
+                </p>
+              </div>
+            </div>
+
+            <div class="space-y-8">
+              <div class="flex flex-col md:flex-row gap-8">
+                <div class="flex-1 space-y-6">
+                  <div class="flex flex-wrap gap-3">
+                    <button @click="startKugouAdminQr" class="btn-primary shadow-blue-200">
+                      <QrCode :size="18" />
+                      {{ bi('扫码授权', 'Authorize via QR') }}
+                    </button>
+                    <button @click="load" class="btn-secondary">
+                      <RefreshCw :size="18" />
+                      {{ bi('刷新状态', 'Refresh Status') }}
+                    </button>
+                    <button
+                      v-if="kugouAdminStatus"
+                      @click="clearKugouAdminCookie"
+                      class="btn-secondary text-red-600 hover:text-red-700 hover:bg-red-50 hover:border-red-200"
+                    >
+                      <LogOut :size="18" />
+                      {{ bi('清除授权', 'Clear Auth') }}
+                    </button>
+                  </div>
+
+                  <div v-if="kugouAdminStatus" class="flex items-center gap-2 text-sm text-green-600 font-medium">
+                    <CheckCircle2 :size="16" />
+                    <span>
+                      {{
+                        kugouNickname
+                          ? bi(`服务器已授权酷狗账号：${kugouNickname}`, `Kugou authorized on server: ${kugouNickname}`)
+                          : bi('服务器已配置酷狗 Cookie', 'Kugou cookie configured on server')
+                      }}
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  v-if="kugouQrImg || kugouQrUrl"
+                  class="flex-shrink-0 flex flex-col items-center gap-4 bg-white p-6 rounded-2xl border border-gray-200 shadow-lg shadow-gray-100 animate-scale-in"
+                >
+                  <img v-if="kugouQrImg" :src="kugouQrImg" alt="kugou admin qr" class="w-48 h-48 object-contain rounded-lg" />
+                  <a
+                    v-else
+                    :href="kugouQrUrl"
+                    target="_blank"
+                    rel="noreferrer"
+                    class="text-xs text-blue-600 underline break-all max-w-[12rem]"
+                  >
+                    {{ kugouQrUrl }}
+                  </a>
+                  <span class="text-sm text-gray-500 font-medium flex items-center gap-1.5">
+                    <Smartphone :size="16" />
+                    {{ bi('请使用酷狗音乐 App 扫码', 'Scan with the Kugou Music app') }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="pt-8 border-t border-gray-100">
+                <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
+                  <Terminal :size="16" class="text-gray-400" />
+                  {{ bi('手动配置', 'Manual Configuration') }}
+                </h3>
+                <div class="flex flex-col md:flex-row gap-3">
+                  <input
+                    v-model="kugouManualCookie"
+                    type="text"
+                    :placeholder="bi('输入酷狗 Cookie (token=...; userid=...)', 'Paste Kugou Cookie (token=...; userid=...)')"
+                    class="input-field flex-1 font-mono text-sm"
+                  />
+                  <button @click="setKugouAdminCookie" class="btn-secondary whitespace-nowrap font-medium">
+                    {{ bi('保存配置', 'Save Cookie') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -416,7 +602,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { apiGet, apiPost } from '../api'
+import { apiDelete, apiGet, apiPost } from '../api'
 import { readServerStorage, removeServerStorage, writeServerStorage } from '../servers'
 import { clearLegacyLocalStorageLikesCache, clearLikesCache } from '../utils/likesCache'
 import { useI18n } from '../i18n'
@@ -432,6 +618,7 @@ import {
   Shield, 
   Terminal, 
   AlertCircle,
+  Clock,
   Download,
   Puzzle
 } from 'lucide-vue-next'
@@ -452,11 +639,19 @@ const adminQrKey = ref('')
 const adminQrImg = ref('')
 
 const qqAdminStatus = ref<boolean>(false)
+const qqSession = ref<any>(null)
+const qqRefreshing = ref<boolean>(false)
 const qqAdminQrKey = ref('')
 const qqAdminQrImg = ref('')
 const qqAdminPtqrtoken = ref('')
 const qqAdminPtLoginSig = ref('')
 const qqAdminAuthUrl = ref('')
+const kugouAdminStatus = ref<boolean>(false)
+const kugouNickname = ref('')
+const kugouQrKey = ref('')
+const kugouQrImg = ref('')
+const kugouQrUrl = ref('')
+const kugouManualCookie = ref('')
 const bilibiliAdminStatus = ref<boolean>(false)
 const bilibiliAdminQrSessionId = ref('')
 const bilibiliAdminQrImg = ref('')
@@ -477,6 +672,7 @@ const status = ref('')
 let userTimer: number | null = null
 let adminTimer: number | null = null
 let qqAdminTimer: number | null = null
+let kugouAdminTimer: number | null = null
 let bilibiliAdminTimer: number | null = null
 
 function getAdminHeaders(): Record<string, string> {
@@ -490,10 +686,21 @@ async function load() {
   adminStatus.value = !!st?.admin_cookie_set
 
   try {
-    const qst = await apiGet<{ admin_cookie_set: boolean }>('/admin/qqmusic/status', getAdminHeaders())
+    const qst = await apiGet<{ admin_cookie_set: boolean; session?: any }>('/admin/qqmusic/status', getAdminHeaders())
     qqAdminStatus.value = !!qst?.admin_cookie_set
+    qqSession.value = qst?.session || null
   } catch {
     qqAdminStatus.value = false
+    qqSession.value = null
+  }
+
+  try {
+    const kst = await apiGet<any>('/admin/kugou/status', getAdminHeaders())
+    kugouAdminStatus.value = !!kst?.admin_cookie_set || !!kst?.logged_in
+    kugouNickname.value = String(kst?.nickname || '')
+  } catch {
+    kugouAdminStatus.value = false
+    kugouNickname.value = ''
   }
 
   try {
@@ -654,6 +861,138 @@ async function checkQQAdminQr() {
   }
 }
 
+function qqRenewalLabel(state?: string): string {
+  switch (state) {
+    case 'scheduled':
+      return bi('自动续期运行中', 'Auto-Renewal Active')
+    case 'retrying':
+      return bi('重试中', 'Retrying')
+    case 'reauth_required':
+      return bi('需重新扫码', 'Re-Auth Required')
+    case 'cookie_only':
+      return bi('仅手动 Cookie', 'Manual Cookie Only')
+    case 'disabled':
+      return bi('已关闭自动续期', 'Auto-Renewal Disabled')
+    default:
+      return bi('未授权', 'Not Authorized')
+  }
+}
+
+function qqRenewalBadgeClass(state?: string): string {
+  switch (state) {
+    case 'scheduled':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    case 'retrying':
+      return 'bg-amber-50 text-amber-700 border-amber-200'
+    case 'reauth_required':
+      return 'bg-red-50 text-red-700 border-red-200'
+    case 'cookie_only':
+      return 'bg-blue-50 text-blue-700 border-blue-200'
+    default:
+      return 'bg-gray-100 text-gray-600 border-gray-200'
+  }
+}
+
+function formatSessionTime(iso?: string | null): string {
+  if (!iso) return '—'
+  try {
+    return new Date(iso).toLocaleString()
+  } catch {
+    return String(iso)
+  }
+}
+
+async function refreshQQAdminSession() {
+  qqRefreshing.value = true
+  status.value = ''
+  try {
+    const res = await apiPost<any>('/admin/qqmusic/refresh', {}, getAdminHeaders())
+    if (res?.session) qqSession.value = res.session
+    status.value = String(
+      res?.message || (res?.ok ? bi('QQ 音乐登录凭据已续期', 'QQ Music session refreshed') : bi('续期未成功', 'Refresh did not succeed')),
+    )
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  } finally {
+    qqRefreshing.value = false
+  }
+}
+
+async function startKugouAdminQr() {
+  status.value = ''
+  try {
+    stopKugouAdminPoll()
+    kugouQrImg.value = ''
+    kugouQrUrl.value = ''
+    kugouQrKey.value = ''
+
+    const res = await apiGet<any>('/admin/kugou/qr/key', getAdminHeaders())
+    kugouQrKey.value = String(res?.key || '')
+    kugouQrUrl.value = String(res?.qr_url || '')
+    const b64 = String(res?.qr_image_base64 || '')
+    kugouQrImg.value = b64 ? `data:image/png;base64,${b64}` : ''
+    if (!kugouQrKey.value) throw new Error('failed to get kugou qr key')
+
+    status.value = bi('酷狗登录二维码已生成，请使用酷狗 App 扫码', 'Kugou QR created. Scan with Kugou Music app.')
+    kugouAdminTimer = window.setInterval(checkKugouAdminQr, 2000)
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  }
+}
+
+async function checkKugouAdminQr() {
+  try {
+    if (!kugouQrKey.value) return
+    const res = await apiGet<any>(`/admin/kugou/qr/check?key=${encodeURIComponent(kugouQrKey.value)}`, getAdminHeaders())
+    const st = String(res?.status || '')
+    if (st === 'waiting') {
+      status.value = bi('酷狗二维码等待扫码…', 'Kugou QR waiting...')
+      return
+    }
+    if (st === 'scanned') {
+      status.value = bi('酷狗已扫码，请在手机端确认', 'Kugou QR scanned — confirm on phone')
+      return
+    }
+    if (st === 'confirmed') {
+      status.value = bi('酷狗后台授权成功', 'Kugou admin authorized')
+      kugouQrImg.value = ''
+      kugouQrUrl.value = ''
+      stopKugouAdminPoll()
+      await load()
+      return
+    }
+    status.value = bi('酷狗二维码已过期', 'Kugou QR expired')
+    stopKugouAdminPoll()
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  }
+}
+
+async function setKugouAdminCookie() {
+  status.value = ''
+  try {
+    const cookie = kugouManualCookie.value
+    if (!cookie.trim()) throw new Error('cookie is empty')
+    await apiPost<any>('/admin/kugou/cookie', { cookie }, getAdminHeaders())
+    kugouManualCookie.value = ''
+    status.value = bi('酷狗后台 Cookie 已保存', 'Kugou admin cookie saved')
+    await load()
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  }
+}
+
+async function clearKugouAdminCookie() {
+  status.value = ''
+  try {
+    await apiDelete<any>('/admin/kugou/cookie', getAdminHeaders())
+    status.value = bi('已清除酷狗后台授权', 'Kugou admin cookie cleared')
+    await load()
+  } catch (e: any) {
+    status.value = String(e?.message ?? e)
+  }
+}
+
 async function setQQAdminCookie() {
   status.value = ''
   try {
@@ -766,6 +1105,13 @@ function stopQQAdminPoll() {
   if (qqAdminTimer !== null) {
     clearInterval(qqAdminTimer)
     qqAdminTimer = null
+  }
+}
+
+function stopKugouAdminPoll() {
+  if (kugouAdminTimer !== null) {
+    clearInterval(kugouAdminTimer)
+    kugouAdminTimer = null
   }
 }
 
@@ -893,6 +1239,7 @@ onUnmounted(() => {
   stopUserPoll()
   stopAdminPoll()
   stopQQAdminPoll()
+  stopKugouAdminPoll()
   stopBilibiliAdminPoll()
   stopPlaywrightInstallPoll()
 })

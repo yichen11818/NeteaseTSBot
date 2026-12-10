@@ -97,6 +97,26 @@ describe('offline demo behavior', () => {
     expect(() => send('/admin/settings', { values: { 'voice.ts3_server_password': 'secret' } }, 'PUT')).toThrow('凭据')
     expect(() => send('/admin/settings', { values: { constructor: 'invalid' } }, 'PUT')).toThrow('凭据')
     expect(() => send('/admin/assets/web-app-icon', {}, 'PUT')).toThrow('演示模式')
+    expect(() => send('/upload/media', {}, 'POST')).toThrow('演示模式')
     expect(() => get('/unknown')).toThrow('演示模式')
+  })
+
+  it('supports demo saved queues, kugou search, feature flags, and qq managed status', () => {
+    const features = get('/features')
+    expect(features.saved_queues_enabled).toBe(true)
+    expect(features.kugou_enabled).toBe(true)
+
+    const saved = send('/saved-queues', { name: 'Demo Mix' })
+    expect(saved.ok).toBe(true)
+    const list = get('/saved-queues').items
+    expect(list.some((item: any) => item.name === 'Demo Mix')).toBe(true)
+    const targetId = list.find((item: any) => item.name === 'Demo Mix').id
+    const loaded = send(`/saved-queues/${targetId}/load`, { mode: 'append' })
+    expect(loaded.ok).toBe(true)
+
+    const kg = get('/kugou/search?keywords=')
+    expect(kg.songs.length).toBeGreaterThan(0)
+    const qqSt = get('/admin/qqmusic/status')
+    expect(qqSt.session?.renewal_status).toBe('scheduled')
   })
 })

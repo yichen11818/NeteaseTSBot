@@ -7,8 +7,8 @@
 <p><strong>Self-Hosted TeamSpeak 3 / 6 &amp; Discord Multi-Source Music Bot</strong></p>
 
 <p>
-Stream <b>YouTube (yt-dlp), Direct Audio / Radio URLs, Local Audio, QQ Music, Bilibili &amp; Netease</b> via chat commands or a bilingual EN/ZH Web console,<br />
-with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stereo FX &amp; multi-arch Docker / NAS templates.
+Stream <b>Netease, QQ Music, Kugou Direct, Jellyfin, Bilibili, YouTube (yt-dlp), Direct Radio URLs, Local Audio &amp; Drag-and-Drop Temp Uploads</b> via chat commands or a bilingual EN/ZH Web console,<br />
+with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stereo FX &amp; multi-arch Docker / NAS templates.
 </p>
 
 <p>
@@ -149,11 +149,12 @@ with synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stere
 
 | Area | Overview |
 | --- | --- |
-| **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback and text chat control |
-| **3 Music Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
+| **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback, text chat control, optional **Voice Ducking** (smooth Attack/Hold/Release), and **Empty-Channel Auto-Pause / Resume** |
+| **Multi-Platform Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in + 24h managed auto-renewal), **Kugou Direct** (built-in zero-container adapter + KRC lyrics), **Jellyfin** (optional personal music library), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
 | **Fullscreen Player** | **5 switchable layouts** (Split / Stage / Lyric Sweep / Vinyl / Cassette) + **4 dynamic GL/Canvas backdrops** + **24 presets** + **OKLab cover palette extraction** |
 | **16 Accessible Themes & i18n** | **8 light & 8 dark** WCAG-verified console themes, **full English & Chinese UI (`?lang=en` + auto-detect)**, adaptive 4-bar waveform `BrandLogo` |
-| **Universal Music Sources** | Built-in **`yt-dlp`** (YouTube, SoundCloud, podcasts, 1,000+ sites & playlists), **direct audio / radio URLs** (SSRF-guarded), and **local music library** (folder browser + sidecar `.lrc` lyrics) |
+| **Universal Sources & Share Links** | Built-in **`yt-dlp`**, **direct audio / radio URLs** (SSRF-guarded), **local music library**, optional **Web drag-and-drop audio/video temp upload** (auto audio extraction & auto-cleanup), plus **App share copy / short-link auto-resolution** & chat `!play #N` |
+| **Saved Queues & Auto-Resume** | Optional **Saved Queues** (Web UI + `!save` / `!load [-a]` / `!queues`) and **Auto-Resume Queue on Startup** |
 | **Optional Discord Driver** | Drop-in gRPC voice service via `docker-compose.discord.yml` with mandatory **DAVE E2EE** (`discord.py >= 2.7` + `davey`) and `!join` / `!leave` |
 | **NAS & Panel App Stores** | Ready-to-import packages for **1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology & Portainer** in [deploy/appstores/](deploy/appstores/README.md) |
 | **Playback & Audio FX** | 4-mode cycling, wheel volume control with rolling readout, and matching frosted glass Audio Effects popover (with `audio_fx_admin_only` lock) |
@@ -241,10 +242,24 @@ npx NeteaseCloudMusicApi@latest
 # docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
 ```
 
-#### QQ Music (Built-in)
+#### QQ Music (Built-in + Managed Auto-Renewal)
 
 - Search, track details, playlists, lyrics, album/artist/MV metadata, and stream resolution are built directly into the backend.
 - Play URLs and user playlists usually require an admin QQ Music cookie, configurable via QR login in the Web console or `/admin/qqmusic/*`.
+- **Managed Auto-Renewal Panel**: QR authorization stores OAuth renewal credentials to automatically refresh every 24h (or before expiry), displaying live renewal state (`scheduled` / `retrying` / `reauth_required` / `cookie_only`), timestamps, and a manual **Refresh Now** trigger.
+
+#### Kugou Music (Built-in Direct Adapter)
+
+- Self-contained pure-Python Kugou direct adapter (no external API container required) supporting search, playback, recommended playlists, Personal FM, KRC XOR+zlib lyric decoding to LRC, and optional QR / Cookie login.
+
+#### Jellyfin Personal Music Library (Optional)
+
+- Enable under **System settings → Jellyfin** with either **API Key + User ID** or **Username & Password** auth and a built-in **Test Connection** button.
+- Supports track search, album/playlist browsing, Instant Mix radio, direct or transcoded streaming, synced lyrics, proxied cover art (keeping API keys hidden from browsers), and playback progress reporting.
+
+#### Drag-and-Drop Temporary Media Upload (Optional)
+
+- Enable under **System settings → Queue & Uploads** to upload local audio or video files directly from the Search view (videos automatically extract their audio stream via FFmpeg; supports Play Now / Play Next / Append) with automatic temporary file cleanup once finished or removed from the queue.
 
 #### Bilibili Audio (Built-in)
 
@@ -263,7 +278,10 @@ Commands accept Chinese or English and an optional `!` prefix. The Netease playl
 | `歌单 id:<ID>` | `playlist id:<ID>` | Import a Netease playlist directly by positive integer ID (`playlist id:123456789`). |
 | `选择 <编号>` | `select <number>` | Queue playable tracks from your latest playlist search and start playing if idle. |
 | `播放` | `play` | With no arguments, start playing the first track in the queue. |
-| `播放 <ID或关键词>` | `play <ID or keywords>` | Search and immediately play a matching Netease track. |
+| `播放 <ID/关键词/分享链接/#序号>` | `play <ID / keywords / share URL / #N>` | Search and immediately play; supports pasting Netease / QQ / Bilibili / Kugou app share copy or short links (`163cn.tv`, `c*.y.qq.com`, `b23.tv`, `t*.kugou.com`), or `#1`–`#10` from recent chat search results. |
+| `搜索 [-n\|-q\|-k\|-j] <关键词>` | `search [-n\|-q\|-k\|-j] <keywords>` | Search across Netease / QQ / Kugou / Jellyfin and cache results for `#N` selection; long replies are automatically chunked safely by UTF-8 byte length. |
+| `酷狗 <关键词>` / `jellyfin <关键词>` | `kg <keywords>` / `jf <keywords>` | Search & play directly from Kugou or Jellyfin (`kgadd` / `jfadd` to enqueue without interrupting). |
+| `保存队列 <名称>` / `加载队列 [-a] <名称>` / `队列清单` | `save <name>` / `load [-a] <name>` / `queues` | Save current queue, replace or append (`-a`) a saved queue, or list saved queues (when Saved Queues is enabled). |
 | `清空` | `clear` | Clear the queue, stop current playback, cancel loading tracks, and reset shuffle history. |
 | `随机` / `随机播放` | `random` / `shuffle` | Switch to shuffle mode; starts a random queued track if idle. |
 | `顺序` / `顺序播放` | `order` | Switch back to in-order playback. |
@@ -607,6 +625,12 @@ Thank you to everyone who has contributed code, docs, proposals, bug reports, an
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | Described the need to connect multiple TeamSpeak servers from a single multi-bot deployment ([Issue #18](https://github.com/yichen11818/NeteaseTSBot/issues/18)). |
 
 Thanks also to everyone who tries, discusses, and shares the project. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved, or submit a PR to add any contribution we missed.
+
+### Open-Source Acknowledgments
+
+- **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)** (MIT) — Reference for voice ducking, empty-channel auto-pause/resume, saved queues & startup queue resume, Jellyfin integration, drag-and-drop temp uploads, QQ Music managed auto-renewal, app share link resolution + `#N` selection, and the Kugou direct adapter.
+- **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)** (MIT) — Protocol reference for Kugou client encryption, signing, and KRC lyric decoding.
+- **[Jellyfin](https://jellyfin.org/)** — Open-source media server powering self-hosted music libraries and playback reporting.
 
 ### Community & Friendly Links
 

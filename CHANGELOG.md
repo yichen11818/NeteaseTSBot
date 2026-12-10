@@ -2,6 +2,19 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [Unreleased]
+
+- **人声闪避（Voice Ducking，可选开关）**：在 Rust `voice-service` 实时 PCM 管线中新增平滑 Attack / Hold / Release 音量包络，检测到频道内其他成员发言时自动压低背景音乐，发言结束后平滑恢复（默认关闭，可在「系统配置 → 语音与频道行为」调节目标比例与三段时长）
+- **频道无人自动暂停与恢复（可选开关）**：`voice-service` 监听频道成员进出事件，当频道内无其他成员时自动暂停播放、有人重新进入时自动恢复，且不会覆盖用户手动暂停状态（默认关闭）
+- **保存/加载队列清单与重启自动恢复队列（可选开关）**：新增 `SavedQueue` 持久化表、Web 队列页「清单」弹窗与聊天指令（`!save` / `!load [-a]` / `!queues`），支持一键替换或追加已存队列；并新增可选「重启后自动恢复队列播放」开关（默认关闭）
+- **Jellyfin 私有音乐库适配（可选开关）**：新增 `backend/jellyfin.py` 与前端 Jellyfin 面板，支持 `apikey` 与 `userpass` 两种认证方式、「测试连接」、搜索/专辑/歌单浏览、Instant Mix 电台、直连或转码播放、同步歌词、封面代理（隐藏 API Key）与播放进度回传
+- **网页拖拽上传本地音视频临时播歌（可选开关）**：新增 `backend/upload_media.py` 与前端拖拽上传面板（原始流式上传 + FFmpeg 自动无损抽取视频音轨 + 立即播放/下一首/加入队尾），曲目播放结束、停止、移除或清空队列后自动清理临时文件（默认关闭，大小上限可配置）
+- **QQ 音乐托管自动续期状态面板**：新增 `backend/qqmusic_session.py` 后台 24 小时/到期前自动续期调度器与状态机，Web 授权页新增托管状态卡片（状态徽章、UIN、上次/下次续期时间、失效提醒与「立即续期」按钮）
+- **App 分享文案 / 短链解析与 `!play #序号`**：新增 `backend/song_ref.py`（白名单短链解析 `163cn.tv` / `c*.y.qq.com` / `b23.tv` / `t*.kugou.com`、搜索结果缓存供 `#N` 选曲、UTF-8 字节安全聊天分段）及 Web 搜索框自动识别点歌
+- **酷狗音乐直连音源**：内建纯 Python 酷狗适配器 `backend/kugou.py`（免额外 API 容器），支持搜索、播放（透出 `20028` 风控提示）、KRC 歌词解码、推荐歌单、私人 FM 与可选扫码/Cookie 登录
+- **修复「我的喜欢」曲目过多时 `localStorage` 溢出问题**（[#42](https://github.com/yichen11818/NeteaseTSBot/issues/42)）：网易云喜欢列表缓存迁移至 IndexedDB + 精简载荷 + 内存降级并清理旧缓存
+- **开源致谢**：上述语音行为、队列与音源扩展参考了 [ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)（MIT）与 [MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（MIT）的思路与协议实现。
+
 ## [v1.3.1](docs/releases/v1.3.1.md) - 2026-12-09
 
 - **修复 1Panel 应用模板内网反代解析**：在 `deploy/appstores/1panel/tsbot/` 中增加每实例独立的 `tsbot-internal` 桥接网络与 `backend` / `voice-service` 别名（与 `1panel-network` 并存），避免 Nginx `/api/` 转发失败或多实例 DNS 冲突，并补齐 10 语种表单/简介与 `.gitkeep` 目录

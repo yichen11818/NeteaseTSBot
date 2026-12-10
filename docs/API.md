@@ -1009,6 +1009,40 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | --- | --- | --- | --- |
 | `session_id` | string | 是 | `POST /admin/bilibili/qr/start` 返回的登录会话 ID |
 
+## 11.5 扩展功能接口（特性开关 / 队列清单 / 上传 / 分享解析 / QQ 续期 / Jellyfin / 酷狗）
+
+| 方法 | 路径 | 需要管理员会话 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/features` | 否 | 查询可选功能开关（`saved_queues_enabled`、`upload_media_enabled`、`jellyfin_enabled`、`kugou_enabled` 等） |
+| `GET` | `/saved-queues` | 否 | 列出所有已存队列清单 |
+| `POST` | `/saved-queues` | 否 | 保存当前播放队列（`{"name":"...","overwrite":true}`，自动跳过临时上传项） |
+| `POST` | `/saved-queues/{id}/load` | 否 | 加载已存清单（`{"mode":"replace"\|"append","auto_play":true}`） |
+| `DELETE` | `/saved-queues/{id}` | 否 | 删除指定已存队列清单 |
+| `GET` | `/upload/media` | 否 | 列出当前有效的临时上传音视频 |
+| `POST` | `/upload/media` | 否 | 原始二进制流上传本地音视频（查询参数 `filename`、`action=play\|next\|queue`，视频自动通过 FFmpeg 抽取音轨） |
+| `DELETE` | `/upload/media/{upload_id}` | 否 | 删除临时上传文件 |
+| `POST` | `/resolve/share` | 否 | 解析 App 分享文案或短链（`{"text":"...","enqueue":true,"play_now":true}`），支持网易云/QQ/B站/酷狗/YouTube |
+| `POST` | `/admin/qqmusic/refresh` | 是 | 手动触发一次 QQ 音乐托管凭据续期，并返回最新 `session` 状态 |
+| `GET` | `/jellyfin/status` | 否 | 查询 Jellyfin 启用与连接配置状态 |
+| `GET` | `/jellyfin/overview` | 否 | 获取 Jellyfin 曲库统计、专辑与歌单列表 |
+| `GET` | `/jellyfin/search` | 否 | 搜索 Jellyfin 歌曲（`keywords`、`limit`） |
+| `GET` | `/jellyfin/albums/{album_id}/tracks` | 否 | 获取 Jellyfin 专辑曲目 |
+| `GET` | `/jellyfin/playlists/{playlist_id}/tracks` | 否 | 获取 Jellyfin 歌单曲目 |
+| `GET` | `/jellyfin/mix/{item_id}` | 否 | 获取 Jellyfin Instant Mix 电台推荐曲目 |
+| `GET` | `/jellyfin/image/{item_id}` | 否 | 后端代理获取 Jellyfin 封面图（隐藏 API Key） |
+| `POST` | `/queue/jellyfin` | 否 | 将 Jellyfin 歌曲加入队列或立即播放 |
+| `POST` | `/admin/jellyfin/test` | 是 | 测试 Jellyfin 服务器连接与鉴权 |
+| `GET` | `/kugou/search` | 否 | 酷狗直连搜索（`keywords`、`limit`、`page`） |
+| `GET` | `/kugou/playlists` | 否 | 获取酷狗推荐歌单 |
+| `GET` | `/kugou/playlists/{playlist_id}/songs` | 否 | 获取酷狗歌单歌曲 |
+| `GET` | `/kugou/fm` | 否 | 获取酷狗私人电台 FM 曲目 |
+| `POST` | `/queue/kugou` | 否 | 将酷狗歌曲加入队列或立即播放 |
+| `GET` | `/admin/kugou/status` | 是 | 查询酷狗后台登录态 |
+| `GET` | `/admin/kugou/qr/key` | 是 | 生成酷狗登录二维码（含 `qr_image_base64` 与 `qr_url`） |
+| `GET` | `/admin/kugou/qr/check` | 是 | 轮询酷狗扫码状态并在确认后持久化 Cookie |
+| `POST` | `/admin/kugou/cookie` | 是 | 手动写入酷狗后台 Cookie |
+| `DELETE` | `/admin/kugou/cookie` | 是 | 清除酷狗后台 Cookie |
+
 ## 12. 常见调用流程
 
 ### 12.1 外部机器人接入推荐流程

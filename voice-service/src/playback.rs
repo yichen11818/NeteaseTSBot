@@ -24,6 +24,7 @@ impl VoiceServiceImpl {
         // Serialize replacement through handle registration, including concurrent Play RPCs.
         let mut playback = self.playback.lock().await;
         cancel_playback(playback.take()).await;
+        self.auto_paused.store(false, std::sync::atomic::Ordering::SeqCst);
         if !request.notice.is_empty() {
             let _ = self.ts3_notice_tx.try_send((2, request.notice.clone()));
         }
@@ -50,6 +51,7 @@ impl VoiceServiceImpl {
                 paused_rx,
                 task_cancel.clone(),
                 service.status.clone(),
+                service.ducking.clone(),
             )
             .await;
             if !task_cancel.is_cancelled() {
@@ -93,6 +95,7 @@ impl VoiceServiceImpl {
     pub(super) async fn stop_internal(&self) {
         let mut playback = self.playback.lock().await;
         cancel_playback(playback.take()).await;
+        self.auto_paused.store(false, std::sync::atomic::Ordering::SeqCst);
         self.status.lock().await.stop();
     }
 }

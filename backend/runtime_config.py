@@ -47,6 +47,17 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.netease_api_base", "music_netease", "网易云 API 地址", type="url", env="TSBOT_NETEASE_API_BASE", default="http://127.0.0.1:3000/", backend_attr="netease_api_base"),
     SettingDefinition("backend.netease_default_quality", "music_netease", "默认请求音质", type="select", env="TSBOT_NETEASE_DEFAULT_QUALITY", default="auto", options=NETEASE_QUALITIES, backend_attr="netease_default_quality", help="auto 为自动最高，不是跟随服务器。账号权限与平台风控可能限制实际播放音质；自动最高保留原有标准音质回退。只影响新点播。"),
     SettingDefinition("backend.qqmusic_default_quality", "music_qqmusic", "默认请求音质", type="select", env="TSBOT_QQMUSIC_DEFAULT_QUALITY", default="320", options=QQMUSIC_QUALITIES, backend_attr="qqmusic_default_quality", help="当前适配器支持 M4A、MP3 128 和 MP3 320。请求音质不保证实际格式或完整歌曲，会员权限、资源与试听限制仍适用。只影响新点播。"),
+    SettingDefinition("backend.qqmusic_auto_renew_enabled", "music_qqmusic", "QQ 音乐自动续期", type="boolean", env="TSBOT_QQMUSIC_AUTO_RENEW_ENABLED", default=True, backend_attr="qqmusic_auto_renew_enabled", help="扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。"),
+    SettingDefinition("backend.kugou_enabled", "music_kugou", "启用酷狗音乐音源", type="boolean", env="TSBOT_KUGOU_ENABLED", default=True, backend_attr="kugou_enabled", help="内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与扫码登录。"),
+    SettingDefinition("backend.kugou_default_quality", "music_kugou", "酷狗默认请求音质", type="select", env="TSBOT_KUGOU_DEFAULT_QUALITY", default="320", options=("128", "320", "flac", "high"), backend_attr="kugou_default_quality", help="128/320 为 MP3，flac/high 为无损（需酷狗 VIP 权限）。"),
+    SettingDefinition("backend.jellyfin_enabled", "music_jellyfin", "启用 Jellyfin 音乐库", type="boolean", env="TSBOT_JELLYFIN_ENABLED", default=False, backend_attr="jellyfin_enabled", help="连接自建 Jellyfin 服务器作为音源，支持搜索、专辑/歌单、同步歌词、电台 Instant Mix 与播放进度回传。"),
+    SettingDefinition("backend.jellyfin_url", "music_jellyfin", "Jellyfin 服务器地址", env="TSBOT_JELLYFIN_URL", default="", backend_attr="jellyfin_url", help="例如 http://192.168.1.10:8096 或 https://jellyfin.example.com（不要以 / 结尾）。"),
+    SettingDefinition("backend.jellyfin_auth_mode", "music_jellyfin", "Jellyfin 认证方式", type="select", env="TSBOT_JELLYFIN_AUTH_MODE", default="apikey", options=("apikey", "userpass"), backend_attr="jellyfin_auth_mode", help="apikey：使用 API Key + User ID；userpass：使用用户名和密码自动登录换取 Token。"),
+    SettingDefinition("backend.jellyfin_api_key", "music_jellyfin", "Jellyfin API Key", type="secret", env="TSBOT_JELLYFIN_API_KEY", sensitive=True, backend_attr="jellyfin_api_key", help="在 Jellyfin 控制台「API 密钥」创建后填入（apikey 模式必填）。"),
+    SettingDefinition("backend.jellyfin_user_id", "music_jellyfin", "Jellyfin User ID", env="TSBOT_JELLYFIN_USER_ID", default="", backend_attr="jellyfin_user_id", help="在 Jellyfin 用户页面 URL 的 userId= 参数中获取（apikey 模式必填）。"),
+    SettingDefinition("backend.jellyfin_username", "music_jellyfin", "Jellyfin 用户名", env="TSBOT_JELLYFIN_USERNAME", default="", backend_attr="jellyfin_username", help="userpass 模式使用的 Jellyfin 用户名。"),
+    SettingDefinition("backend.jellyfin_password", "music_jellyfin", "Jellyfin 密码", type="password", env="TSBOT_JELLYFIN_PASSWORD", sensitive=True, backend_attr="jellyfin_password", help="userpass 模式使用的 Jellyfin 密码。"),
+    SettingDefinition("backend.jellyfin_quality", "music_jellyfin", "Jellyfin 播放音质", type="select", env="TSBOT_JELLYFIN_QUALITY", default="direct", options=("direct", "320", "192", "128"), backend_attr="jellyfin_quality", help="direct 为原始文件直传（推荐）；320/192/128 由 Jellyfin 服务端转码，适合公网低带宽。"),
     SettingDefinition("backend.voice_grpc_addr", "backend", "Voice gRPC 地址", env="TSBOT_VOICE_GRPC_ADDR", default="127.0.0.1:50051", backend_attr="voice_grpc_addr"),
     SettingDefinition("backend.log_level", "backend", "后端日志等级", type="select", env="TSBOT_LOG_LEVEL", default="INFO", options=("DEBUG", "INFO", "WARNING", "ERROR"), backend_attr="log_level"),
     SettingDefinition("backend.log_file", "backend", "后端日志文件", env="TSBOT_LOG_FILE", default="logs/backend.log", backend_attr="log_file"),
@@ -65,6 +76,16 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.ytdlp_cookies_file", "music_universal", "yt-dlp Cookies 文件路径（可选）", env="TSBOT_YTDLP_COOKIES_FILE", default="", backend_attr="ytdlp_cookies_file", help="Netscape 格式 cookies.txt 路径；若下方已粘贴 Cookies 内容则优先使用下方内容。"),
     SettingDefinition("backend.ytdlp_cookies", "music_universal", "yt-dlp Cookies 内容（可选）", type="secret", env="TSBOT_YTDLP_COOKIES", sensitive=True, backend_attr="ytdlp_cookies", help="加密存储的 Netscape cookies.txt 文本，用于缓解 VPS IP 访问 YouTube 时的风控验证。"),
     SettingDefinition("backend.audio_fx_admin_only", "audio", "仅管理员可调整音效", type="boolean", env="TSBOT_AUDIO_FX_ADMIN_ONLY", default=False, backend_attr="audio_fx_admin_only", help="开启后只有管理员能修改输出音效，前台播放器不再显示音效入口。"),
+    SettingDefinition("voice.ducking_enabled", "voice_behavior", "启用人声闪避（Voice Ducking）", type="boolean", env="TSBOT_VOICE_DUCKING_ENABLED", default=False, restart="voice", help="当频道内有其他成员说话时，自动平滑压低背景音乐音量，说完后平滑恢复。"),
+    SettingDefinition("voice.ducking_volume_percent", "voice_behavior", "闪避目标音量比例（%）", type="integer", env="TSBOT_VOICE_DUCKING_VOLUME_PERCENT", default=30, minimum=0, maximum=100, restart="voice", strict_integer=True, help="有人说话时将音乐压低至原音量的百分比（0-100，默认 30%）。"),
+    SettingDefinition("voice.ducking_attack_ms", "voice_behavior", "闪避下降时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_ATTACK_MS", default=50, minimum=0, maximum=5000, restart="voice", strict_integer=True, help="检测到人声后压低音量的过渡时长，默认 50ms。"),
+    SettingDefinition("voice.ducking_hold_ms", "voice_behavior", "闪避保持时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_HOLD_MS", default=700, minimum=0, maximum=10000, restart="voice", strict_integer=True, help="说话停顿后保持低音量的缓冲时长，避免句间抖动，默认 700ms。"),
+    SettingDefinition("voice.ducking_release_ms", "voice_behavior", "闪避恢复时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_RELEASE_MS", default=500, minimum=0, maximum=5000, restart="voice", strict_integer=True, help="无人说话后平滑恢复到原音量的时长，默认 500ms。"),
+    SettingDefinition("voice.auto_pause_empty_channel", "voice_behavior", "频道无人时自动暂停", type="boolean", env="TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL", default=False, restart="voice", help="机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复用户手动暂停的曲目。"),
+    SettingDefinition("backend.saved_queues_enabled", "queue_behavior", "启用保存/加载队列清单", type="boolean", env="TSBOT_SAVED_QUEUES_ENABLED", default=False, backend_attr="saved_queues_enabled", help="开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。"),
+    SettingDefinition("backend.auto_resume_queue_on_startup", "queue_behavior", "重启后自动恢复队列播放", type="boolean", env="TSBOT_AUTO_RESUME_QUEUE_ON_STARTUP", default=False, backend_attr="auto_resume_queue_on_startup", help="开启后，服务重启且队列非空时自动从队首恢复播放（不记忆上次曲目内部进度）。"),
+    SettingDefinition("backend.upload_media_enabled", "queue_behavior", "启用网页拖拽上传本地音视频临时播歌", type="boolean", env="TSBOT_UPLOAD_MEDIA_ENABLED", default=False, backend_attr="upload_media_enabled", help="开启后可在搜索页拖拽上传本地音频/视频（视频自动抽取音轨），播放结束或清空队列后自动清理临时文件。"),
+    SettingDefinition("backend.upload_media_max_mb", "queue_behavior", "单次上传文件大小上限（MiB）", type="integer", env="TSBOT_UPLOAD_MEDIA_MAX_MB", default=200, minimum=5, maximum=2048, backend_attr="upload_media_max_mb", strict_integer=True, help="限制单个上传音视频文件的最大体积（5-2048 MiB）。"),
     SettingDefinition("backend.playback_recovery_enabled", "recovery", "自动恢复播放", type="boolean", env="TSBOT_PLAYBACK_RECOVERY_ENABLED", default=True, backend_attr="playback_recovery_enabled", help="对音乐源临时故障安排重试。关闭并应用后会取消等待中的恢复任务，不中断正常播放。"),
     SettingDefinition("backend.playback_retry_count", "recovery", "重试次数", type="integer", env="TSBOT_PLAYBACK_RETRY_COUNT", default=3, minimum=0, maximum=10, backend_attr="playback_retry_count", strict_integer=True, help="不包含首次请求；0 表示首次失败后直接执行下方的耗尽策略。"),
     SettingDefinition("backend.playback_retry_initial_delay_seconds", "recovery", "首次重试间隔（秒）", type="integer", env="TSBOT_PLAYBACK_RETRY_INITIAL_DELAY_SECONDS", default=15, minimum=5, maximum=300, backend_attr="playback_retry_initial_delay_seconds", strict_integer=True),
@@ -200,6 +221,8 @@ def validate_value(definition: SettingDefinition, value: Any) -> Any:
         if definition.key == "web.app_name" and not value:
             raise ValueError("界面名称不能为空")
         if definition.type == "url" and not re.match(r"^https?://", value, re.IGNORECASE):
+            raise ValueError("必须是 http:// 或 https:// 地址")
+        if definition.key == "backend.jellyfin_url" and value and not re.match(r"^https?://", value, re.IGNORECASE):
             raise ValueError("必须是 http:// 或 https:// 地址")
         if definition.options:
             selected = next((option for option in definition.options if option.lower() == value.lower()), None)

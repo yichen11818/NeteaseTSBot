@@ -26,10 +26,13 @@ export const enUS: Record<MessageKey, string> = {
 
   'source.netease': 'Netease',
   'source.qqmusic': 'QQ Music',
+  'source.kugou': 'Kugou',
+  'source.jellyfin': 'Jellyfin',
   'source.bilibili': 'Bilibili',
   'source.ytdlp': 'YouTube / yt-dlp',
   'source.url': 'Direct URL / Radio',
   'source.local': 'Local Audio',
+  'source.upload': 'Upload Media',
 
   'search.title': 'Search Media',
   'search.platformLabel': 'Source:',

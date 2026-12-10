@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Check, Eye, EyeOff, Image as ImageIcon, KeyRound, LogOut, RefreshCw, Save, ServerCog, Trash2, Upload } from 'lucide-vue-next'
-import { apiDelete, apiGet, apiPut, apiPutFile, apiUrl } from '../api'
+import { apiDelete, apiGet, apiPost, apiPut, apiPutFile, apiUrl } from '../api'
 import { logout } from '../auth'
 import { loadAppBranding } from '../appConfig'
 import FloatingToast from '../components/FloatingToast.vue'
@@ -53,10 +53,14 @@ interface ManagedAsset {
 const GROUPS = [
   { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
+  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '人声闪避与频道无人自动暂停', description: '频道内有人说话时自动平滑压低背景音乐，频道无人时自动暂停并在有人回来时恢复（默认关闭，按需开启）。' },
+  { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
   { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、频道与 DAVE 加密', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 Discord 强制 DAVE 端到端加密），支持 !join / !leave 跟随频道。' },
-  { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ 音乐与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏及账号有权限使用的音乐内容。各平台分别登录。' },
+  { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ、酷狗与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
-  { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '独立的默认请求音质', description: '使用内建接口。当前支持 M4A、MP3 128 与 MP3 320；请求音质不保证实际格式、完整歌曲或会员权限。' },
+  { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '音质与托管自动续期', description: '使用内建接口，支持 M4A / MP3 128 / MP3 320，以及扫码登录后的 24 小时自动续期。' },
+  { id: 'music_kugou', label: '酷狗音乐', section: 'common', summary: '内建直连与默认音质', description: '内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与可选扫码登录。' },
+  { id: 'music_jellyfin', label: 'Jellyfin 音乐库', section: 'common', summary: '自建媒体库、直传与电台', description: '连接自建 Jellyfin 服务器播放自有曲库，支持同步歌词、Instant Mix 电台与播放进度回传（默认关闭）。' },
   { id: 'music_universal', label: '通用音源', section: 'common', summary: 'yt-dlp、本地音频与直链策略', description: '配置本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 内网拦截策略，以及 yt-dlp 时长/歌单上限、代理和可选 Cookies。' },
   { id: 'audio', label: '输出音效', section: 'common', summary: '低音、混响、声像与立体声宽度', description: '调整机器人正在发送的音频效果，保存后对所有听众立即生效。' },
   { id: 'music', label: 'B 站与缓存', section: 'common', summary: '点播时长与下载限制', description: '配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
@@ -139,6 +143,8 @@ const assetBusy = ref<Record<string, boolean>>({})
 const loading = ref(true)
 const saving = ref(false)
 const applying = ref(false)
+const jellyfinTesting = ref(false)
+const jellyfinTestResult = ref<{ ok: boolean; text: string } | null>(null)
 const error = ref('')
 const toastMessage = ref('')
 const toastType = ref<'success' | 'error' | 'info'>('info')
@@ -313,6 +319,41 @@ function clearSecret(field: SettingField) {
 function selectGroup(group: string) {
   activeGroup.value = group
   error.value = ''
+  jellyfinTestResult.value = null
+}
+
+async function testJellyfinConnection() {
+  jellyfinTesting.value = true
+  jellyfinTestResult.value = null
+  try {
+    const res = await apiPost<any>('/admin/jellyfin/test', {
+      server_url: String(draft.value['backend.jellyfin_url'] || ''),
+      auth_mode: String(draft.value['backend.jellyfin_auth_mode'] || 'apikey'),
+      api_key: String(draft.value['backend.jellyfin_api_key'] || ''),
+      user_id: String(draft.value['backend.jellyfin_user_id'] || ''),
+      username: String(draft.value['backend.jellyfin_username'] || ''),
+      password: String(draft.value['backend.jellyfin_password'] || ''),
+      quality: String(draft.value['backend.jellyfin_quality'] || 'direct'),
+    })
+    if (res?.ok) {
+      const text = bi(
+        `连接成功：${res.server_name || 'Jellyfin'}${res.version ? ` (v${res.version})` : ''}`,
+        `Connected: ${res.server_name || 'Jellyfin'}${res.version ? ` (v${res.version})` : ''}`,
+      )
+      jellyfinTestResult.value = { ok: true, text }
+      showToast(text, 'success')
+    } else {
+      const text = String(res?.error || bi('连接失败', 'Connection failed'))
+      jellyfinTestResult.value = { ok: false, text }
+      showToast(text, 'error', 6000)
+    }
+  } catch (e: any) {
+    const text = String(e?.message || e)
+    jellyfinTestResult.value = { ok: false, text }
+    showToast(text, 'error', 6000)
+  } finally {
+    jellyfinTesting.value = false
+  }
 }
 
 async function signOut() {
@@ -467,6 +508,24 @@ onBeforeUnmount(() => {
                   class="input-field w-full"
                 />
               </div>
+            </section>
+
+            <section v-if="activeGroup === 'music_jellyfin' && !DEMO_MODE" class="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                class="btn-secondary text-sm"
+                :disabled="jellyfinTesting"
+                @click="testJellyfinConnection"
+              >
+                <RefreshCw :size="15" :class="{ 'animate-spin': jellyfinTesting }" />
+                {{ jellyfinTesting ? bi('测试连接中...', 'Testing...') : bi('测试 Jellyfin 连接', 'Test Jellyfin Connection') }}
+              </button>
+              <span
+                v-if="jellyfinTestResult"
+                :class="['text-xs font-medium', jellyfinTestResult.ok ? 'text-green-600' : 'text-red-600']"
+              >
+                {{ jellyfinTestResult.text }}
+              </span>
             </section>
 
             <section v-if="activeGroup === 'backend'" class="mt-6 border-t border-gray-200 pt-5">

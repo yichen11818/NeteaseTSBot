@@ -25,6 +25,8 @@ import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
+import ExtendedSourcesPanel from '../components/ExtendedSourcesPanel.vue'
+import { looksLikeShareText } from '../utils/shareDetect'
 import { useI18n } from '../i18n'
 import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { buildNeteaseQueuePayload } from '../utils/queue'
@@ -43,8 +45,26 @@ const showSuggestions = ref(false)
 const isSearchFocused = ref(false)
 const defaultKeyword = ref('')
 const { t, bi } = useI18n()
-const selectedPlatform = ref<'netease' | 'qqmusic' | 'bilibili' | 'ytdlp' | 'url' | 'local'>('netease')
+const selectedPlatform = ref<'netease' | 'qqmusic' | 'kugou' | 'jellyfin' | 'bilibili' | 'ytdlp' | 'url' | 'local' | 'upload'>('netease')
+const kugouEnabled = ref(true)
+const jellyfinEnabled = ref(false)
+const uploadMediaEnabled = ref(false)
+const uploadMediaMaxMb = ref(200)
 const isUniversalPlatform = () => selectedPlatform.value === 'ytdlp' || selectedPlatform.value === 'url' || selectedPlatform.value === 'local'
+const isExtendedPlatform = () => selectedPlatform.value === 'kugou' || selectedPlatform.value === 'jellyfin' || selectedPlatform.value === 'upload'
+
+async function loadFeatureFlags() {
+  try {
+    const res = await apiGet<any>('/features')
+    kugouEnabled.value = res?.kugou_enabled !== false
+    jellyfinEnabled.value = Boolean(res?.jellyfin_enabled)
+    uploadMediaEnabled.value = Boolean(res?.upload_media_enabled)
+    const maxMb = Number(res?.upload_media_max_mb)
+    if (Number.isFinite(maxMb) && maxMb > 0) uploadMediaMaxMb.value = maxMb
+  } catch {
+    // Keep defaults on error
+  }
+}
 function onUniversalStatus(msg: string) {
   status.value = msg
   error.value = ''
@@ -145,6 +165,39 @@ async function search(isLoadMore = false) {
   }
   
   showSuggestions.value = false
+
+  // App share copy / short link auto-resolution
+  if (!isLoadMore && looksLikeShareText(keywords.value)) {
+    try {
+      const resolved = await apiPost<any>('/resolve/share', {
+        text: keywords.value.trim(),
+        enqueue: true,
+        play_now: true,
+      })
+      if (resolved?.matched && resolved?.enqueued) {
+        if (resolved.kind === 'playlist') {
+          const added = Number(resolved.added || 0)
+          const label = resolved.title ? `「${resolved.title}」` : ''
+          status.value = bi(
+            `已识别分享歌单${label}并加入 ${added} 首歌曲`,
+            `Resolved shared playlist ${resolved.title || ''} and queued ${added} track(s)`,
+          )
+        } else {
+          const label = resolved.title || resolved.id || ''
+          status.value = bi(
+            `已识别分享链接并开始点播：${label}`,
+            `Resolved share link and queued: ${label}`,
+          )
+        }
+        loading.value = false
+        return
+      }
+    } catch (e: any) {
+      error.value = String(e?.message ?? e)
+      loading.value = false
+      return
+    }
+  }
   
   try {
     if (selectedPlatform.value === 'bilibili') {
@@ -750,6 +803,7 @@ function handleBlur() {
 import { onMounted } from 'vue'
 
 onMounted(() => {
+  void loadFeatureFlags()
   loadHotSearches()
   loadDefaultKeyword()
   refreshFavoriteSongIds()
@@ -799,6 +853,30 @@ onMounted(() => {
               {{ t('source.qqmusic') }}
             </button>
             <button
+              v-if="kugouEnabled"
+              @click="selectedPlatform = 'kugou'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'kugou'
+                  ? 'bg-white text-blue-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.kugou') }}
+            </button>
+            <button
+              v-if="jellyfinEnabled"
+              @click="selectedPlatform = 'jellyfin'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'jellyfin'
+                  ? 'bg-white text-blue-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.jellyfin') }}
+            </button>
+            <button
               @click="selectedPlatform = 'bilibili'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -842,6 +920,18 @@ onMounted(() => {
             >
               {{ t('source.local') }}
             </button>
+            <button
+              v-if="uploadMediaEnabled"
+              @click="selectedPlatform = 'upload'"
+              :class="[
+                'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+                selectedPlatform === 'upload'
+                  ? 'bg-white text-blue-600 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              ]"
+            >
+              {{ t('source.upload') }}
+            </button>
           </div>
         </div>
         
@@ -879,7 +969,7 @@ onMounted(() => {
       </div>
       
       <!-- Search bar -->
-      <div v-if="!isUniversalPlatform()" class="relative max-w-2xl">
+      <div v-if="!isUniversalPlatform() && !isExtendedPlatform()" class="relative max-w-2xl">
         <div class="relative group">
           <Search :size="20" class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" />
           <input
@@ -899,9 +989,12 @@ onMounted(() => {
             class="absolute right-2 top-1/2 transform -translate-y-1/2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
           >
             <Loader2 v-if="loading" :size="16" class="animate-spin" />
-            <span v-else>{{ t('search.button') }}</span>
+            <span v-else>{{ looksLikeShareText(keywords) ? bi('识别点歌', 'Resolve') : t('search.button') }}</span>
           </button>
         </div>
+        <p v-if="looksLikeShareText(keywords)" class="mt-1.5 text-xs text-blue-600">
+          {{ bi('已检测到 App 分享文案或短链，回车 / 点击按钮将自动解析歌曲或歌单并点播', 'Detected share copy or short link — press Enter or click Resolve to queue automatically') }}
+        </p>
         
         <!-- Search suggestions and history -->
         <transition name="search-pop">
@@ -957,6 +1050,19 @@ onMounted(() => {
       </div>
       <UniversalSourcePanel
         :mode="selectedPlatform"
+        @status="onUniversalStatus"
+        @error="onUniversalError"
+      />
+    </div>
+
+    <!-- Extended Source Content (Kugou / Jellyfin / Drag-and-Drop Upload) -->
+    <div v-else-if="selectedPlatform === 'kugou' || selectedPlatform === 'jellyfin' || selectedPlatform === 'upload'" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
+      <div v-if="status" class="mx-6 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+        {{ status }}
+      </div>
+      <ExtendedSourcesPanel
+        :mode="selectedPlatform"
+        :upload-max-mb="uploadMediaMaxMb"
         @status="onUniversalStatus"
         @error="onUniversalError"
       />

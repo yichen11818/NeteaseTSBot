@@ -13,6 +13,8 @@ class QQMusicCookieSetRequest(BaseModel):
 @dataclass(frozen=True)
 class QQMusicLogin:
     client: Any
+    managed_session: Any = None
+    on_cookie_updated: Callable[[str], None] | None = None
 
     async def qr_key(self) -> dict:
         return await self.client.get_qr_key()
@@ -24,6 +26,10 @@ class QQMusicLogin:
 
     async def set_cookie(self, req: QQMusicCookieSetRequest) -> dict:
         self.client.set_cookie(req.cookie)
+        if self.managed_session is not None:
+            self.managed_session.apply_manual_cookie(req.cookie, persist=False, notify_cookie=False)
+        if self.on_cookie_updated is not None:
+            self.on_cookie_updated(req.cookie)
         return {"success": True, "message": "Cookie设置成功", "uin": self.client.get_uin()}
 
     async def status(self) -> dict:
@@ -38,12 +44,32 @@ class QQMusicLogin:
         }
 
     async def refresh(self) -> dict:
-        return await self.client.refresh_login()
+        if self.managed_session is not None and self.managed_session.status_payload().get("has_renewal_material"):
+            res = await self.managed_session.refresh_now()
+            return {
+                "success": bool(res.get("ok")),
+                "message": str(res.get("message") or ""),
+                "result": res.get("result"),
+                "session": res.get("session"),
+            }
+        result = await self.client.refresh_login()
+        if self.managed_session is not None:
+            result = {
+                **result,
+                "session": self.managed_session.status_payload(uin=self.client.get_uin()),
+            }
+        return result
 
 
-def create_qqmusic_login_router(client: Any, authorize: Callable[[Request], None]) -> APIRouter:
+def create_qqmusic_login_router(
+    client: Any,
+    authorize: Callable[[Request], None],
+    *,
+    managed_session: Any = None,
+    on_cookie_updated: Callable[[str], None] | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/qqmusic/login", dependencies=[Depends(authorize)])
-    login = QQMusicLogin(client)
+    login = QQMusicLogin(client, managed_session=managed_session, on_cookie_updated=on_cookie_updated)
     router.add_api_route("/qr/key", login.qr_key, methods=["GET"])
     router.add_api_route("/qr/check", login.qr_check, methods=["GET"])
     router.add_api_route("/cookie", login.set_cookie, methods=["POST"])
