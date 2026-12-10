@@ -642,6 +642,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | [@Marius128](https://github.com/Marius128) | 贡献可选的 TeamSpeak 用户等级系统、B 站聊天点播，以及相应文档和测试（[PR #19](https://github.com/yichen11818/NeteaseTSBot/pull/19)）。 |
 | [@nitonitori](https://github.com/nitonitori) | 贡献网易云风控时的自动音质回退、按 ID 直接导入歌单、可配置的播放恢复与冷却、网易云与 QQ 音乐独立默认音质，可配置 PCM 预缓冲与背压，以及后端 Playwright 镜像构建修复（[PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22)、[#23](https://github.com/yichen11818/NeteaseTSBot/pull/23)、[#26](https://github.com/yichen11818/NeteaseTSBot/pull/26)、[#27](https://github.com/yichen11818/NeteaseTSBot/pull/27)、[#29](https://github.com/yichen11818/NeteaseTSBot/pull/29)、[#31](https://github.com/yichen11818/NeteaseTSBot/pull/31)，均已合并）。感谢同步完善文档与回归测试，并根据评审修复边界问题。 |
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | 贡献多服务器网易云个人 Cookie 隔离、自动音质风控后的旧码率接口回退，多服务器健康检查、重启策略与日志轮转，喜欢列表搜索、排序、自动追加和服务器切换器改进，以及音量条样式和鼠标滚轮调节支持（[PR #32](https://github.com/yichen11818/NeteaseTSBot/pull/32)、[#33](https://github.com/yichen11818/NeteaseTSBot/pull/33)、[#34](https://github.com/yichen11818/NeteaseTSBot/pull/34)、[#35](https://github.com/yichen11818/NeteaseTSBot/pull/35)、[#40](https://github.com/yichen11818/NeteaseTSBot/pull/40)，均已合并）。感谢完善多服务器运维与前端交互体验。 |
+| [@JCXYOZH](https://github.com/JCXYOZH) | 修复登录、改密、CSRF 与 API Token 常量时间比较在非 ASCII 输入下抛出 500 的问题，并补充完整回归测试（[PR #43](https://github.com/yichen11818/NeteaseTSBot/pull/43)，已合并）。 |
 
 ### 功能提案、问题反馈与验证
 

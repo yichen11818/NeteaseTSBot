@@ -12,6 +12,7 @@
 - **QQ 音乐托管自动续期状态面板**：新增 `backend/qqmusic_session.py` 后台 24 小时/到期前自动续期调度器与状态机，Web 授权页新增托管状态卡片（状态徽章、UIN、上次/下次续期时间、失效提醒与「立即续期」按钮）
 - **App 分享文案 / 短链解析与 `!play #序号`**：新增 `backend/song_ref.py`（白名单短链解析 `163cn.tv` / `c*.y.qq.com` / `b23.tv` / `t*.kugou.com`、搜索结果缓存供 `#N` 选曲、UTF-8 字节安全聊天分段）及 Web 搜索框自动识别点歌
 - **酷狗音乐直连音源**：内建纯 Python 酷狗适配器 `backend/kugou.py`（免额外 API 容器），支持搜索、播放（透出 `20028` 风控提示）、KRC 歌词解码、推荐歌单、私人 FM 与可选扫码/Cookie 登录
+- **修复认证常量时间比较在非 ASCII 输入下报 500 的问题**（[PR #43](https://github.com/yichen11818/NeteaseTSBot/pull/43)，感谢 [@JCXYOZH](https://github.com/JCXYOZH)）：改用 UTF-8 字节做 `hmac.compare_digest`，支持中文密码改密并避免非 ASCII 用户名/Token 触发 500
 - **修复「我的喜欢」曲目过多时 `localStorage` 溢出问题**（[#42](https://github.com/yichen11818/NeteaseTSBot/issues/42)）：网易云喜欢列表缓存迁移至 IndexedDB + 精简载荷 + 内存降级并清理旧缓存
 - **开源致谢**：上述语音行为、队列与音源扩展参考了 [ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)（MIT）与 [MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（MIT）的思路与协议实现。
 
