@@ -142,6 +142,240 @@ type SavedQueueDemo = {
   tracks: Track[]
 }
 
+const VALID_FX_PRESETS = new Set([
+  'none',
+  'bass_boost',
+  'nightcore',
+  'slowed_reverb',
+  '8d',
+  'karaoke',
+  'vaporwave',
+])
+
+interface DemoCommandSpec {
+  id: string
+  category: 'playback' | 'queue' | 'sources' | 'system'
+  label_zh: string
+  label_en: string
+  description_zh: string
+  description_en: string
+  usage: string
+  default_aliases: string[]
+}
+
+const DEMO_COMMAND_SPECS: readonly DemoCommandSpec[] = [
+  {
+    id: 'play',
+    category: 'playback',
+    label_zh: '点歌 / 播放',
+    label_en: 'Play Track',
+    description_zh: '按歌名、歌手或分享链接搜索并点播歌曲。',
+    description_en: 'Search and queue a track by keyword or share URL.',
+    usage: '!play <歌名 / 链接>',
+    default_aliases: ['play', 'p', '点歌', '播放'],
+  },
+  {
+    id: 'pause',
+    category: 'playback',
+    label_zh: '暂停播放',
+    label_en: 'Pause',
+    description_zh: '暂停当前正在播放的曲目。',
+    description_en: 'Pause the currently playing track.',
+    usage: '!pause',
+    default_aliases: ['pause', '暂停'],
+  },
+  {
+    id: 'resume',
+    category: 'playback',
+    label_zh: '继续播放',
+    label_en: 'Resume',
+    description_zh: '恢复已暂停的播放进度。',
+    description_en: 'Resume paused playback.',
+    usage: '!resume',
+    default_aliases: ['resume', '继续'],
+  },
+  {
+    id: 'skip',
+    category: 'playback',
+    label_zh: '切歌 / 下一首',
+    label_en: 'Skip Track',
+    description_zh: '跳过当前曲目并播放队列下一首。',
+    description_en: 'Skip the current track and advance to the next one.',
+    usage: '!skip',
+    default_aliases: ['skip', 'next', 's', '切歌', '下一首'],
+  },
+  {
+    id: 'stop',
+    category: 'playback',
+    label_zh: '停止播放',
+    label_en: 'Stop',
+    description_zh: '停止当前播放，保留队列或取消重试等待。',
+    description_en: 'Stop playback and cancel any pending recovery retry.',
+    usage: '!stop',
+    default_aliases: ['stop', '停止'],
+  },
+  {
+    id: 'volume',
+    category: 'playback',
+    label_zh: '调节音量',
+    label_en: 'Volume',
+    description_zh: '设置输出音量百分比（0 - 100）。',
+    description_en: 'Set output volume percentage (0-100).',
+    usage: '!vol <0-100>',
+    default_aliases: ['vol', 'volume', '音量'],
+  },
+  {
+    id: 'fx',
+    category: 'playback',
+    label_zh: '音效预设',
+    label_en: 'Audio FX Preset',
+    description_zh: '切换实时音效预设（如 bass_boost、nightcore、8d、none）。',
+    description_en: 'Switch live audio FX preset (e.g. bass_boost, nightcore, 8d, none).',
+    usage: '!fx <none|bass_boost|nightcore|8d|...>',
+    default_aliases: ['fx', 'preset', '音效'],
+  },
+  {
+    id: 'queue',
+    category: 'queue',
+    label_zh: '查看队列',
+    label_en: 'Show Queue',
+    description_zh: '列出当前待播放队列中的曲目。',
+    description_en: 'Display upcoming tracks in the playback queue.',
+    usage: '!queue',
+    default_aliases: ['queue', 'q', 'list', '队列'],
+  },
+  {
+    id: 'now',
+    category: 'queue',
+    label_zh: '当前播放',
+    label_en: 'Now Playing',
+    description_zh: '查看正在播放的曲目名称、歌手与进度。',
+    description_en: 'Show the currently playing track and progress.',
+    usage: '!np',
+    default_aliases: ['np', 'now', '当前'],
+  },
+  {
+    id: 'clear',
+    category: 'queue',
+    label_zh: '清空队列',
+    label_en: 'Clear Queue',
+    description_zh: '移除当前播放队列中的全部曲目。',
+    description_en: 'Remove all tracks from the active queue.',
+    usage: '!clear',
+    default_aliases: ['clear', '清空'],
+  },
+  {
+    id: 'shuffle',
+    category: 'queue',
+    label_zh: '随机播放',
+    label_en: 'Shuffle',
+    description_zh: '开启或关闭队列随机播放模式。',
+    description_en: 'Toggle shuffle playback mode.',
+    usage: '!shuffle [on|off]',
+    default_aliases: ['shuffle', '随机'],
+  },
+  {
+    id: 'loop',
+    category: 'queue',
+    label_zh: '循环模式',
+    label_en: 'Repeat Mode',
+    description_zh: '切换单曲循环、列表循环或顺序播放。',
+    description_en: 'Switch between off, repeat one, and repeat all.',
+    usage: '!loop <none|one|all>',
+    default_aliases: ['loop', 'repeat', '循环'],
+  },
+  {
+    id: 'save_queue',
+    category: 'queue',
+    label_zh: '保存队列清单',
+    label_en: 'Save Queue',
+    description_zh: '将当前播放队列保存为命名清单。',
+    description_en: 'Save the current queue as a named preset.',
+    usage: '!save <清单名>',
+    default_aliases: ['save', '保存队列'],
+  },
+  {
+    id: 'load_queue',
+    category: 'queue',
+    label_zh: '加载队列清单',
+    label_en: 'Load Queue',
+    description_zh: '加载已保存的队列清单到当前队列。',
+    description_en: 'Load a previously saved queue preset.',
+    usage: '!load <清单名>',
+    default_aliases: ['load', '加载队列'],
+  },
+  {
+    id: 'qq',
+    category: 'sources',
+    label_zh: 'QQ 音乐点歌',
+    label_en: 'QQ Music Search',
+    description_zh: '指定通过 QQ 音乐搜索并点播歌曲。',
+    description_en: 'Search and queue tracks specifically from QQ Music.',
+    usage: '!qq <关键词>',
+    default_aliases: ['qq', 'qq点歌'],
+  },
+  {
+    id: 'bili',
+    category: 'sources',
+    label_zh: 'B 站点播',
+    label_en: 'Bilibili Search',
+    description_zh: '通过关键词或 BV 号点播 B 站视频音频。',
+    description_en: 'Queue Bilibili audio by keyword or BV ID.',
+    usage: '!bili <关键词 / BV号>',
+    default_aliases: ['bili', 'bv', 'b站'],
+  },
+  {
+    id: 'yt',
+    category: 'sources',
+    label_zh: 'YouTube / yt-dlp 点播',
+    label_en: 'YouTube / yt-dlp',
+    description_zh: '搜索 YouTube 或解析 yt-dlp 支持的链接。',
+    description_en: 'Search YouTube or resolve any yt-dlp supported URL.',
+    usage: '!yt <关键词 / 链接>',
+    default_aliases: ['yt', 'youtube', 'ytdlp'],
+  },
+  {
+    id: 'kugou',
+    category: 'sources',
+    label_zh: '酷狗音乐点歌',
+    label_en: 'Kugou Search',
+    description_zh: '指定通过酷狗音乐搜索并点播歌曲。',
+    description_en: 'Search and queue tracks specifically from Kugou Music.',
+    usage: '!kg <关键词>',
+    default_aliases: ['kg', 'kugou', '酷狗'],
+  },
+  {
+    id: 'join',
+    category: 'system',
+    label_zh: '加入语音频道',
+    label_en: 'Join Voice Channel',
+    description_zh: '让机器人跟随进入发送者所在的语音频道。',
+    description_en: 'Summon the bot into your current voice channel.',
+    usage: '!join',
+    default_aliases: ['join', '进频道'],
+  },
+  {
+    id: 'leave',
+    category: 'system',
+    label_zh: '离开语音频道',
+    label_en: 'Leave Voice Channel',
+    description_zh: '让机器人断开当前语音频道连接。',
+    description_en: 'Disconnect the bot from the current voice channel.',
+    usage: '!leave',
+    default_aliases: ['leave', 'dc', '离开'],
+  },
+  {
+    id: 'help',
+    category: 'system',
+    label_zh: '查看指令帮助',
+    label_en: 'Command Help',
+    description_zh: '在聊天频道输出当前可用指令说明。',
+    description_en: 'Post the list of available chat commands.',
+    usage: '!help',
+    default_aliases: ['help', 'h', '帮助'],
+  },
+]
+
 let queue = initialQueue()
 let nextId = queue.length + 1
 let currentId: number | null = queue[0]?.id ?? null
@@ -152,7 +386,10 @@ let volume = 65
 let shuffled = false
 let repeat = 'all'
 let history = initialHistory()
-let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
+let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0, preset: 'none' }
+let commandPrefix = ''
+let commandRequirePrefix = false
+let commandOverrides: Record<string, { enabled: boolean; aliases: string[] }> = {}
 let savedQueues: SavedQueueDemo[] = [
   {
     id: 1,
@@ -166,15 +403,20 @@ let savedQueues: SavedQueueDemo[] = [
 ]
 let nextSavedQueueId = 2
 
-const initialSettings = () => ({
+const initialSettings = (): Record<string, string | number | boolean> => ({
   'web.app_name': 'TSBot',
   'backend.voice_grpc_addr': 'voice-service:50051',
   'backend.netease_api_base': 'http://netease-api:3000/',
   'backend.netease_default_quality': 'auto',
   'backend.qqmusic_default_quality': '320',
   'backend.local_music_dir': '/app/music',
+  'backend.spotify_bridge_enabled': true,
+  'backend.spotify_bridge_target': 'auto',
+  'backend.ytdlp_sponsorblock_enabled': false,
+  'backend.ytdlp_sponsorblock_categories': 'music_offtopic,sponsor,intro,outro',
   'backend.ytdlp_max_duration_minutes': 180,
   'backend.ytdlp_max_playlist_items': 50,
+  'voice.loudnorm_enabled': true,
   'voice.driver': 'teamspeak',
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
@@ -184,8 +426,11 @@ const initialSettings = () => ({
   'voice.discord_guild_id': '',
   'voice.discord_voice_channel_id': '',
   'voice.discord_command_prefix': '!',
+  'voice.discord_slash_commands_enabled': true,
+  'voice.discord_embed_player_enabled': true,
+  'voice.discord_auto_leave_seconds': 300,
 })
-let settings: Record<string, string | number> = initialSettings()
+let settings: Record<string, string | number | boolean> = initialSettings()
 let applyPending = false
 
 const labels: Record<string, string> = {
@@ -193,8 +438,13 @@ const labels: Record<string, string> = {
   'backend.voice_grpc_addr': 'Voice gRPC 地址',
   'backend.netease_api_base': '网易云 API 地址',
   'backend.local_music_dir': '本地音频目录',
+  'backend.spotify_bridge_enabled': '启用 Spotify 链接桥接',
+  'backend.spotify_bridge_target': 'Spotify 桥接目标音源',
+  'backend.ytdlp_sponsorblock_enabled': '启用 YouTube SponsorBlock 跳段',
+  'backend.ytdlp_sponsorblock_categories': 'SponsorBlock 跳过分类',
   'backend.ytdlp_max_duration_minutes': 'yt-dlp 最大单曲时长（分钟）',
   'backend.ytdlp_max_playlist_items': 'yt-dlp 单次歌单导入上限',
+  'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
   'voice.driver': '语音驱动类型',
   'voice.ts3_host': 'TeamSpeak 服务器',
   'voice.ts3_port': 'TeamSpeak 端口',
@@ -204,6 +454,9 @@ const labels: Record<string, string> = {
   'voice.discord_guild_id': 'Discord 服务器 (Guild) ID',
   'voice.discord_voice_channel_id': 'Discord 默认语音频道 ID',
   'voice.discord_command_prefix': 'Discord 指令前缀',
+  'voice.discord_slash_commands_enabled': '启用 Discord 原生斜杠指令 (/slash)',
+  'voice.discord_embed_player_enabled': '启用 Discord 富文本播放器卡片',
+  'voice.discord_auto_leave_seconds': 'Discord 空闲自动离场时长（秒）',
   'backend.netease_default_quality': '默认请求音质',
   'backend.qqmusic_default_quality': '默认请求音质',
 }
@@ -222,7 +475,52 @@ const qualityOptions: Record<string, string[]> = {
     'jymaster',
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
+  'backend.spotify_bridge_target': ['auto', 'ytdlp', 'netease', 'qqmusic', 'kugou'],
   'voice.driver': ['teamspeak', 'discord'],
+}
+
+function sameAliasList(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].trim().toLowerCase() !== b[i].trim().toLowerCase()) return false
+  }
+  return true
+}
+
+function normalizeAliasList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    const token = String(item || '').trim()
+    if (!token) continue
+    const key = token.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(token)
+  }
+  return out
+}
+
+function buildDemoCommandsPayload() {
+  return {
+    prefix: commandPrefix,
+    require_prefix: commandRequirePrefix,
+    discord_prefix: String(settings['voice.discord_command_prefix'] ?? '!'),
+    commands: DEMO_COMMAND_SPECS.map((spec) => {
+      const override = commandOverrides[spec.id]
+      const enabled = override ? override.enabled : true
+      const aliases = override ? [...override.aliases] : [...spec.default_aliases]
+      const customized = !enabled || !sameAliasList(aliases, spec.default_aliases)
+      return {
+        ...spec,
+        default_aliases: [...spec.default_aliases],
+        aliases,
+        enabled,
+        customized,
+      }
+    }),
+  }
 }
 
 export function resetDemo() {
@@ -236,7 +534,10 @@ export function resetDemo() {
   shuffled = false
   repeat = 'all'
   history = initialHistory()
-  fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 }
+  fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0, preset: 'none' }
+  commandPrefix = ''
+  commandRequirePrefix = false
+  commandOverrides = {}
   savedQueues = [
     {
       id: 1,
@@ -296,29 +597,36 @@ function payload() {
         ? 'music_netease'
         : key.includes('qqmusic_')
           ? 'music_qqmusic'
-          : key.includes('ytdlp_') || key.includes('local_music') || key.includes('direct_url')
+          : key.includes('ytdlp_') || key.includes('local_music') || key.includes('direct_url') || key.includes('spotify_')
             ? 'music_universal'
-            : key === 'voice.driver' || key.startsWith('voice.discord_')
-              ? 'discord'
-              : key.startsWith('voice.')
-                ? 'teamspeak'
-                : key.startsWith('web.')
-                  ? 'web'
-                  : 'backend',
+            : key === 'voice.loudnorm_enabled'
+              ? 'voice_behavior'
+              : key === 'voice.driver' || key.startsWith('voice.discord_')
+                ? 'discord'
+                : key.startsWith('voice.')
+                  ? 'teamspeak'
+                  : key.startsWith('web.')
+                    ? 'web'
+                    : 'backend',
       type: qualityOptions[key]
         ? 'select'
-        : typeof value === 'number'
-          ? 'integer'
-          : key.endsWith('_base')
-            ? 'url'
-            : 'string',
+        : typeof value === 'boolean'
+          ? 'boolean'
+          : typeof value === 'number'
+            ? 'integer'
+            : key.endsWith('_base')
+              ? 'url'
+              : 'string',
       sensitive: false,
       configured: true,
       restart: key.startsWith('voice.') ? 'voice' : 'none',
-      minimum: key.endsWith('_port') ? 1 : null,
+      minimum: key.endsWith('_port') ? 1 : key === 'voice.discord_auto_leave_seconds' ? 0 : null,
       maximum: key.endsWith('_port') ? 65535 : null,
       options: qualityOptions[key] ?? [],
-      help: qualityOptions[key] ? '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。' : '',
+      help:
+        key === 'backend.netease_default_quality' || key === 'backend.qqmusic_default_quality'
+          ? '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。'
+          : '',
     })),
     assets: [],
     bootstrap: { demo: true },
@@ -504,6 +812,20 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     queue.push(item)
     if (body.play_now) choose(item.id)
     result = { ok: true, id: item.id, source_url: '' }
+  } else if (route === '/voice/fx' && method === 'PUT') {
+    const nextPreset =
+      typeof body.preset === 'string'
+        ? (VALID_FX_PRESETS.has(body.preset) ? body.preset : 'none')
+        : fx.preset
+    fx = {
+      pan: body.pan !== undefined ? Number(body.pan) : fx.pan,
+      width: body.width !== undefined ? Number(body.width) : fx.width,
+      swap_lr: body.swap_lr !== undefined ? Boolean(body.swap_lr) : fx.swap_lr,
+      bass_db: body.bass_db !== undefined ? Number(body.bass_db) : fx.bass_db,
+      reverb_mix: body.reverb_mix !== undefined ? Number(body.reverb_mix) : fx.reverb_mix,
+      preset: nextPreset,
+    }
+    result = { ok: true, ...fx }
   } else if (route.startsWith('/voice/') && method !== 'GET') {
     if (route === '/voice/play') {
       if (currentId === null) choose(queue[0]?.id ?? null)
@@ -520,8 +842,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     } else if (route === '/voice/shuffle') shuffled = !!body.enabled
     else if (route === '/voice/repeat') {
       repeat = ['none', 'once', 'one', 'all'].includes(body.mode) ? body.mode : 'none'
-    } else if (route === '/voice/fx') fx = { ...fx, ...body }
-    else throw new Error('演示模式不支持此操作')
+    } else throw new Error('演示模式不支持此操作')
     result = { ok: true }
   } else if (route === '/voice/fx' && method === 'GET') result = fx
   else if (route === '/search' && method === 'GET') {
@@ -768,6 +1089,42 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     queue.push(item)
     if (url.searchParams.get('play_now') === 'true') choose(item.id)
     result = { ok: true, id: item.id }
+  } else if (route === '/admin/commands' && method === 'GET') {
+    result = buildDemoCommandsPayload()
+  } else if (route === '/admin/commands' && method === 'PUT') {
+    const prevDiscordPrefix = String(settings['voice.discord_command_prefix'] ?? '!')
+    if (body.reset) {
+      commandPrefix = ''
+      commandRequirePrefix = false
+      settings['voice.discord_command_prefix'] = '!'
+      commandOverrides = {}
+    } else {
+      if (body.prefix !== undefined) {
+        commandPrefix = String(body.prefix ?? '').trim()
+      }
+      if (body.require_prefix !== undefined) {
+        commandRequirePrefix = Boolean(body.require_prefix)
+      }
+      if (body.discord_prefix !== undefined) {
+        settings['voice.discord_command_prefix'] = String(body.discord_prefix ?? '').trim()
+      }
+      if (body.commands && typeof body.commands === 'object') {
+        for (const spec of DEMO_COMMAND_SPECS) {
+          const entry = body.commands[spec.id]
+          if (!entry || typeof entry !== 'object') continue
+          const enabled = entry.enabled !== false
+          const aliases = normalizeAliasList(entry.aliases)
+          if (enabled && sameAliasList(aliases, spec.default_aliases)) {
+            delete commandOverrides[spec.id]
+          } else {
+            commandOverrides[spec.id] = { enabled, aliases }
+          }
+        }
+      }
+    }
+    const nextDiscordPrefix = String(settings['voice.discord_command_prefix'] ?? '!')
+    const restart_required = nextDiscordPrefix !== prevDiscordPrefix ? ['voice'] : []
+    result = { ok: true, restart_required, ...buildDemoCommandsPayload() }
   } else if (route === '/admin/settings' && method === 'GET') result = payload()
   else if (route === '/admin/settings' && method === 'PUT') {
     const values = body.values || {}
@@ -907,8 +1264,52 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = { enabled: false, max_mb: 200, items: [] }
   } else if (route === '/resolve/share' && method === 'POST') {
     const text = String(body.text || '').trim()
+    const spotifyFullMatch = /(?<![/?&=a-z0-9._-])https?:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(track|playlist|album)\/([a-z0-9]+)/i.exec(text)
+    const spotifyShortMatch = !spotifyFullMatch
+      ? /(?<![/?&=a-z0-9._-])https?:\/\/spotify\.link\/([a-z0-9_-]+)/i.exec(text)
+      : null
     if (!/https?:\/\//i.test(text)) {
       result = { matched: false }
+    } else if (spotifyFullMatch && (spotifyFullMatch[1].toLowerCase() === 'playlist' || spotifyFullMatch[1].toLowerCase() === 'album')) {
+      const kind = spotifyFullMatch[1].toLowerCase() as 'playlist' | 'album'
+      const spotifyId = spotifyFullMatch[2]
+      const picked = data.songs.slice(0, Math.min(3, data.songs.length))
+      let firstQueuedId: number | null = null
+      if (body.enqueue) {
+        for (const song of picked) {
+          const item = toQueueTrack(song, nextId++, 'netease')
+          queue.push(item)
+          if (firstQueuedId === null) firstQueuedId = item.id
+        }
+        if (body.play_now && firstQueuedId !== null) choose(firstQueuedId)
+      }
+      result = {
+        matched: true,
+        kind,
+        platform: 'spotify',
+        id: spotifyId,
+        enqueued: Boolean(body.enqueue),
+        added: picked.length,
+        title: kind === 'album' ? 'Demo Spotify Album' : 'Demo Spotify Playlist',
+      }
+    } else if (spotifyFullMatch || spotifyShortMatch) {
+      const spotifyId = spotifyFullMatch ? spotifyFullMatch[2] : spotifyShortMatch![1]
+      const sample = data.songs[0]
+      const item = toQueueTrack(sample, nextId++, 'netease')
+      if (body.enqueue) {
+        queue.push(item)
+        if (body.play_now) choose(item.id)
+      }
+      result = {
+        matched: true,
+        kind: 'song',
+        platform: 'spotify',
+        id: spotifyId,
+        enqueued: Boolean(body.enqueue),
+        queue_id: body.enqueue ? item.id : undefined,
+        title: sample.name,
+        artist: sample.artists.join(' / '),
+      }
     } else {
       const sample = data.songs[0]
       const item = toQueueTrack(sample, nextId++, 'netease')

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Output effects for the robot's audio. Applies to everyone listening. */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeftRight, RotateCcw, X } from 'lucide-vue-next'
+import { ArrowLeftRight, RotateCcw, Sparkles, X } from 'lucide-vue-next'
 import { apiGet, apiPut } from '../api'
 import { useI18n } from '../i18n'
 
@@ -24,9 +24,37 @@ const emit = defineEmits<{
   close: []
 }>()
 
-type FxUpdate = { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number }
+type FxPresetId = 'none' | 'bass_boost' | 'nightcore' | 'slowed_reverb' | '8d' | 'karaoke' | 'vaporwave'
+type FxUpdate = {
+  pan?: number
+  width?: number
+  swap_lr?: boolean
+  bass_db?: number
+  reverb_mix?: number
+  preset?: FxPresetId
+}
+
+interface FxPresetOption {
+  id: FxPresetId
+  labelZh: string
+  labelEn: string
+  hintZh: string
+  hintEn: string
+}
+
+const FX_PRESETS: readonly FxPresetOption[] = [
+  { id: 'none', labelZh: '纯净', labelEn: 'Pure', hintZh: '无预设，仅保留下方手动微调', hintEn: 'Clean signal with manual controls only' },
+  { id: 'bass_boost', labelZh: '重低音', labelEn: 'Bass Boost', hintZh: '强化低频下潜与鼓点冲击力', hintEn: 'Punchy low-end bass boost' },
+  { id: 'nightcore', labelZh: 'Nightcore', labelEn: 'Nightcore', hintZh: '提高速度与音调，轻快动感', hintEn: 'Faster tempo & brighter pitch' },
+  { id: 'slowed_reverb', labelZh: '慢放混响', labelEn: 'Slowed+Reverb', hintZh: '放慢节奏并叠加宽广混响', hintEn: 'Slower tempo with lush reverb' },
+  { id: '8d', labelZh: '8D 环绕', labelEn: '8D Surround', hintZh: '左右声像自动环绕旋转', hintEn: 'Auto-rotating 8D surround pan' },
+  { id: 'karaoke', labelZh: '消人声伴奏', labelEn: 'Karaoke', hintZh: '削弱居中人声，保留伴奏', hintEn: 'Attenuates center vocals for karaoke' },
+  { id: 'vaporwave', labelZh: '蒸汽波', labelEn: 'Vaporwave', hintZh: '降速降调搭配复古氛围', hintEn: 'Retro slowed pitch & warm ambience' },
+]
 
 const loading = ref(false)
+const presetBusy = ref(false)
+const preset = ref<string>('none')
 const pan = ref(0)
 const width = ref(1)
 const swapLr = ref(false)
@@ -34,8 +62,13 @@ const bassDb = ref(0)
 const reverbMix = ref(0)
 const errorMessage = ref('')
 
+const activePresetMeta = computed(
+  () => FX_PRESETS.find((item) => item.id === preset.value) ?? FX_PRESETS[0],
+)
+
 const hasChanges = computed(
   () =>
+    preset.value !== 'none' ||
     Math.abs(bassDb.value) > 0.001 ||
     Math.abs(reverbMix.value) > 0.001 ||
     Math.abs(pan.value) > 0.001 ||
@@ -53,6 +86,16 @@ function showError(message: string) {
   }, 4000)
 }
 
+function applyFxPayload(fx: any) {
+  if (!fx || typeof fx !== 'object') return
+  if (fx.pan !== undefined) pan.value = Number(fx.pan)
+  if (fx.width !== undefined) width.value = Number(fx.width)
+  if (fx.swap_lr !== undefined) swapLr.value = Boolean(fx.swap_lr)
+  if (fx.bass_db !== undefined) bassDb.value = Number(fx.bass_db)
+  if (fx.reverb_mix !== undefined) reverbMix.value = Number(fx.reverb_mix)
+  if (typeof fx.preset === 'string') preset.value = fx.preset || 'none'
+}
+
 async function load() {
   loading.value = true
   try {
@@ -62,6 +105,7 @@ async function load() {
     swapLr.value = Boolean(fx?.swap_lr ?? false)
     bassDb.value = Number(fx?.bass_db ?? 0)
     reverbMix.value = Number(fx?.reverb_mix ?? 0)
+    preset.value = typeof fx?.preset === 'string' && fx.preset ? fx.preset : 'none'
   } catch (e: any) {
     showError(String(e?.message ?? e))
   } finally {
@@ -69,11 +113,12 @@ async function load() {
   }
 }
 
-async function push(update: FxUpdate) {
+async function push(update: FxUpdate): Promise<any | null> {
   try {
-    await apiPut('/voice/fx', update)
+    return await apiPut<any>('/voice/fx', update)
   } catch (e: any) {
     showError(String(e?.message ?? e))
+    return null
   }
 }
 
@@ -113,13 +158,42 @@ function onReverbInput(value: number) {
   schedule({ reverb_mix: value })
 }
 
+async function selectPreset(nextPreset: FxPresetId) {
+  if (loading.value || presetBusy.value) return
+  if (debounceTimer) {
+    window.clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  pending = {}
+  const previous = preset.value
+  preset.value = nextPreset
+  presetBusy.value = true
+  try {
+    const res = await push({ preset: nextPreset })
+    if (res) {
+      applyFxPayload(res)
+    } else {
+      preset.value = previous
+    }
+  } finally {
+    presetBusy.value = false
+  }
+}
+
 async function reset() {
+  if (debounceTimer) {
+    window.clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  pending = {}
   pan.value = 0
   width.value = 1
   swapLr.value = false
   bassDb.value = 0
   reverbMix.value = 0
-  await push({ pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 })
+  preset.value = 'none'
+  const res = await push({ pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0, preset: 'none' })
+  if (res) applyFxPayload(res)
 }
 
 onMounted(() => {
@@ -158,7 +232,7 @@ defineExpose({ reload: load })
             props.surface === 'canvas' ? 'canvas-pill' : 'console-studio-pill',
             'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-40',
           ]"
-          :disabled="loading || !hasChanges"
+          :disabled="loading || presetBusy || !hasChanges"
           @click="reset"
         >
           <RotateCcw :size="12" />
@@ -182,10 +256,40 @@ defineExpose({ reload: load })
 
     <p
       v-if="errorMessage"
-      class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600"
+      class="status-error rounded-xl !px-3 !py-2 text-xs"
     >
       {{ errorMessage }}
     </p>
+
+    <div class="space-y-2">
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="inline-flex items-center gap-1 font-medium tracking-wider opacity-65">
+          <Sparkles :size="11" />
+          {{ bi('一键预设', 'Quick Presets') }}
+        </span>
+        <span v-if="preset !== 'none'" class="truncate text-[10px] font-medium opacity-75">
+          {{ bi(activePresetMeta.labelZh, activePresetMeta.labelEn) }}
+        </span>
+      </div>
+      <div class="flex flex-wrap gap-1.5" role="group" :aria-label="bi('音效预设', 'Audio FX presets')">
+        <button
+          v-for="item in FX_PRESETS"
+          :key="item.id"
+          type="button"
+          :class="[
+            props.surface === 'canvas' ? 'canvas-pill' : 'console-studio-pill',
+            'inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50',
+          ]"
+          :data-active="preset === item.id ? 'true' : undefined"
+          :aria-pressed="preset === item.id"
+          :title="bi(item.hintZh, item.hintEn)"
+          :disabled="loading || presetBusy"
+          @click="selectPreset(item.id)"
+        >
+          {{ bi(item.labelZh, item.labelEn) }}
+        </button>
+      </div>
+    </div>
 
     <div class="space-y-2.5">
       <div class="text-[11px] font-medium tracking-wider opacity-65">{{ bi('频段与空间', 'Tone & Space') }}</div>
@@ -293,7 +397,7 @@ defineExpose({ reload: load })
       </div>
       <button
         class="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50"
-        :disabled="loading"
+        :disabled="loading || presetBusy"
         @click="reset"
       >
         {{ bi('重置', 'Reset') }}
@@ -302,12 +406,39 @@ defineExpose({ reload: load })
 
     <p
       v-if="errorMessage"
-      class="mx-4 mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600 md:mx-5"
+      class="status-error mx-4 mt-3 mb-1 rounded-lg !px-3 !py-2 text-xs md:mx-5"
     >
       {{ errorMessage }}
     </p>
 
     <div class="divide-y divide-gray-100">
+      <div class="px-4 py-3.5 md:px-5 md:py-4">
+        <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700">
+            <Sparkles :size="14" class="text-blue-600" />
+            <span>{{ bi('一键音效预设', 'One-Click Presets') }}</span>
+          </div>
+          <span class="text-xs text-gray-500">
+            {{ bi(activePresetMeta.hintZh, activePresetMeta.hintEn) }}
+          </span>
+        </div>
+        <div class="flex flex-wrap gap-2" role="group" :aria-label="bi('音效预设', 'Audio FX presets')">
+          <button
+            v-for="item in FX_PRESETS"
+            :key="item.id"
+            type="button"
+            class="console-studio-pill inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50"
+            :data-active="preset === item.id ? 'true' : undefined"
+            :aria-pressed="preset === item.id"
+            :title="bi(item.hintZh, item.hintEn)"
+            :disabled="loading || presetBusy"
+            @click="selectPreset(item.id)"
+          >
+            {{ bi(item.labelZh, item.labelEn) }}
+          </button>
+        </div>
+      </div>
+
       <div class="grid gap-1.5 px-4 py-3 md:grid-cols-[150px_minmax(0,1fr)] md:items-center md:px-5 md:py-4">
         <div class="block">
           <div class="text-xs text-gray-600">{{ bi('低音', 'Bass Boost') }}</div>

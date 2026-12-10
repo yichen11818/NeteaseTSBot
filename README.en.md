@@ -155,9 +155,9 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 | **16 Accessible Themes & i18n** | **8 light & 8 dark** WCAG-verified console themes, **full English & Chinese UI (`?lang=en` + auto-detect)**, adaptive 4-bar waveform `BrandLogo` |
 | **Universal Sources & Share Links** | Built-in **`yt-dlp`**, **direct audio / radio URLs** (SSRF-guarded), **local music library**, optional **Web drag-and-drop audio/video temp upload** (auto audio extraction & auto-cleanup), plus **App share copy / short-link auto-resolution** & chat `!play #N` |
 | **Saved Queues & Auto-Resume** | Optional **Saved Queues** (Web UI + `!save` / `!load [-a]` / `!queues`) and **Auto-Resume Queue on Startup** |
-| **Optional Discord Driver** | Drop-in gRPC voice service via `docker-compose.discord.yml` with mandatory **DAVE E2EE** (`discord.py >= 2.7` + `davey`) and `!join` / `!leave` |
+| **Optional Discord Driver** | Drop-in gRPC voice service via `docker-compose.discord.yml` with mandatory **DAVE E2EE** (`discord.py >= 2.7` + `davey`), native `/slash` commands, in-place interactive Embed player cards, auto-join, empty-channel pause/leave, and voice channel status |
 | **NAS & Panel App Stores** | Ready-to-import packages for **1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology & Portainer** in [deploy/appstores/](deploy/appstores/README.md) |
-| **Playback & Audio FX** | 4-mode cycling, wheel volume control with rolling readout, and matching frosted glass Audio Effects popover (with `audio_fx_admin_only` lock) |
+| **Playback, Presets & Loudnorm** | 4-mode cycling, wheel volume, Web-customizable chat command prefixes & aliases, frosted Audio FX popover with 7 one-click presets (Nightcore / Slowed+Reverb / 8D / Bass / Karaoke / Vaporwave), optional EBU R128 Loudnorm, Spotify link bridge, and YouTube SponsorBlock |
 | **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
 | **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
 
@@ -632,6 +632,7 @@ Thanks also to everyone who tries, discusses, and shares the project. See [CONTR
 - **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)** (MIT) — Reference for voice ducking, empty-channel auto-pause/resume, saved queues & startup queue resume, Jellyfin integration, drag-and-drop temp uploads, QQ Music managed auto-renewal, app share link resolution + `#N` selection, and the Kugou direct adapter.
 - **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)** (MIT) — Protocol reference for Kugou client encryption, signing, and KRC lyric decoding.
 - **[Jellyfin](https://jellyfin.org/)** — Open-source media server powering self-hosted music libraries and playback reporting.
+- **[ChocoMeow/Vocard](https://github.com/ChocoMeow/Vocard)** / **[museofficial/muse](https://github.com/museofficial/muse)** / **[Ariastarcos/mirasaki-music-bot](https://github.com/Ariastarcos/mirasaki-music-bot)** — Inspiration for Discord interactive Embed player cards, native Slash Commands, Spotify link bridging, YouTube SponsorBlock, Loudnorm, and one-click FX presets.
 
 ### Community & Friendly Links
 

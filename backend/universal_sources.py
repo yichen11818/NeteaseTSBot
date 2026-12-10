@@ -723,6 +723,44 @@ def _find_cached_ytdlp_audio(cache_dir: Path, key: str) -> Path | None:
     return None
 
 
+VALID_SPONSORBLOCK_CATEGORIES: tuple[str, ...] = (
+    "sponsor",
+    "selfpromo",
+    "interaction",
+    "intro",
+    "outro",
+    "preview",
+    "music_offtopic",
+    "filler",
+)
+_SPONSORBLOCK_CATEGORY_SET = frozenset(VALID_SPONSORBLOCK_CATEGORIES)
+_YOUTUBE_HOSTS = frozenset({
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+})
+
+
+def parse_sponsorblock_categories(raw: str | None) -> list[str]:
+    """Return deduplicated, sorted valid SponsorBlock categories."""
+    if not raw:
+        return []
+    cats: set[str] = set()
+    for part in re.split(r"[\s,;]+", str(raw).strip().lower()):
+        if part in _SPONSORBLOCK_CATEGORY_SET:
+            cats.add(part)
+    return sorted(cats)
+
+
+def is_youtube_url(url: str) -> bool:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    return host in _YOUTUBE_HOSTS
+
+
 @dataclass(frozen=True)
 class YtdlpPlaybackResult:
     playback_target: str
@@ -742,12 +780,16 @@ def resolve_ytdlp_playback(
     resolve_dns: bool = True,
     cookies_file: str = "",
     proxy: str = "",
+    sponsorblock_enabled: bool = False,
+    sponsorblock_categories: str = "",
     protected_paths: set[Path] | None = None,
     yt_dlp_module: Any = None,
 ) -> YtdlpPlaybackResult:
     webpage_url, prev_cache = split_ytdlp_source(raw_source)
     url = validate_http_url(webpage_url, allow_private=allow_private, resolve_dns=resolve_dns)
-    cache_key = _short_hash(url)
+    sb_cats = parse_sponsorblock_categories(sponsorblock_categories) if (sponsorblock_enabled and is_youtube_url(url)) else []
+    base_cache_key = _short_hash(url)
+    cache_key = f"{base_cache_key}_sb_{_short_hash(','.join(sb_cats))[:8]}" if sb_cats else base_cache_key
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     prune_audio_cache(
@@ -757,12 +799,12 @@ def resolve_ytdlp_playback(
         protected_paths=protected_paths,
     )
 
-    if prev_cache:
+    if prev_cache and not sb_cats:
         prev_path = Path(prev_cache)
         try:
             resolved_prev = prev_path.resolve(strict=True)
             resolved_prev.relative_to(cache_dir.resolve(strict=False))
-            if resolved_prev.is_file() and resolved_prev.stat().st_size > 0:
+            if resolved_prev.is_file() and resolved_prev.stat().st_size > 0 and resolved_prev.stem == cache_key:
                 return YtdlpPlaybackResult(
                     playback_target=str(resolved_prev),
                     cached_path=str(resolved_prev),
@@ -825,7 +867,7 @@ def resolve_ytdlp_playback(
         )
 
     outtmpl = str(cache_dir / f"{cache_key}.%(ext)s")
-    dl_opts = {
+    base_dl_opts = {
         **_base_ytdlp_options(cookies_file=cookies_file, proxy=proxy),
         "format": "bestaudio/best",
         "noplaylist": True,
@@ -834,11 +876,32 @@ def resolve_ytdlp_playback(
         "continuedl": True,
         "restrictfilenames": True,
     }
+    dl_opts = dict(base_dl_opts)
+    if sb_cats:
+        dl_opts["postprocessors"] = [
+            {"key": "SponsorBlock", "categories": sb_cats},
+            {"key": "ModifyChapters", "remove_sponsor_segments": sb_cats},
+        ]
+
+    dl_info: Any = None
     try:
         with yt_dlp.YoutubeDL(dl_opts) as ydl:
             dl_info = ydl.extract_info(url, download=True)
     except Exception as exc:
-        raise UniversalSourceError(f"yt-dlp download failed: {exc}", status_code=502) from exc
+        if sb_cats:
+            # Graceful fallback: if SponsorBlock API or ModifyChapters fails, retry clean download.
+            fallback_opts = {
+                **base_dl_opts,
+                "outtmpl": str(cache_dir / f"{base_cache_key}.%(ext)s"),
+            }
+            try:
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    dl_info = ydl.extract_info(url, download=True)
+                cache_key = base_cache_key
+            except Exception as exc2:
+                raise UniversalSourceError(f"yt-dlp download failed: {exc2}", status_code=502) from exc2
+        else:
+            raise UniversalSourceError(f"yt-dlp download failed: {exc}", status_code=502) from exc
 
     downloaded = _find_cached_ytdlp_audio(cache_dir, cache_key)
     if downloaded is None and isinstance(dl_info, dict):

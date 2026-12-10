@@ -10,6 +10,8 @@ const SHARE_URL_PATTERNS: RegExp[] = [
   /https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/[^\s<>()[\]]+/i,
   /https?:\/\/(?:t\d*\.|m\.|www\.)?kugou\.com\/[^\s<>()[\]]+/i,
   /https?:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch|playlist)|youtu\.be\/)[^\s<>()[\]]+/i,
+  /(?<![/?&=a-z0-9._-])https?:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:track|playlist|album)\/[a-z0-9]+[^\s<>()[\]]*/i,
+  /(?<![/?&=a-z0-9._-])https?:\/\/spotify\.link\/[a-z0-9_-]+[^\s<>()[\]]*/i,
 ]
 
 export function looksLikeShareText(raw: string): boolean {

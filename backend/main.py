@@ -72,6 +72,8 @@ from .auth import (
     hash_password,
 )
 from .runtime_config import (
+    DEFINITION_BY_KEY,
+    get_value as get_runtime_setting_value,
     initialize_runtime_settings,
     settings_payload,
     update_settings,
@@ -100,6 +102,24 @@ from .upload_media import (
     extract_upload_id,
     is_supported_upload_extension,
     safe_upload_filename,
+)
+from .chat_commands import (
+    VALID_FX_PRESETS,
+    build_command_catalog,
+    format_dynamic_help,
+    is_command_enabled,
+    normalize_command_overrides,
+    normalize_fx_preset,
+    parse_chat_message,
+    validate_command_overrides,
+)
+from .spotify_bridge import (
+    SpotifyBridgeError,
+    SpotifyCollection,
+    SpotifyRef,
+    SpotifyTrack,
+    fetch_spotify_metadata,
+    parse_spotify_ref,
 )
 from .song_ref import (
     find_share_short_link,
@@ -621,6 +641,7 @@ class AudioFxUpdateRequest(BaseModel):
     swap_lr: bool | None = None
     bass_db: float | None = None
     reverb_mix: float | None = None
+    preset: str | None = None
 
 
 class AdminCookieSetRequest(BaseModel):
@@ -1361,7 +1382,19 @@ async def _start_resolved_queue_item(
     if not await _is_play_request_current(request_generation):
         return
     try:
-        await voice.play(source_url=source_url, title=item.title, requested_by=requested_by, notice=notice)
+        source_tag = str(item.track_id or "").split(":", 1)[0] if ":" in str(item.track_id or "") else "netease"
+        duration_s = float(item.duration) / 1000.0 if (item.duration and int(item.duration) > 0) else 0.0
+        await voice.play(
+            source_url=source_url,
+            title=item.title,
+            requested_by=requested_by,
+            notice=notice,
+            artist=str(item.artist or ""),
+            album=str(item.album or ""),
+            artwork_url=str(item.cover_url or ""),
+            duration_s=duration_s,
+            source=source_tag,
+        )
     except Exception:
         if await _is_play_request_current(request_generation):
             await _take_now_playing_if_match(source_url=source_url)
@@ -3490,6 +3523,7 @@ async def get_voice_fx() -> dict:
         "swap_lr": fx.swap_lr,
         "bass_db": fx.bass_db,
         "reverb_mix": fx.reverb_mix,
+        "preset": str(getattr(fx, "preset", "") or "none"),
     }
 
 
@@ -3497,12 +3531,21 @@ async def get_voice_fx() -> dict:
 async def set_voice_fx(req: AudioFxUpdateRequest, request: Request) -> dict:
     if settings.audio_fx_admin_only:
         _require_admin_token(request)
+    preset_norm: str | None = None
+    if req.preset is not None:
+        preset_norm = normalize_fx_preset(req.preset)
+        if preset_norm is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的音效预设，可选: {', '.join(VALID_FX_PRESETS)}",
+            )
     await voice.set_audio_fx(
         pan=req.pan,
         width=req.width,
         swap_lr=req.swap_lr,
         bass_db=req.bass_db,
         reverb_mix=req.reverb_mix,
+        preset=preset_norm,
     )
     fx = await voice.get_audio_fx()
     return {
@@ -3512,6 +3555,7 @@ async def set_voice_fx(req: AudioFxUpdateRequest, request: Request) -> dict:
         "swap_lr": fx.swap_lr,
         "bass_db": fx.bass_db,
         "reverb_mix": fx.reverb_mix,
+        "preset": str(getattr(fx, "preset", "") or "none"),
     }
 
 
@@ -4299,16 +4343,10 @@ def _require_admin_token(request: Request) -> None:
 
 
 def _format_help() -> str:
-    return (
-        "Commands (optional ! prefix):\n"
-        "帮助|help / 状态|now / 队列|queue / 清空|clear\n"
-        "搜索|search [-n|-q|-k|-j] <关键词> (网易云/QQ/酷狗/Jellyfin)\n"
-        "播放|play [#序号|ID|分享短链|关键词] / 增加|add <同上>\n"
-        "酷狗|kg / jf|jellyfin / b站 / 合集 / 收藏夹 / yt / 直链|url / 本地|local\n"
-        "歌单|playlist <关键词|id:ID|歌单链接> / 选择|select <编号>\n"
-        "保存队列|save <名> / 加载队列|load [-a] <名> / 已存队列|queues\n"
-        "顺序|order / 随机|random / 暂停|pause / 恢复|resume / 停止|stop / 跳过|skip\n"
-        "音量|vol <0-200> / 音效|fx [pan|width|swap|bass|reverb|reset]"
+    return format_dynamic_help(
+        prefix=str(settings.chat_command_prefix or ""),
+        require_prefix=bool(settings.chat_command_require_prefix),
+        overrides=normalize_command_overrides(settings.chat_command_overrides),
     )
 
 
@@ -4931,6 +4969,245 @@ async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
     await reply(message + "，已开始播放。")
 
 
+async def _bridge_spotify_track(
+    track: SpotifyTrack,
+    *,
+    play_now: bool,
+    requested_by: str,
+) -> tuple[int, str, str, str] | None:
+    """Resolve one Spotify track through configured backend provider(s) and enqueue it."""
+    query = track.search_query
+    if not query:
+        return None
+    target = str(settings.spotify_bridge_target or "auto").strip().lower()
+    if target == "auto":
+        providers = ["ytdlp", "netease", "qqmusic", "kugou"]
+    else:
+        providers = [target]
+
+    for prov in providers:
+        try:
+            if prov == "ytdlp":
+                found = await asyncio.to_thread(
+                    search_ytdlp,
+                    query,
+                    limit=1,
+                    cookies_file=_active_ytdlp_cookies_file(),
+                    proxy=str(settings.ytdlp_proxy or ""),
+                )
+                if not found:
+                    continue
+                chosen = dict(found[0])
+                if not chosen.get("cover_url") and track.artwork_url:
+                    chosen["cover_url"] = track.artwork_url
+                ids = await asyncio.to_thread(_insert_universal_queue_rows, [chosen])
+                if not ids:
+                    continue
+                if play_now:
+                    await _continue_auto_play(
+                        None,
+                        repeat_finished=False,
+                        preferred_item_id=ids[0],
+                        report_initial_error=True,
+                        requested_by=requested_by,
+                    )
+                return ids[0], str(chosen.get("title") or track.title), str(chosen.get("artist") or track.artist), "ytdlp"
+
+            if prov == "netease":
+                raw = await netease.search(keywords=query, limit=1)
+                meta = _extract_song_meta_from_search_first(raw)
+                if meta is None:
+                    continue
+                sid, title, artist = meta
+                qid, _ = await _enqueue_netease_song(
+                    song_id=sid,
+                    title=title or track.title,
+                    artist=artist or track.artist,
+                    play_now=play_now,
+                    requested_by=requested_by,
+                    duration_ms=track.duration_ms,
+                    artwork_url=track.artwork_url,
+                )
+                return qid, title or track.title, artist or track.artist, "netease"
+
+            if prov == "qqmusic":
+                res = await qqmusic.search_songs(query, limit=1, page=1)
+                songs = res.get("songs") or []
+                if not songs:
+                    continue
+                s0 = songs[0] or {}
+                mid = str(s0.get("mid") or s0.get("songmid") or "").strip()
+                if not mid:
+                    continue
+                title = str(s0.get("name") or s0.get("title") or track.title).strip()
+                artist = ", ".join(
+                    str(a.get("name") or "")
+                    for a in (s0.get("singer") or [])
+                    if isinstance(a, dict) and a.get("name")
+                ) or track.artist
+                album_mid = str((s0.get("album") or {}).get("mid") or "") if isinstance(s0.get("album"), dict) else ""
+                qid, _ = await _enqueue_qqmusic_song(
+                    song_mid=mid,
+                    title=title,
+                    artist=artist,
+                    play_now=play_now,
+                    requested_by=requested_by,
+                    album_mid=album_mid,
+                    duration_ms=track.duration_ms,
+                    defer_stream=not play_now,
+                )
+                return qid, title, artist, "qqmusic"
+
+            if prov == "kugou":
+                if not settings.kugou_enabled:
+                    continue
+                res = await kugou.search(query, limit=1, page=1)
+                songs = res.get("songs") or []
+                if not songs:
+                    continue
+                s0 = songs[0]
+                qid = await _enqueue_kugou_song(
+                    song_id=s0["id"],
+                    title=s0["name"] or track.title,
+                    artist=s0["artist"] or track.artist,
+                    album=s0.get("album") or "",
+                    duration_ms=s0.get("duration_ms") or track.duration_ms,
+                    cover_url=s0.get("cover_url") or track.artwork_url,
+                    play_now=play_now,
+                    requested_by=requested_by,
+                )
+                return qid, s0["name"] or track.title, s0["artist"] or track.artist, "kugou"
+        except Exception as exc:
+            logger.debug("spotify bridge provider %s failed for %r: %s", prov, query, exc)
+            continue
+    return None
+
+
+async def _enqueue_spotify_ref(
+    ref: SpotifyRef,
+    *,
+    play_now: bool,
+    requested_by: str,
+) -> dict[str, Any]:
+    if not settings.spotify_bridge_enabled:
+        raise HTTPException(status_code=403, detail="Spotify 链接桥接功能未启用（可在 Web 设置 → 通用音源 中开启）")
+    max_items = int(settings.ytdlp_max_playlist_items or 50)
+    try:
+        collection: SpotifyCollection = await fetch_spotify_metadata(ref, max_tracks=max_items)
+    except SpotifyBridgeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    added = 0
+    failed = 0
+    first_queue_id: int | None = None
+    first_title = collection.title
+    first_artist = ""
+    matched_provider = ""
+
+    for track in collection.tracks:
+        bridged = await _bridge_spotify_track(
+            track,
+            play_now=bool(play_now and added == 0),
+            requested_by=requested_by,
+        )
+        if bridged is None:
+            failed += 1
+            continue
+        qid, title, artist, prov = bridged
+        if first_queue_id is None:
+            first_queue_id = qid
+            first_title = title
+            first_artist = artist
+            matched_provider = prov
+        added += 1
+
+    if added == 0:
+        raise HTTPException(status_code=404, detail="Spotify 曲目未能在当前可用音源中匹配到可播放版本")
+
+    if not play_now:
+        await _auto_start_if_idle(requested_by=requested_by)
+
+    return {
+        "kind": collection.kind,
+        "title": collection.title,
+        "added": added,
+        "failed": failed,
+        "queue_id": first_queue_id,
+        "first_title": first_title,
+        "first_artist": first_artist,
+        "matched_provider": matched_provider,
+    }
+
+
+async def _handle_internal_ui_action(
+    action: str,
+    *,
+    invoker_name: str,
+    reply,
+) -> None:
+    global _repeat_mode
+    act = (action or "").strip().lower()
+    if act == "toggle_pause":
+        st = await voice.get_status()
+        cur = str(getattr(st, "state", "") or "").strip().upper()
+        if cur == "STATE_PAUSED":
+            await voice.resume()
+            await _mark_playback_resumed()
+        elif cur in ("STATE_PLAYING", "STATE_BUFFERING"):
+            await voice_pause()
+        else:
+            await voice_play()
+        return
+    if act == "next":
+        await voice_skip()
+        return
+    if act == "toggle_shuffle":
+        new_val = not _shuffle_enabled
+        await _set_shuffle_enabled(new_val)
+        await reply(f"🔀 已切换为{'随机播放' if new_val else '顺序播放'}")
+        return
+    if act == "cycle_repeat":
+        order = ("once", "all", "one", "none")
+        idx = order.index(_repeat_mode) if _repeat_mode in order else 0
+        _repeat_mode = order[(idx + 1) % len(order)]
+        labels = {"once": "播完停止", "all": "列表循环", "one": "单曲循环", "none": "播完移出"}
+        await reply(f"🔁 循环模式已切换为：{labels.get(_repeat_mode, _repeat_mode)}")
+        return
+    if act in ("vol_down", "vol_up"):
+        st = await voice.get_status()
+        cur_v = int(getattr(st, "volume_percent", 100) or 100)
+        delta = -10 if act == "vol_down" else 10
+        new_v = max(0, min(200, cur_v + delta))
+        await voice.set_volume(new_v)
+        session = new_session()
+        try:
+            row = session.get(Secret, "voice_volume")
+            if not row:
+                session.add(Secret(key="voice_volume", value=str(new_v)))
+            else:
+                row.value = str(new_v)
+            session.commit()
+        finally:
+            session.close()
+        return
+    if act == "stop":
+        await voice_stop()
+        return
+    if act == "queue":
+        session = new_session()
+        try:
+            total = int(session.execute(select(func.count(QueueItem.id))).scalar() or 0)
+            rows = session.execute(select(QueueItem).order_by(queue_rank).limit(8)).scalars().all()
+            if not rows:
+                await reply("📜 播放队列为空")
+                return
+            lines = [f"#{r.id} {r.title} - {r.artist}".strip(" -") for r in rows]
+            await reply(f"📜 队列（前 {len(lines)} / 共 {total} 首）：\n" + "\n".join(lines))
+        finally:
+            session.close()
+        return
+
+
 async def _handle_chat_command(
     invoker_name: str,
     message: str,
@@ -4943,160 +5220,51 @@ async def _handle_chat_command(
     if not msg:
         return
 
-    s = msg
-    if s.startswith("!") or s.startswith("！"):
-        s = s[1:].lstrip()
-    if not s:
-        return
-
-    head = s
-    tail = ""
-    for sep in (" ", "\t", ":", "："):
-        idx = s.find(sep)
-        if idx != -1:
-            head = s[:idx]
-            tail = s[idx + 1 :]
-            if sep in (":", "："):
-                tail = tail.lstrip()
-            break
-
-    head_norm = head.strip().lower()
-    alias_to_cmd = {
-        "help": "help",
-        "h": "help",
-        "?": "help",
-        "帮助": "help",
-        "菜单": "help",
-        "指令": "help",
-        "命令": "help",
-        "search": "search",
-        "s": "search",
-        "find": "search",
-        "搜": "search",
-        "搜索": "search",
-        "查": "search",
-        "playlist": "playlist",
-        "playlists": "playlist",
-        "歌单list": "playlist",
-        "歌单": "playlist",
-        "歌单列表": "playlist",
-        "select": "select",
-        "选择": "select",
-        "选歌单": "select",
-        "歌单选择": "select",
-        "clear": "clear",
-        "清空": "clear",
-        "清空队列": "clear",
-        "random": "random",
-        "shuffle": "random",
-        "随机": "random",
-        "随机播放": "random",
-        "随机播放列表里的曲目": "random",
-        "order": "order",
-        "ordered": "order",
-        "顺序": "order",
-        "顺序播放": "order",
-        "顺序播放列表里的曲目": "order",
-        "add": "add",
-        "a": "add",
-        "加": "add",
-        "增加": "add",
-        "入队": "add",
-        "点歌": "add",
-        "b站": "bilibili_play",
-        "点播b站": "bilibili_add",
-        "合集": "bilibili_season",
-        "加入合集": "bilibili_season",
-        "点播合集": "bilibili_season",
-        "收藏夹": "bilibili_fav",
-        "加入收藏夹": "bilibili_fav",
-        "点播收藏夹": "bilibili_fav",
-        "yt": "ytdlp_play",
-        "youtube": "ytdlp_play",
-        "ytdlp": "ytdlp_play",
-        "ytadd": "ytdlp_add",
-        "点播yt": "ytdlp_add",
-        "url": "url_play",
-        "stream": "url_play",
-        "直链": "url_play",
-        "电台": "url_play",
-        "urladd": "url_add",
-        "点播直链": "url_add",
-        "local": "local_play",
-        "本地": "local_play",
-        "localadd": "local_add",
-        "点播本地": "local_add",
-        "kg": "kugou_play",
-        "kugou": "kugou_play",
-        "酷狗": "kugou_play",
-        "kgadd": "kugou_add",
-        "点播酷狗": "kugou_add",
-        "jf": "jellyfin_play",
-        "jellyfin": "jellyfin_play",
-        "jfadd": "jellyfin_add",
-        "点播jf": "jellyfin_add",
-        "save": "save_queue",
-        "保存队列": "save_queue",
-        "保存清单": "save_queue",
-        "load": "load_queue",
-        "加载队列": "load_queue",
-        "加载清单": "load_queue",
-        "queues": "list_saved_queues",
-        "已存队列": "list_saved_queues",
-        "清单": "list_saved_queues",
-        "play": "play",
-        "p": "play",
-        "播放": "play",
-        "来一首": "play",
-        "放": "play",
-        "vol": "vol",
-        "volume": "vol",
-        "音量": "vol",
-        "声音": "vol",
-        "now": "now",
-        "np": "now",
-        "status": "now",
-        "状态": "now",
-        "当前": "now",
-        "queue": "queue",
-        "q": "queue",
-        "队列": "queue",
-        "列表": "queue",
-        "pause": "pause",
-        "暂停": "pause",
-        "resume": "resume",
-        "continue": "resume",
-        "恢复": "resume",
-        "继续": "resume",
-        "stop": "stop",
-        "停止": "stop",
-        "skip": "skip",
-        "next": "skip",
-        "跳过": "skip",
-        "下一首": "skip",
-        "切歌": "skip",
-        "desc": "desc",
-        "简介": "desc",
-        "签名": "desc",
-        "fx": "fx",
-        "音效": "fx",
-    }
-
-    cmd = alias_to_cmd.get(head_norm)
-    if not cmd:
-        return
-    arg = tail.strip()
-    invoker_key = _ts_playlist_result_key(
-        invoker_unique_id=invoker_unique_id,
-        invoker_name=invoker_name,
-    )
+    is_internal_ui = int(target_mode) == 4
+    reply_target_mode = 2 if is_internal_ui else int(target_mode)
 
     async def reply(text: str) -> None:
         t = (text or "").strip()
         if not t:
             return
         for chunk in split_chat_chunks(t, max_bytes=900):
-            await voice.send_notice(chunk, target_mode=int(target_mode))
+            await voice.send_notice(chunk, target_mode=reply_target_mode)
+
+    overrides = normalize_command_overrides(settings.chat_command_overrides)
+
+    if is_internal_ui:
+        if msg.startswith("ui:"):
+            try:
+                await _handle_internal_ui_action(msg[3:], invoker_name=invoker_name, reply=reply)
+            except Exception as exc:
+                logger.warning("internal ui action %s failed: %s", msg, exc)
+            return
+        if msg.startswith("cmd:"):
+            rest = msg[4:].strip()
+            if not rest:
+                return
+            parts = rest.split(None, 1)
+            cmd = parts[0].strip().lower()
+            arg = parts[1].strip() if len(parts) > 1 else ""
+            if not is_command_enabled(cmd, overrides):
+                await reply(f"指令 `{cmd}` 已在 Web 设置中禁用")
+                return
+        else:
+            return
+    else:
+        cmd, arg = parse_chat_message(
+            msg,
+            prefix=str(settings.chat_command_prefix or ""),
+            require_prefix=bool(settings.chat_command_require_prefix),
+            overrides=overrides,
+        )
+        if not cmd:
+            return
+
+    invoker_key = _ts_playlist_result_key(
+        invoker_unique_id=invoker_unique_id,
+        invoker_name=invoker_name,
+    )
 
     try:
         if cmd in {"save_queue", "load_queue", "list_saved_queues"}:
@@ -5329,7 +5497,7 @@ async def _handle_chat_command(
             request_generation = await _begin_play_request() if play_now else None
             task = asyncio.create_task(_run_bilibili_chat_request(
                 video_id, play_now=play_now,
-                invoker_name=invoker_name, target_mode=int(target_mode),
+                invoker_name=invoker_name, target_mode=reply_target_mode,
                 request_generation=request_generation,
             ))
             _bilibili_chat_tasks.add(task)
@@ -5415,6 +5583,16 @@ async def _handle_chat_command(
                 elif resolved_pl.platform == "qqmusic":
                     qq_tracks = await _enqueue_qq_playlist_by_id(resolved_pl.item_id, requested_by=invoker_name or "chat")
                     await reply(_qq_playlist_import_notice(qq_tracks))
+                    return
+                elif resolved_pl.platform == "spotify":
+                    sp_kind, sp_id = resolved_pl.item_id.split(":", 1) if ":" in resolved_pl.item_id else ("playlist", resolved_pl.item_id)
+                    sp_res = await _enqueue_spotify_ref(
+                        SpotifyRef(kind=sp_kind, item_id=sp_id),
+                        play_now=False,
+                        requested_by=invoker_name or "chat",
+                    )
+                    suffix = f"（{sp_res['failed']} 首未匹配）" if sp_res.get("failed") else ""
+                    await reply(f"已桥接 Spotify 歌单《{sp_res['title']}》，加入 {sp_res['added']} 首{suffix}")
                     return
                 elif resolved_pl.platform == "youtube":
                     resolved_yt = await asyncio.to_thread(
@@ -5574,11 +5752,12 @@ async def _handle_chat_command(
             return
 
         if cmd == "fx":
+            preset_list_hint = "/".join(VALID_FX_PRESETS)
             if not arg:
                 fx = await voice.get_audio_fx()
                 await reply(
-                    f"音效: pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}\n"
-                    "用法: fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset"
+                    f"音效: preset={fx.preset} pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}\n"
+                    f"用法: fx preset <{preset_list_hint}> | fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset"
                 )
                 return
 
@@ -5586,19 +5765,32 @@ async def _handle_chat_command(
             sub = (parts[0] if parts else "").strip().lower()
 
             if sub == "reset":
-                await voice.set_audio_fx(pan=0.0, width=1.0, swap_lr=False, bass_db=0.0, reverb_mix=0.0)
+                await voice.set_audio_fx(pan=0.0, width=1.0, swap_lr=False, bass_db=0.0, reverb_mix=0.0, preset="none")
                 fx = await voice.get_audio_fx()
                 await reply(
-                    f"已重置音效: pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}"
+                    f"已重置音效: preset={fx.preset} pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}"
                 )
                 return
 
+            direct_preset = normalize_fx_preset(sub) if len(parts) == 1 else None
+            if direct_preset is not None:
+                await voice.set_audio_fx(preset=direct_preset)
+                fx = await voice.get_audio_fx()
+                await reply(f"音效预设已切换为: {fx.preset}")
+                return
+
             if len(parts) < 2:
-                await reply("用法: fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset")
+                await reply(f"用法: fx preset <{preset_list_hint}> | fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset")
                 return
 
             val = parts[1].strip().lower()
-            if sub == "pan":
+            if sub == "preset":
+                chosen_preset = normalize_fx_preset(val)
+                if chosen_preset is None:
+                    await reply(f"不支持的预设「{val}」，可选: {preset_list_hint}")
+                    return
+                await voice.set_audio_fx(preset=chosen_preset)
+            elif sub == "pan":
                 try:
                     p = float(val)
                 except ValueError:
@@ -5634,12 +5826,12 @@ async def _handle_chat_command(
                     return
                 await voice.set_audio_fx(reverb_mix=max(0.0, min(1.0, m)))
             else:
-                await reply("用法: fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset")
+                await reply(f"用法: fx preset <{preset_list_hint}> | fx pan <-1..1> | fx width <0..3> | fx swap <on|off> | fx bass <0..18> | fx reverb <0..1> | fx reset")
                 return
 
             fx = await voice.get_audio_fx()
             await reply(
-                f"音效已更新: pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}"
+                f"音效已更新: preset={fx.preset} pan={fx.pan:.2f} width={fx.width:.2f} swap_lr={int(fx.swap_lr)} bass_db={fx.bass_db:.1f} reverb_mix={fx.reverb_mix:.2f}"
             )
             return
 
@@ -5824,6 +6016,16 @@ async def _handle_chat_command(
                             qq_res = await _enqueue_qq_playlist_by_id(resolved_share.item_id, requested_by=invoker_name or "chat", play_first=play_now)
                             await reply(_qq_playlist_import_notice(qq_res))
                             return
+                        if resolved_share.platform == "spotify":
+                            sp_kind, sp_id = resolved_share.item_id.split(":", 1) if ":" in resolved_share.item_id else ("playlist", resolved_share.item_id)
+                            sp_res = await _enqueue_spotify_ref(
+                                SpotifyRef(kind=sp_kind, item_id=sp_id),
+                                play_now=play_now,
+                                requested_by=invoker_name or "chat",
+                            )
+                            suffix = f"（{sp_res['failed']} 首未匹配）" if sp_res.get("failed") else ""
+                            await reply(f"已桥接 Spotify 歌单《{sp_res['title']}》，加入 {sp_res['added']} 首{suffix}")
+                            return
                         if resolved_share.platform == "youtube":
                             target_url = resolved_share.resolved_url
                             try:
@@ -5886,6 +6088,15 @@ async def _handle_chat_command(
                                 requested_by=invoker_name or "chat",
                             )
                             await reply(f"{'立即播放' if play_now else '已加入队列'}[酷狗分享]: #{item_id}")
+                            return
+                        if resolved_share.platform == "spotify":
+                            sp_res = await _enqueue_spotify_ref(
+                                SpotifyRef(kind="track", item_id=resolved_share.item_id),
+                                play_now=play_now,
+                                requested_by=invoker_name or "chat",
+                            )
+                            label = f"{sp_res['first_title']} - {sp_res['first_artist']}".strip(" -")
+                            await reply(f"{'立即播放' if play_now else '已加入队列'}[Spotify→{sp_res['matched_provider']}]: #{sp_res['queue_id']} {label}")
                             return
                         if resolved_share.platform == "youtube":
                             target_url = resolved_share.resolved_url or f"https://www.youtube.com/watch?v={resolved_share.item_id}"
@@ -6345,6 +6556,8 @@ def _public_features_payload() -> dict[str, Any]:
         "kugou_enabled": bool(settings.kugou_enabled),
         "qqmusic_configured": bool(qqmusic.get_cookie()),
         "qqmusic_auto_renew_enabled": bool(settings.qqmusic_auto_renew_enabled),
+        "spotify_bridge_enabled": bool(settings.spotify_bridge_enabled),
+        "ytdlp_sponsorblock_enabled": bool(settings.ytdlp_sponsorblock_enabled),
     }
 
 
@@ -6513,6 +6726,77 @@ async def admin_update_settings(
         "voice_config_revision": voice_config_revision() if req.apply and "voice" in effects else "",
         "backend_restart_required": req.apply and "backend" in effects,
         **settings_payload(session),
+    }
+
+
+class AdminCommandsUpdateRequest(BaseModel):
+    prefix: str | None = None
+    require_prefix: bool | None = None
+    discord_prefix: str | None = None
+    commands: dict[str, Any] | None = None
+    reset: bool = False
+
+
+def _commands_catalog_for_session(session: Session) -> dict[str, Any]:
+    prefix = str(get_runtime_setting_value(session, DEFINITION_BY_KEY["backend.chat_command_prefix"]) or "")
+    require_prefix = bool(get_runtime_setting_value(session, DEFINITION_BY_KEY["backend.chat_command_require_prefix"]))
+    discord_prefix = str(get_runtime_setting_value(session, DEFINITION_BY_KEY["voice.discord_command_prefix"]) or "")
+    raw_overrides = get_runtime_setting_value(session, DEFINITION_BY_KEY["backend.chat_command_overrides"])
+    overrides = normalize_command_overrides(raw_overrides)
+    return build_command_catalog(
+        overrides,
+        prefix=prefix,
+        require_prefix=require_prefix,
+        discord_prefix=discord_prefix,
+    )
+
+
+@app.get("/admin/commands")
+def admin_get_commands(request: Request, session: Session = Depends(get_session)) -> dict:
+    require_admin(request, session)
+    return _commands_catalog_for_session(session)
+
+
+@app.put("/admin/commands")
+def admin_update_commands(
+    req: AdminCommandsUpdateRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+
+    updates: dict[str, Any] = {}
+    if req.reset:
+        updates["backend.chat_command_prefix"] = ""
+        updates["backend.chat_command_require_prefix"] = False
+        updates["backend.chat_command_overrides"] = "{}"
+        updates["voice.discord_command_prefix"] = (
+            str(req.discord_prefix).strip() if req.discord_prefix is not None else "!"
+        )
+    else:
+        if req.prefix is not None:
+            updates["backend.chat_command_prefix"] = str(req.prefix).strip()
+        if req.require_prefix is not None:
+            updates["backend.chat_command_require_prefix"] = bool(req.require_prefix)
+        if req.discord_prefix is not None:
+            updates["voice.discord_command_prefix"] = str(req.discord_prefix).strip()
+        if req.commands is not None:
+            try:
+                validated = validate_command_overrides(req.commands)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            updates["backend.chat_command_overrides"] = json.dumps(validated, ensure_ascii=False)
+
+    effects: set[str] = set()
+    if updates:
+        effects = update_settings(session, updates, apply=True)
+
+    return {
+        "ok": True,
+        "restart_required": sorted(e for e in effects if e != "none"),
+        "voice_restart_requested": "voice" in effects,
+        **_commands_catalog_for_session(session),
     }
 
 
@@ -7072,6 +7356,8 @@ async def _resolve_ytdlp_playback_async(raw_source: str):
             allow_private=bool(settings.direct_url_allow_private),
             cookies_file=cookies_path,
             proxy=str(settings.ytdlp_proxy or ""),
+            sponsorblock_enabled=bool(settings.ytdlp_sponsorblock_enabled),
+            sponsorblock_categories=str(settings.ytdlp_sponsorblock_categories or ""),
             protected_paths=protected,
         )
 
@@ -9114,6 +9400,10 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
         return {"matched": False}
     if resolved.kind == "song" and resolved.platform is None and not resolved.item_id.isdigit():
         return {"matched": False}
+    if resolved.platform == "spotify" and not settings.spotify_bridge_enabled:
+        if req.enqueue:
+            raise HTTPException(status_code=403, detail="Spotify 链接桥接功能未启用（可在 Web 设置 → 通用音源 中开启）")
+        return {"matched": False}
     payload: dict[str, Any] = {
         "matched": True,
         "kind": resolved.kind,
@@ -9170,6 +9460,19 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
                 requested_by="web_share",
             )
             payload.update({"enqueued": True, "queue_id": qid})
+        elif resolved.platform == "spotify":
+            sp_res = await _enqueue_spotify_ref(
+                SpotifyRef(kind="track", item_id=resolved.item_id),
+                play_now=bool(req.play_now),
+                requested_by="web_share",
+            )
+            payload.update({
+                "enqueued": True,
+                "queue_id": sp_res["queue_id"],
+                "title": sp_res["first_title"],
+                "artist": sp_res["first_artist"],
+                "matched_provider": sp_res["matched_provider"],
+            })
         elif resolved.platform == "youtube":
             target_url = resolved.resolved_url or f"https://www.youtube.com/watch?v={resolved.item_id}"
             try:
@@ -9231,6 +9534,20 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
         elif resolved.platform == "qqmusic":
             res = await _enqueue_qq_playlist_by_id(resolved.item_id, requested_by="web_share", play_first=bool(req.play_now))
             payload.update(enqueued=True, **res)
+        elif resolved.platform == "spotify":
+            sp_kind, sp_id = resolved.item_id.split(":", 1) if ":" in resolved.item_id else ("playlist", resolved.item_id)
+            sp_res = await _enqueue_spotify_ref(
+                SpotifyRef(kind=sp_kind, item_id=sp_id),
+                play_now=bool(req.play_now),
+                requested_by="web_share",
+            )
+            payload.update({
+                "enqueued": True,
+                "added": sp_res["added"],
+                "failed": sp_res["failed"],
+                "title": sp_res["title"],
+                "matched_provider": sp_res["matched_provider"],
+            })
         elif resolved.platform == "youtube":
             try:
                 resolved_yt = await asyncio.to_thread(

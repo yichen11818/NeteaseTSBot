@@ -29,6 +29,7 @@ class VoiceAudioFx:
     swap_lr: bool
     bass_db: float
     reverb_mix: float
+    preset: str = "none"
 
 
 class VoiceClient:
@@ -69,11 +70,33 @@ class VoiceClient:
         resp = await stub.Ping(self._pb2.Empty())
         return resp.version
 
-    async def play(self, source_url: str, title: str, requested_by: str, notice: str = "") -> None:
+    async def play(
+        self,
+        source_url: str,
+        title: str,
+        requested_by: str,
+        notice: str = "",
+        *,
+        artist: str = "",
+        album: str = "",
+        artwork_url: str = "",
+        duration_s: float = 0.0,
+        source: str = "",
+    ) -> None:
         stub = self._get_stub()
         assert self._pb2 is not None
         await stub.Play(
-            self._pb2.PlayRequest(source_url=source_url, title=title, requested_by=requested_by, notice=notice)
+            self._pb2.PlayRequest(
+                source_url=source_url,
+                title=title,
+                requested_by=requested_by,
+                notice=notice,
+                artist=artist,
+                album=album,
+                artwork_url=artwork_url,
+                duration_s=float(duration_s or 0.0),
+                source=source,
+            )
         )
 
     async def pause(self) -> None:
@@ -142,6 +165,7 @@ class VoiceClient:
         swap_lr: bool | None = None,
         bass_db: float | None = None,
         reverb_mix: float | None = None,
+        preset: str | None = None,
     ) -> None:
         stub = self._get_stub()
         assert self._pb2 is not None
@@ -156,6 +180,8 @@ class VoiceClient:
             req.bass_db = float(bass_db)
         if reverb_mix is not None:
             req.reverb_mix = float(reverb_mix)
+        if preset is not None:
+            req.preset = str(preset)
         await stub.SetAudioFx(req)
 
     async def get_audio_fx(self) -> VoiceAudioFx:
@@ -168,6 +194,7 @@ class VoiceClient:
             swap_lr=bool(getattr(resp, "swap_lr", False) or False),
             bass_db=float(getattr(resp, "bass_db", 0.0) or 0.0),
             reverb_mix=float(getattr(resp, "reverb_mix", 0.0) or 0.0),
+            preset=str(getattr(resp, "preset", "") or "none"),
         )
 
     async def subscribe_events(

@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -13,9 +14,21 @@ from unittest import mock
 
 import grpc
 
-from discord_voice.audio_fx import AudioFxState, build_ffmpeg_filtergraph, build_ffmpeg_options
+from discord_voice.audio_fx import (
+    AudioFxState,
+    VALID_FX_PRESETS,
+    build_ffmpeg_filtergraph,
+    build_ffmpeg_options,
+    normalize_preset,
+)
 from discord_voice.config import load_discord_config, strip_command_prefix
-from discord_voice.server import DiscordPyTransport, DiscordVoiceServicer, _load_voice_protos
+from discord_voice.server import (
+    CheckedFFmpegPCMAudio,
+    DiscordPyTransport,
+    DiscordVoiceServicer,
+    _load_voice_protos,
+    build_now_playing_embed,
+)
 
 
 class _FakeTransport:
@@ -842,6 +855,840 @@ class DiscordVoiceServiceTests(unittest.TestCase):
         self.assertIn("backend:", text)
         backend_section = text.split("backend:", 1)[1]
         self.assertIn("TSBOT_VOICE_DRIVER: discord", backend_section)
+
+    def test_new_config_fields_and_multi_prefix_strip(self):
+        # Defaults when absent
+        default_cfg = load_discord_config(config_file="__nonexistent__.json", environ={})
+        self.assertFalse(default_cfg.loudnorm_enabled)
+        self.assertFalse(default_cfg.auto_pause_empty_channel)
+        self.assertEqual(0, default_cfg.auto_leave_seconds)
+        self.assertTrue(default_cfg.slash_commands_enabled)
+        self.assertTrue(default_cfg.embed_player_enabled)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "voice-service.json"
+            cfg_file.write_text(
+                json.dumps({
+                    "TSBOT_VOICE_LOUDNORM_ENABLED": True,
+                    "TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL": "1",
+                    "TSBOT_DISCORD_AUTO_LEAVE_SECONDS": 180,
+                    "TSBOT_DISCORD_SLASH_COMMANDS_ENABLED": False,
+                    "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "0",
+                }),
+                encoding="utf-8",
+            )
+            cfg = load_discord_config(config_file=cfg_file, environ={})
+            self.assertTrue(cfg.loudnorm_enabled)
+            self.assertTrue(cfg.auto_pause_empty_channel)
+            self.assertEqual(180, cfg.auto_leave_seconds)
+            self.assertFalse(cfg.slash_commands_enabled)
+            self.assertFalse(cfg.embed_player_enabled)
+
+            # Explicit 0 in file must override non-zero env var (0 truthiness check)
+            cfg_file.write_text(json.dumps({"TSBOT_DISCORD_AUTO_LEAVE_SECONDS": 0}), encoding="utf-8")
+            zero_cfg = load_discord_config(
+                config_file=cfg_file,
+                environ={"TSBOT_DISCORD_AUTO_LEAVE_SECONDS": "300"},
+            )
+            self.assertEqual(0, zero_cfg.auto_leave_seconds)
+
+            # Clamping bounds: negative -> 0, >86400 -> 86400
+            neg_cfg = load_discord_config(
+                config_file="__nonexistent__.json",
+                environ={"TSBOT_DISCORD_AUTO_LEAVE_SECONDS": "-42"},
+            )
+            self.assertEqual(0, neg_cfg.auto_leave_seconds)
+
+            big_cfg = load_discord_config(
+                config_file="__nonexistent__.json",
+                environ={"TSBOT_DISCORD_AUTO_LEAVE_SECONDS": "999999"},
+            )
+            self.assertEqual(86400, big_cfg.auto_leave_seconds)
+
+        # Multi-prefix & longest-prefix-first matching
+        self.assertEqual("play 晴天", strip_command_prefix("!play 晴天", "!,.,/"))
+        self.assertEqual("skip", strip_command_prefix(".skip", "!,.,/"))
+        self.assertEqual("queue", strip_command_prefix("/queue", "!,.,/"))
+        self.assertEqual("play 稻香", strip_command_prefix("！play 稻香", "!,！"))
+        self.assertIsNone(strip_command_prefix("hello world", "!,.,/"))
+        # Longest prefix ("!!") must match before shorter prefix ("!")
+        self.assertEqual("play song", strip_command_prefix("!!play song", "!,!!"))
+        self.assertIsNone(strip_command_prefix("!!", "!,!!"))
+        # Empty prefix still returns raw text directly
+        self.assertEqual("播放 晴天", strip_command_prefix("  播放 晴天  ", ""))
+        self.assertIsNone(strip_command_prefix("   ", ""))
+
+    def test_audio_fx_presets_loudnorm_and_shlex_safety(self):
+        self.assertEqual(
+            ("none", "bass_boost", "nightcore", "slowed_reverb", "8d", "karaoke", "vaporwave"),
+            VALID_FX_PRESETS,
+        )
+        self.assertEqual("none", normalize_preset(None))
+        self.assertEqual("none", normalize_preset(""))
+        self.assertEqual("none", normalize_preset("unknown_preset"))
+        self.assertEqual("nightcore", normalize_preset("  NightCore "))
+
+        # fx=None with loudnorm=True must still emit -af loudnorm=...
+        _, opts_loud_only = build_ffmpeg_options("/app/a.flac", fx=None, loudnorm=True)
+        self.assertEqual(["-vn", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11"], shlex.split(opts_loud_only))
+
+        # Every preset + custom DSP + loudnorm builds a valid shlex-safe -af chain in exact order
+        for preset in VALID_FX_PRESETS:
+            fx = AudioFxState()
+            changed = fx.update(preset=preset)
+            self.assertEqual(preset != "none", changed)
+            self.assertEqual(preset, fx.preset)
+
+            af_only = build_ffmpeg_filtergraph(fx, loudnorm=False)
+            if preset == "none":
+                self.assertEqual("", af_only)
+            else:
+                self.assertTrue(len(af_only) > 0)
+
+            fx.update(swap_lr=True, bass_db=6.0, width=1.5, pan=0.25, reverb_mix=0.4)
+            af_full = build_ffmpeg_filtergraph(fx, loudnorm=True)
+            self.assertTrue(af_full.endswith("loudnorm=I=-16:TP=-1.5:LRA=11"))
+            if preset != "none":
+                self.assertTrue(af_full.startswith(af_only + ","))
+            self.assertIn("pan=stereo|c0=c1|c1=c0", af_full)
+            self.assertIn("bass=g=6.00", af_full)
+
+            _, opts = build_ffmpeg_options("https://example.com/song.mp3", fx=fx, loudnorm=True)
+            tokens = shlex.split(opts)
+            self.assertEqual(["-vn", "-af", af_full], tokens)
+
+    def test_set_and_get_audio_fx_preset_persistence_and_loudnorm_option(self):
+        voice_pb2, _ = _load_voice_protos()
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                state_path = Path(tmp) / "voice_state.json"
+                transport = _FakeTransport()
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={"TSBOT_VOICE_STATE_FILE": str(state_path)},
+                )
+                svc = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                await svc.Play(voice_pb2.PlayRequest(source_url="/app/a.flac", title="Track"), None)
+
+                res = await svc.SetAudioFx(voice_pb2.SetAudioFxRequest(preset="nightcore"), None)
+                self.assertTrue(res.ok)
+                self.assertEqual(2, len(transport.plays))
+                self.assertIn("asetrate=48000*1.25", transport.plays[-1]["af"])
+
+                got = await svc.GetAudioFx(voice_pb2.Empty(), None)
+                self.assertEqual("nightcore", got.preset)
+
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+                self.assertEqual("nightcore", saved["fx_preset"])
+
+                # Restored in fresh servicer
+                svc2 = DiscordVoiceServicer(transport=_FakeTransport(), config=cfg, pb2=voice_pb2)
+                self.assertEqual("nightcore", svc2.fx.preset)
+                got2 = await svc2.GetAudioFx(voice_pb2.Empty(), None)
+                self.assertEqual("nightcore", got2.preset)
+
+                # Loudnorm enabled passes loudnorm into FFmpegPCMAudio options
+                fake_discord, _ = _make_fake_discord_module()
+                cfg_loud = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_VOICE_LOUDNORM_ENABLED": "true",
+                    },
+                )
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    real_transport = DiscordPyTransport(
+                        config=cfg_loud,
+                        on_chat_command=mock.AsyncMock(),
+                        loop=asyncio.get_running_loop(),
+                    )
+                    guild = _FakeGuild(1)
+                    vch = _FakeVoiceChannel(100, "Music", guild)
+                    real_transport._voice_client = await vch.connect()
+                    fake_discord.FFmpegPCMAudio.instances.clear()
+                    await real_transport.play_audio(
+                        "/app/a.flac",
+                        start_time_s=0.0,
+                        volume_percent=100,
+                        fx=AudioFxState(preset="8d"),
+                        on_finished=mock.AsyncMock(),
+                    )
+                    opts = fake_discord.FFmpegPCMAudio.instances[-1].options
+                    self.assertIn("apulsator=hz=0.125:amount=0.85", opts)
+                    self.assertIn("loudnorm=I=-16:TP=-1.5:LRA=11", opts)
+
+        asyncio.run(scenario())
+
+    def test_checked_ffmpeg_exit_error_vs_intentional_stop(self):
+        voice_pb2, _ = _load_voice_protos()
+
+        class _FakeProc:
+            def __init__(self, poll_vals: list[int | None], wait_val: int | None = None) -> None:
+                self._poll_vals = list(poll_vals)
+                self._wait_val = wait_val
+                self.wait_calls: list[float] = []
+
+            def poll(self):
+                if self._poll_vals:
+                    return self._poll_vals.pop(0)
+                return self._wait_val
+
+            def wait(self, timeout=None):
+                self.wait_calls.append(timeout)
+                return self._wait_val
+
+        # 1. Clean exit (rc=0) -> no error
+        src_ok = CheckedFFmpegPCMAudio("a.mp3", process=_FakeProc([0]), chunks=[b"pcm"])
+        self.assertEqual(b"pcm", src_ok.read())
+        self.assertEqual(b"", src_ok.read())
+        self.assertIsNone(src_ok.exit_error)
+
+        # 2. Unexpected EOF with poll() -> None then wait(0.5) -> 1 records RuntimeError
+        proc_fail = _FakeProc([None], wait_val=1)
+        src_fail = CheckedFFmpegPCMAudio("bad.mp3", process=proc_fail, chunks=[b"pcm"])
+        self.assertEqual(b"pcm", src_fail.read())
+        self.assertEqual(b"", src_fail.read())
+        self.assertEqual([0.5], proc_fail.wait_calls)
+        self.assertIsInstance(src_fail.exit_error, RuntimeError)
+        self.assertIn("ffmpeg exited with code 1", str(src_fail.exit_error))
+
+        # 3. Intentional stop suppresses exit_error even on non-zero signal returncode
+        src_stopped = CheckedFFmpegPCMAudio("a.mp3", process=_FakeProc([-15]), chunks=[])
+        src_stopped.mark_intentional_stop()
+        self.assertEqual(b"", src_stopped.read())
+        self.assertIsNone(src_stopped.exit_error)
+
+        # 4. Integration through DiscordPyTransport + DiscordVoiceServicer emits TYPE_ERROR
+        fake_discord, _ = _make_fake_discord_module()
+
+        class _ReadableFFmpegPCMAudio(fake_discord.FFmpegPCMAudio):
+            next_process: Any = None
+
+            def __init__(self, source: str, *, before_options: str = "", options: str = "") -> None:
+                super().__init__(source, before_options=before_options, options=options)
+                self._process = self.__class__.next_process
+
+            def read(self) -> bytes:
+                return b""
+
+        fake_discord.FFmpegPCMAudio = _ReadableFFmpegPCMAudio
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state.json"),
+                        "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "false",
+                    },
+                )
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    transport = DiscordPyTransport(
+                        config=cfg,
+                        on_chat_command=mock.AsyncMock(),
+                        loop=asyncio.get_running_loop(),
+                    )
+                    servicer = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                    guild = _FakeGuild(1)
+                    vch = _FakeVoiceChannel(100, "Music", guild)
+                    vc = await vch.connect()
+                    transport._voice_client = vc
+
+                    pb_entry = servicer.events.subscribe(chat=False, playback=True, log=False)
+                    _ReadableFFmpegPCMAudio.next_process = _FakeProc([1])
+                    await servicer.Play(voice_pb2.PlayRequest(source_url="https://x/1.mp3", title="Broken"), None)
+                    _ = pb_entry[0].get_nowait()  # TYPE_STARTED
+
+                    # Simulate FFmpeg reaching EOF with non-zero exit code then _after(None)
+                    raw_src = transport._ffmpeg_source
+                    self.assertEqual(b"", raw_src.read())
+                    after_cb = vc.play_calls[-1][1]
+                    after_cb(None)
+                    await asyncio.sleep(0.05)
+
+                    err_ev = pb_entry[0].get_nowait()
+                    self.assertEqual(voice_pb2.PlaybackEvent.TYPE_ERROR, err_ev.playback.type)
+                    self.assertEqual("Broken", err_ev.playback.title)
+                    self.assertIn("ffmpeg exited with code 1", err_ev.playback.detail)
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_ERROR, servicer.state)
+
+                    # Intentional stop marks source and emits NO TYPE_ERROR
+                    _ReadableFFmpegPCMAudio.next_process = _FakeProc([-9])
+                    await servicer.Play(voice_pb2.PlayRequest(source_url="https://x/2.mp3", title="Normal"), None)
+                    _ = pb_entry[0].get_nowait()  # TYPE_STARTED
+                    raw_src2 = transport._ffmpeg_source
+                    after_cb2 = vc.play_calls[-1][1]
+                    await servicer.Stop(voice_pb2.Empty(), None)
+                    self.assertTrue(raw_src2._intentional_stop)
+                    self.assertEqual(b"", raw_src2.read())
+                    after_cb2(None)
+                    await asyncio.sleep(0.05)
+                    self.assertTrue(pb_entry[0].empty())
+
+        asyncio.run(scenario())
+
+    def test_voice_channel_status_clear_presence_and_voice_state_updates(self):
+        voice_pb2, _ = _load_voice_protos()
+        fake_discord, _ = _make_fake_discord_module()
+
+        class _RichVoiceChannel(_FakeVoiceChannel):
+            def __init__(self, channel_id: int, name: str, guild: _FakeGuild) -> None:
+                super().__init__(channel_id, name, guild)
+                self.members: list[Any] = []
+                self.status_edits: list[str | None] = []
+                self.edit_error: Exception | None = None
+
+            async def edit(self, *, status=None) -> None:
+                if self.edit_error is not None:
+                    raise self.edit_error
+                self.status_edits.append(status)
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_DISCORD_TEXT_CHANNEL_ID": "2001",
+                        "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state.json"),
+                        "TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL": "true",
+                        "TSBOT_DISCORD_AUTO_LEAVE_SECONDS": "0",
+                        "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "false",
+                    },
+                )
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    transport = DiscordPyTransport(
+                        config=cfg,
+                        on_chat_command=mock.AsyncMock(),
+                        loop=asyncio.get_running_loop(),
+                    )
+                    transport._auto_pause_debounce_s = 0.04
+                    servicer = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                    transport._ready.set()
+
+                    guild = _FakeGuild(10)
+                    vch1 = _RichVoiceChannel(1001, "Music 1", guild)
+                    vch2 = _RichVoiceChannel(1002, "Music 2", guild)
+                    text_ch = _FakeTextChannel(2001, "notices")
+                    transport.client.channels[2001] = text_ch
+
+                    bot_member = types.SimpleNamespace(id=transport.client.user.id, bot=True)
+                    alice = types.SimpleNamespace(id=42, bot=False)
+                    vch1.members = [bot_member, alice]
+                    vc = await vch1.connect()
+                    transport._voice_client = vc
+
+                    log_entry = servicer.events.subscribe(chat=False, playback=False, log=True)
+
+                    # Play sets voice channel status; SetClientDescription sets presence
+                    await servicer.Play(voice_pb2.PlayRequest(source_url="/app/a.flac", title="晴天"), None)
+                    self.assertEqual(["🎵 晴天"], vch1.status_edits)
+                    await servicer.SetClientDescription(voice_pb2.SetClientDescriptionRequest(description="正在听 晴天"), None)
+                    self.assertIsNotNone(transport.client.last_activity)
+
+                    # Empty presence string clears activity to None
+                    await transport.set_presence("   ")
+                    self.assertIsNone(transport.client.last_activity)
+
+                    # edit(status=...) failure never crashes
+                    vch1.edit_error = TypeError("status unsupported")
+                    await transport.set_voice_channel_status("🎵 晴天")
+                    vch1.edit_error = None
+
+                    # 1. Auto-pause debounce: listener leaves then quickly rejoins -> NOT paused
+                    on_vsu = transport.client.events["on_voice_state_update"]
+                    vch1.members = [bot_member]
+                    await on_vsu(alice, types.SimpleNamespace(channel=vch1), types.SimpleNamespace(channel=None))
+                    await asyncio.sleep(0.01)
+                    vch1.members = [bot_member, alice]
+                    await on_vsu(alice, types.SimpleNamespace(channel=None), types.SimpleNamespace(channel=vch1))
+                    await asyncio.sleep(0.06)
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_PLAYING, servicer.state)
+                    self.assertTrue(log_entry[0].empty())
+
+                    # 2. Channel stays empty past debounce -> auto-pauses & emits auto_paused log
+                    vch1.members = [bot_member]
+                    await on_vsu(alice, types.SimpleNamespace(channel=vch1), types.SimpleNamespace(channel=None))
+                    await asyncio.sleep(0.08)
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_PAUSED, servicer.state)
+                    self.assertTrue(servicer._auto_paused)
+                    self.assertTrue(vc.is_paused())
+                    pause_log = log_entry[0].get_nowait()
+                    self.assertEqual("auto_paused: channel empty", pause_log.log.message)
+
+                    # 3. Listener rejoins -> auto-resumes & emits auto_resumed log
+                    vch1.members = [bot_member, alice]
+                    await on_vsu(alice, types.SimpleNamespace(channel=None), types.SimpleNamespace(channel=vch1))
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_PLAYING, servicer.state)
+                    self.assertFalse(servicer._auto_paused)
+                    self.assertTrue(vc.is_playing())
+                    resume_log = log_entry[0].get_nowait()
+                    self.assertEqual("auto_resumed: listener joined", resume_log.log.message)
+
+                    # 4. Manual Pause must NOT be overridden when listener leaves and rejoins
+                    await servicer.Pause(voice_pb2.Empty(), None)
+                    self.assertFalse(servicer._auto_paused)
+                    vch1.members = [bot_member]
+                    await on_vsu(alice, types.SimpleNamespace(channel=vch1), types.SimpleNamespace(channel=None))
+                    await asyncio.sleep(0.08)
+                    vch1.members = [bot_member, alice]
+                    await on_vsu(alice, types.SimpleNamespace(channel=None), types.SimpleNamespace(channel=vch1))
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_PAUSED, servicer.state)
+                    self.assertTrue(vc.is_paused())
+                    self.assertTrue(log_entry[0].empty())
+
+                    # 5. Bot moved to another voice channel updates status on old & new channels
+                    await servicer.Resume(voice_pb2.Empty(), None)
+                    vc.channel = vch2
+                    vch2.members = [bot_member, alice]
+                    await on_vsu(bot_member, types.SimpleNamespace(channel=vch1), types.SimpleNamespace(channel=vch2))
+                    self.assertIsNone(vch1.status_edits[-1])
+                    self.assertEqual("🎵 晴天", vch2.status_edits[-1])
+
+                    # 6. Bot kicked from voice channel stops audio, clears status & presence, calls on_leave
+                    await servicer.SetClientDescription(voice_pb2.SetClientDescriptionRequest(description="Playing"), None)
+                    self.assertIsNotNone(transport.client.last_activity)
+                    await on_vsu(bot_member, types.SimpleNamespace(channel=vch2), types.SimpleNamespace(channel=None))
+                    self.assertIsNone(transport._voice_client)
+                    self.assertEqual(voice_pb2.StatusResponse.STATE_IDLE, servicer.state)
+                    self.assertIsNone(vch2.status_edits[-1])
+                    self.assertIsNone(transport.client.last_activity)
+                    kick_log = log_entry[0].get_nowait()
+                    self.assertEqual("stopped", kick_log.log.message)
+
+                    # 7. Auto-leave timer leaves empty channel & sends notice, and cancels if listener joins
+                    cfg_leave = load_discord_config(
+                        config_file="__nonexistent__.json",
+                        environ={
+                            "TSBOT_DISCORD_TOKEN": "tok",
+                            "TSBOT_DISCORD_TEXT_CHANNEL_ID": "2001",
+                            "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state2.json"),
+                            "TSBOT_DISCORD_AUTO_LEAVE_SECONDS": "1",
+                            "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "false",
+                        },
+                    )
+                    transport2 = DiscordPyTransport(
+                        config=cfg_leave,
+                        on_chat_command=mock.AsyncMock(),
+                        loop=asyncio.get_running_loop(),
+                    )
+                    servicer2 = DiscordVoiceServicer(transport=transport2, config=cfg_leave, pb2=voice_pb2)
+                    transport2._ready.set()
+                    transport2.client.channels[2001] = text_ch
+                    vch3 = _RichVoiceChannel(1003, "Lounge", _FakeGuild(11))
+                    vc3 = await vch3.connect()
+                    transport2._voice_client = vc3
+                    on_vsu2 = transport2.client.events["on_voice_state_update"]
+
+                    # Patch asyncio.sleep only for auto-leave delay so test finishes quickly
+                    real_sleep = asyncio.sleep
+
+                    async def _fast_sleep(delay: float):
+                        await real_sleep(0.05 if delay >= 1.0 else delay)
+
+                    with mock.patch("discord_voice.server.asyncio.sleep", side_effect=_fast_sleep):
+                        # Listener leaves then rejoins quickly -> cancels auto-leave
+                        vch3.members = [bot_member]
+                        await on_vsu2(alice, types.SimpleNamespace(channel=vch3), types.SimpleNamespace(channel=None))
+                        await real_sleep(0.01)
+                        vch3.members = [bot_member, alice]
+                        await on_vsu2(alice, types.SimpleNamespace(channel=None), types.SimpleNamespace(channel=vch3))
+                        await real_sleep(0.08)
+                        self.assertTrue(transport2.connected)
+
+                        # Now stays empty -> leaves, stops, clears status, sends notice, resets servicer
+                        await servicer2.Play(voice_pb2.PlayRequest(source_url="/app/b.flac", title="Night"), None)
+                        vch3.members = [bot_member]
+                        await on_vsu2(alice, types.SimpleNamespace(channel=vch3), types.SimpleNamespace(channel=None))
+                        await real_sleep(0.1)
+                        self.assertFalse(transport2.connected)
+                        self.assertIsNone(transport2._voice_client)
+                        self.assertEqual(voice_pb2.StatusResponse.STATE_IDLE, servicer2.state)
+                        self.assertIsNone(vch3.status_edits[-1])
+                        self.assertTrue(any("自动离开" in msg for msg, _ in text_ch.sent))
+
+        asyncio.run(scenario())
+
+    def test_embed_builder_interactive_card_auto_join_and_slash_commands(self):
+        voice_pb2, _ = _load_voice_protos()
+
+        # 1. Pure build_now_playing_embed checks (without live Discord)
+        embed = build_now_playing_embed(
+            title="晴天",
+            artist="周杰伦",
+            album="叶惠美",
+            artwork_url="https://example.com/cover.jpg",
+            duration_s=269.4,
+            source="netease",
+            requested_by="Alice",
+            state_label="playing",
+            volume_percent=85,
+        )
+        self.assertEqual("晴天", embed.title)
+        self.assertEqual("周杰伦 · 叶惠美", embed.description)
+        self.assertEqual("https://example.com/cover.jpg", embed.thumbnail.url)
+        fields = {f.name: f.value for f in embed.fields}
+        self.assertEqual("▶️ 正在播放", fields["状态"])
+        self.assertEqual("04:29", fields["时长"])
+        self.assertEqual("网易云", fields["来源"])
+        self.assertEqual("85%", fields["音量"])
+        self.assertEqual("Alice", fields["点歌人"])
+
+        # Non-http artwork is ignored, 0 duration -> 直播/未知, all source badges mapped
+        expected_badges = {
+            "netease": "网易云",
+            "qqmusic": "QQ音乐",
+            "kugou": "酷狗",
+            "bilibili": "B站",
+            "jellyfin": "Jellyfin",
+            "ytdlp": "yt-dlp",
+            "url": "直链",
+            "local": "本地",
+            "upload": "上传",
+            "spotify": "Spotify",
+        }
+        for src_key, badge in expected_badges.items():
+            e = build_now_playing_embed(
+                title="Live",
+                artwork_url="/local/cover.png",
+                duration_s=0.0,
+                source=src_key,
+                state_label="paused",
+            )
+            self.assertIsNone(e.thumbnail.url)
+            fmap = {f.name: f.value for f in e.fields}
+            self.assertEqual("⏸ 已暂停", fmap["状态"])
+            self.assertEqual("直播/未知", fmap["时长"])
+            self.assertEqual(badge, fmap["来源"])
+
+        e_stopped = build_now_playing_embed(title="Done", state_label="stopped")
+        self.assertEqual("⏹ 已停止", {f.name: f.value for f in e_stopped.fields}["状态"])
+
+        # 2. Full Discord mock with Embed, ui.View/Button, and app_commands.CommandTree
+        fake_discord, no_mentions = _make_fake_discord_module()
+
+        class _FakeEmbed:
+            def __init__(self, *, title=None, description=None, color=None) -> None:
+                self.title = title
+                self.description = description
+                self.color = color
+                self.thumbnail = types.SimpleNamespace(url=None)
+                self.fields: list[Any] = []
+
+            def set_thumbnail(self, *, url=None):
+                self.thumbnail = types.SimpleNamespace(url=url)
+                return self
+
+            def add_field(self, *, name, value, inline=True):
+                self.fields.append(types.SimpleNamespace(name=name, value=value, inline=inline))
+                return self
+
+        class _FakeView:
+            def __init__(self, *, timeout=180.0) -> None:
+                self.timeout = timeout
+                self.children: list[Any] = []
+
+            def add_item(self, item) -> None:
+                self.children.append(item)
+
+        class _FakeButton:
+            def __init__(self, *, label="", style=None, custom_id=None, row=None) -> None:
+                self.label = label
+                self.style = style
+                self.custom_id = custom_id
+                self.row = row
+                self.callback = None
+
+        class _FakeButtonStyle:
+            primary = "primary"
+            secondary = "secondary"
+            danger = "danger"
+
+        class _FakeChoice:
+            def __init__(self, *, name: str, value: str) -> None:
+                self.name = name
+                self.value = value
+
+        class _FakeRange:
+            def __class_getitem__(cls, item):
+                return int
+
+        class _FakeCommandTree:
+            def __init__(self, client) -> None:
+                self.client = client
+                self.commands: dict[str, Any] = {}
+                self.copied_guilds: list[int] = []
+                self.synced_guilds: list[int | None] = []
+
+            def command(self, *, name: str, description: str = ""):
+                def _decorator(fn):
+                    self.commands[name] = fn
+                    return fn
+                return _decorator
+
+            def copy_global_to(self, *, guild) -> None:
+                self.copied_guilds.append(guild.id)
+
+            async def sync(self, *, guild=None) -> None:
+                self.synced_guilds.append(guild.id if guild is not None else None)
+
+        fake_discord.Embed = _FakeEmbed
+        fake_discord.ui = types.SimpleNamespace(View=_FakeView, Button=_FakeButton)
+        fake_discord.ButtonStyle = _FakeButtonStyle
+        fake_discord.Interaction = object
+        fake_discord.Object = lambda id: types.SimpleNamespace(id=id)
+        fake_discord.app_commands = types.SimpleNamespace(
+            CommandTree=_FakeCommandTree,
+            Choice=_FakeChoice,
+            Range=_FakeRange,
+            choices=lambda **_kw: (lambda fn: fn),
+            describe=lambda **_kw: (lambda fn: fn),
+        )
+
+        class _EditableMessage:
+            def __init__(self, embed, view) -> None:
+                self.embed = embed
+                self.view = view
+                self.edits: list[tuple[Any, Any]] = []
+                self.fail_edit = False
+
+            async def edit(self, *, embed=None, view=None) -> None:
+                if self.fail_edit:
+                    raise RuntimeError("404 NotFound")
+                self.embed = embed
+                self.view = view
+                self.edits.append((embed, view))
+
+        class _EmbedTextChannel:
+            def __init__(self, channel_id: int) -> None:
+                self.id = channel_id
+                self.messages: list[_EditableMessage] = []
+                self.plain_sent: list[str] = []
+
+            async def send(self, content: str = "", *, embed=None, view=None, allowed_mentions=None):
+                if embed is not None:
+                    msg = _EditableMessage(embed, view)
+                    self.messages.append(msg)
+                    return msg
+                self.plain_sent.append(content)
+                return types.SimpleNamespace(content=content, allowed_mentions=allowed_mentions)
+
+        def _make_interaction(*, user, channel_id: int, guild):
+            deferred: list[bool] = []
+            replied: list[tuple[str, dict]] = []
+
+            class _Resp:
+                def is_done(self) -> bool:
+                    return bool(deferred or replied)
+
+                async def defer(self, **_kw) -> None:
+                    deferred.append(True)
+
+                async def send_message(self, content: str, **kwargs) -> None:
+                    replied.append((content, kwargs))
+
+            return types.SimpleNamespace(
+                user=user,
+                channel_id=channel_id,
+                guild=guild,
+                response=_Resp(),
+                deferred=deferred,
+                replied=replied,
+            )
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_DISCORD_GUILD_ID": "10",
+                        "TSBOT_DISCORD_TEXT_CHANNEL_ID": "2001",
+                        "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state.json"),
+                    },
+                )
+                chat_forwards: list[dict] = []
+
+                async def _on_chat(**kwargs):
+                    chat_forwards.append(kwargs)
+
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    transport = DiscordPyTransport(
+                        config=cfg,
+                        on_chat_command=_on_chat,
+                        loop=asyncio.get_running_loop(),
+                    )
+                    servicer = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                    guild = _FakeGuild(10)
+                    vch = _FakeVoiceChannel(1001, "Music", guild)
+                    text_ch = _EmbedTextChannel(2001)
+                    transport.client.channels[2001] = text_ch
+
+                    # on_ready syncs slash commands to configured guild
+                    await transport.client.events["on_ready"]()
+                    self.assertEqual([10], transport._tree.copied_guilds)
+                    self.assertEqual([10], transport._tree.synced_guilds)
+                    expected_cmds = {
+                        "play", "add", "search", "skip", "pause", "resume", "stop",
+                        "queue", "now", "help", "volume", "mode", "fx", "save", "load",
+                        "join", "leave",
+                    }
+                    self.assertTrue(expected_cmds.issubset(set(transport._tree.commands.keys())))
+
+                    # Auto-join caller's voice channel on text playback command (!play)
+                    alice = types.SimpleNamespace(
+                        id=42,
+                        name="Alice",
+                        display_name="Alice",
+                        bot=False,
+                        voice=types.SimpleNamespace(channel=vch),
+                    )
+                    self.assertFalse(transport.connected)
+                    await transport.client.events["on_message"](
+                        types.SimpleNamespace(author=alice, guild=guild, channel=text_ch, content="!play 晴天")
+                    )
+                    self.assertTrue(transport.connected)
+                    self.assertEqual(1, len(vch.connect_calls))
+                    self.assertEqual("play 晴天", chat_forwards[-1]["text"])
+
+                    # Play sends Embed card (no duplicate plain-text notice)
+                    await servicer.Play(
+                        voice_pb2.PlayRequest(
+                            source_url="/app/a.flac",
+                            title="晴天",
+                            artist="周杰伦",
+                            album="叶惠美",
+                            artwork_url="https://example.com/a.jpg",
+                            duration_s=269.0,
+                            source="netease",
+                            requested_by="Alice",
+                            notice="Plain fallback",
+                        ),
+                        None,
+                    )
+                    self.assertEqual(1, len(text_ch.messages))
+                    self.assertEqual([], text_ch.plain_sent)
+                    card1 = text_ch.messages[0]
+                    self.assertEqual("晴天", card1.embed.title)
+                    self.assertIsNone(card1.view.timeout)
+                    self.assertEqual(8, len(card1.view.children))
+                    self.assertEqual([0, 0, 0, 0, 1, 1, 1, 1], [b.row for b in card1.view.children])
+
+                    # Pause, Resume, SetVolume, Play #2, Stop all edit card1 in-place
+                    await servicer.Pause(voice_pb2.Empty(), None)
+                    self.assertEqual(1, len(text_ch.messages))
+                    self.assertEqual("⏸ 已暂停", {f.name: f.value for f in card1.embed.fields}["状态"])
+
+                    await servicer.SetVolume(voice_pb2.SetVolumeRequest(volume_percent=70), None)
+                    self.assertEqual("70%", {f.name: f.value for f in card1.embed.fields}["音量"])
+
+                    await servicer.Resume(voice_pb2.Empty(), None)
+                    self.assertEqual("▶️ 正在播放", {f.name: f.value for f in card1.embed.fields}["状态"])
+
+                    # If card1 edit fails (deleted), a new card2 is sent and remembered
+                    card1.fail_edit = True
+                    await servicer.Stop(voice_pb2.Empty(), None)
+                    self.assertEqual(2, len(text_ch.messages))
+                    self.assertEqual("⏹ 已停止", {f.name: f.value for f in text_ch.messages[-1].embed.fields}["状态"])
+
+                    # Clicking all 8 interactive buttons defers & emits TARGET_MODE_INTERNAL_UI = 4
+                    chat_entry = servicer.events.subscribe(chat=True, playback=False, log=False)
+                    expected_ui_payloads = [
+                        "ui:toggle_pause", "ui:next", "ui:toggle_shuffle", "ui:cycle_repeat",
+                        "ui:vol_down", "ui:vol_up", "ui:stop", "ui:queue",
+                    ]
+                    for btn, expected_payload in zip(card1.view.children, expected_ui_payloads):
+                        inter = _make_interaction(user=alice, channel_id=2099, guild=guild)
+                        await btn.callback(inter)
+                        self.assertEqual([True], inter.deferred)
+                        self.assertEqual(2099, transport._last_text_channel_id)
+                        ev = chat_entry[0].get_nowait()
+                        self.assertEqual(4, voice_pb2.ChatEvent.TARGET_MODE_INTERNAL_UI)
+                        self.assertEqual(voice_pb2.ChatEvent.TARGET_MODE_INTERNAL_UI, ev.chat.target_mode)
+                        self.assertEqual("42", ev.chat.invoker_unique_id)
+                        self.assertEqual("Alice", ev.chat.invoker_name)
+                        self.assertEqual(expected_payload, ev.chat.message)
+
+                    # Slash commands emit exact TARGET_MODE_INTERNAL_UI cmd:* payloads + /leave & /join
+                    cmds = transport._tree.commands
+                    inter_leave = _make_interaction(user=alice, channel_id=2001, guild=guild)
+                    await cmds["leave"](inter_leave)
+                    self.assertFalse(transport.connected)
+                    self.assertTrue(len(inter_leave.replied) == 1)
+
+                    # /play auto-joins caller's voice channel & emits cmd:play
+                    inter_play = _make_interaction(user=alice, channel_id=2055, guild=guild)
+                    await cmds["play"](inter_play, query="稻香")
+                    self.assertTrue(transport.connected)
+                    self.assertEqual(2055, transport._last_text_channel_id)
+                    self.assertTrue(inter_play.replied[0][1].get("ephemeral"))
+                    self.assertEqual("cmd:play 稻香", chat_entry[0].get_nowait().chat.message)
+
+                    slash_cases = [
+                        (cmds["play"], {"query": None}, "cmd:play"),
+                        (cmds["add"], {"query": "夜曲"}, "cmd:add 夜曲"),
+                        (cmds["search"], {"query": "晴天", "platform": "qqmusic"}, "cmd:search -q 晴天"),
+                        (cmds["search"], {"query": "晴天", "platform": None}, "cmd:search 晴天"),
+                        (cmds["skip"], {}, "cmd:skip"),
+                        (cmds["pause"], {}, "cmd:pause"),
+                        (cmds["resume"], {}, "cmd:resume"),
+                        (cmds["stop"], {}, "cmd:stop"),
+                        (cmds["queue"], {}, "cmd:queue"),
+                        (cmds["now"], {}, "cmd:now"),
+                        (cmds["help"], {}, "cmd:help"),
+                        (cmds["volume"], {"level": 125}, "cmd:vol 125"),
+                        (cmds["mode"], {"mode": "random"}, "cmd:random"),
+                        (cmds["mode"], {"mode": "order"}, "cmd:order"),
+                        (cmds["fx"], {"preset": "vaporwave"}, "cmd:fx preset vaporwave"),
+                        (cmds["fx"], {"preset": "reset"}, "cmd:fx reset"),
+                        (cmds["save"], {"name": "fav"}, "cmd:save_queue fav"),
+                        (cmds["load"], {"name": "fav", "append": False}, "cmd:load_queue fav"),
+                        (cmds["load"], {"name": "fav", "append": True}, "cmd:load_queue -a fav"),
+                    ]
+                    for fn, kwargs, expected_msg in slash_cases:
+                        inter = _make_interaction(user=alice, channel_id=2055, guild=guild)
+                        await fn(inter, **kwargs)
+                        ev = chat_entry[0].get_nowait()
+                        self.assertEqual(voice_pb2.ChatEvent.TARGET_MODE_INTERNAL_UI, ev.chat.target_mode)
+                        self.assertEqual(expected_msg, ev.chat.message)
+
+                    # /join handled directly by transport
+                    inter_join = _make_interaction(user=alice, channel_id=2055, guild=guild)
+                    await cmds["join"](inter_join)
+                    self.assertIn("Music", inter_join.replied[0][0])
+
+                    # When embed_player_enabled=False, plain-text notice is used and no Embed card is sent
+                    cfg_plain = load_discord_config(
+                        config_file="__nonexistent__.json",
+                        environ={
+                            "TSBOT_DISCORD_TOKEN": "tok",
+                            "TSBOT_DISCORD_TEXT_CHANNEL_ID": "2001",
+                            "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "false",
+                            "TSBOT_DISCORD_SLASH_COMMANDS_ENABLED": "false",
+                            "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state_plain.json"),
+                        },
+                    )
+                    transport_plain = DiscordPyTransport(
+                        config=cfg_plain,
+                        on_chat_command=_on_chat,
+                        loop=asyncio.get_running_loop(),
+                    )
+                    self.assertIsNone(transport_plain._tree)
+                    servicer_plain = DiscordVoiceServicer(transport=transport_plain, config=cfg_plain, pb2=voice_pb2)
+                    transport_plain._ready.set()
+                    text_ch_plain = _EmbedTextChannel(2001)
+                    transport_plain.client.channels[2001] = text_ch_plain
+                    transport_plain._voice_client = await _FakeVoiceChannel(1009, "V", _FakeGuild(99)).connect()
+                    await servicer_plain.Play(
+                        voice_pb2.PlayRequest(source_url="/app/c.flac", title="Plain", notice="Now playing Plain"),
+                        None,
+                    )
+                    self.assertEqual([], text_ch_plain.messages)
+                    self.assertEqual(["Now playing Plain"], text_ch_plain.plain_sent)
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":

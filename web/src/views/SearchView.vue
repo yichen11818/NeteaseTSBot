@@ -167,12 +167,14 @@ async function search(isLoadMore = false) {
         play_now: true,
       })
       if (resolved?.matched && resolved?.enqueued) {
-        if (resolved.kind === 'playlist') {
+        if (resolved.kind === 'playlist' || resolved.kind === 'album') {
           const added = Number(resolved.added || 0)
           const label = resolved.title ? `「${resolved.title}」` : ''
+          const kindZh = resolved.kind === 'album' ? '专辑' : '歌单'
+          const kindEn = resolved.kind === 'album' ? 'album' : 'playlist'
           status.value = bi(
-            `已识别分享歌单${label}并加入 ${added} 首歌曲`,
-            `Resolved shared playlist ${resolved.title || ''} and queued ${added} track(s)`,
+            `已识别分享${kindZh}${label}并加入 ${added} 首歌曲`,
+            `Resolved shared ${kindEn} ${resolved.title || ''} and queued ${added} track(s)`,
           )
         } else {
           const label = resolved.title || resolved.id || ''

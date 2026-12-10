@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     ytdlp_cookies_file: str = ""
     ytdlp_cookies: str = ""
     ytdlp_proxy: str = ""
+    ytdlp_sponsorblock_enabled: bool = False
+    ytdlp_sponsorblock_categories: str = "sponsor,music_offtopic,selfpromo,interaction"
+    spotify_bridge_enabled: bool = True
+    spotify_bridge_target: str = "auto"
+    chat_command_prefix: str = ""
+    chat_command_require_prefix: bool = False
+    chat_command_overrides: str = "{}"
     playback_recovery_enabled: bool = True
     audio_fx_admin_only: bool = False
     playback_retry_count: int = 3

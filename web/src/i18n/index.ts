@@ -177,8 +177,13 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
   },
   discord: {
     label: 'Discord Voice Driver',
-    summary: 'Bot token, guild & voice channel (DAVE E2EE)',
-    description: 'Use docker-compose.discord.yml to run the drop-in Discord gRPC voice service with mandatory DAVE end-to-end encryption.',
+    summary: 'Bot token, slash commands, embeds & DAVE E2EE',
+    description: 'Use docker-compose.discord.yml to run the drop-in Discord gRPC voice service with mandatory DAVE E2EE, /slash commands, embed player cards, and auto-leave.',
+  },
+  commands: {
+    label: 'Chat Commands',
+    summary: 'Prefixes, aliases & command toggles',
+    description: 'Customize TeamSpeak and Discord chat command prefixes, trigger aliases, and enable or disable individual commands.',
   },
   authorization: {
     label: 'Music Accounts',
@@ -207,8 +212,8 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
   },
   voice_behavior: {
     label: 'Voice Behavior',
-    summary: 'Voice ducking & empty-channel auto-pause',
-    description: 'Automatically duck music volume when channel members speak and pause playback when everyone leaves the channel.',
+    summary: 'Voice ducking, loudnorm & empty-channel pause',
+    description: 'Balance track loudness (EBU R128), duck music volume when channel members speak, and auto-pause when everyone leaves the channel.',
   },
   queue_behavior: {
     label: 'Queue & Uploads',
@@ -217,13 +222,13 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
   },
   music_universal: {
     label: 'Universal Sources',
-    summary: 'yt-dlp, local audio library & direct URLs',
-    description: 'Configure local music library root, direct URL SSRF policy, and yt-dlp limits, proxy, and optional cookies.',
+    summary: 'yt-dlp, Spotify bridge, SponsorBlock & local files',
+    description: 'Configure Spotify link bridging, YouTube SponsorBlock skipping, local music library root, direct URL SSRF policy, and yt-dlp limits, proxy, and optional cookies.',
   },
   audio: {
     label: 'Output Audio FX',
-    summary: 'Bass, reverb, pan & stereo width',
-    description: 'Tune real-time channel audio effects; changes apply immediately for all listeners.',
+    summary: 'One-click presets, bass, reverb, pan & width',
+    description: 'Switch real-time audio presets or fine-tune channel audio effects; changes apply immediately for all listeners.',
   },
   music: {
     label: 'Bilibili & Cache',
@@ -275,12 +280,20 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }>
   'voice.ducking_hold_ms': { label: 'Ducking Hold (ms)', help: 'Hold duration after speech pauses before ramping back up (default 700ms).' },
   'voice.ducking_release_ms': { label: 'Ducking Release (ms)', help: 'Ramp-up duration after speech ends (default 500ms).' },
   'voice.auto_pause_empty_channel': { label: 'Auto-Pause Empty Channel', help: 'Automatically pause when no listeners remain in the channel and resume when someone returns.' },
+  'voice.loudnorm_enabled': { label: 'Loudness Normalization (Loudnorm)', help: 'Automatically balance perceived volume across tracks and sources (EBU R128) to prevent sudden loudness jumps.' },
   'backend.saved_queues_enabled': { label: 'Enable Saved Queues', help: 'Save, replace, or append named queue presets from the Queue view or chat (!save / !load / !queues).' },
   'backend.auto_resume_queue_on_startup': { label: 'Auto-Resume Queue on Restart', help: 'Resume playback from the head of the persisted queue after a service restart.' },
   'backend.upload_media_enabled': { label: 'Enable Web Media Uploads', help: 'Allow drag-and-drop audio/video uploads for temporary playback (video audio tracks are auto-extracted).' },
   'backend.upload_media_max_mb': { label: 'Max Upload Size (MiB)', help: 'Maximum size per uploaded audio/video file (5-2048 MiB).' },
   'backend.local_music_dir': { label: 'Local Music Directory', help: 'Root folder for local audio browsing (Docker mounts ./music:/app/music:ro). Supports sidecar .lrc lyrics.' },
   'backend.direct_url_allow_private': { label: 'Allow Private / LAN Direct URLs', help: 'Disabled by default to prevent SSRF. Enable only for trusted LAN radio/NAS streams.' },
+  'backend.spotify_bridge_enabled': { label: 'Enable Spotify Link Bridge', help: 'Resolve Spotify track, playlist, and album URLs and bridge playback via an available music source.' },
+  'backend.spotify_bridge_target': { label: 'Spotify Bridge Target Source', help: 'Preferred playback source when bridging Spotify links (auto selects the best available provider).' },
+  'backend.ytdlp_sponsorblock_enabled': { label: 'Enable YouTube SponsorBlock', help: 'Automatically skip non-music segments (sponsors, intros, outros, off-topic) in YouTube tracks via SponsorBlock.' },
+  'backend.ytdlp_sponsorblock_categories': { label: 'SponsorBlock Skip Categories', help: 'Comma-separated SponsorBlock categories to skip (e.g. music_offtopic,sponsor,intro,outro).' },
+  'backend.chat_command_prefix': { label: 'Global / TS Chat Command Prefix', help: 'Comma-separated prefixes (e.g. !,.,/), or leave blank for optional ! and bare command words.' },
+  'backend.chat_command_require_prefix': { label: 'Require Command Prefix in Chat', help: 'Require messages to begin with a configured prefix before triggering chat commands.' },
+  'backend.chat_command_overrides': { label: 'Chat Command Overrides (JSON)', help: 'Managed visually in the Chat Commands settings tab.' },
   'backend.ytdlp_max_duration_minutes': { label: 'yt-dlp Max Track Duration (min)' },
   'backend.ytdlp_max_playlist_items': { label: 'yt-dlp Playlist Import Limit' },
   'backend.ytdlp_audio_cache_ttl_hours': { label: 'yt-dlp Cache TTL (hours)' },
@@ -331,6 +344,25 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }>
   'voice.discord_voice_channel_id': { label: 'Default Voice Channel ID', help: 'Auto-join on startup, or send !join in Discord text chat.' },
   'voice.discord_text_channel_id': { label: 'Default Text Channel ID', help: 'Optional; defaults to replying in the channel where a command was sent.' },
   'voice.discord_command_prefix': { label: 'Discord Command Prefix', help: 'e.g. ! for !play / !skip / !join / !leave (leave blank for prefix-less commands).' },
+  'voice.discord_slash_commands_enabled': { label: 'Enable Discord Slash Commands', help: 'Register native Discord /slash commands (e.g. /play, /skip, /queue) with built-in autocomplete.' },
+  'voice.discord_embed_player_enabled': { label: 'Enable Discord Embed Player', help: 'Post rich Now Playing embed cards with artwork and interactive buttons in Discord text channels.' },
+  'voice.discord_auto_leave_seconds': { label: 'Discord Auto-Leave Timeout (sec)', help: 'Disconnect automatically after the voice channel stays empty or idle for this many seconds (0 disables).' },
+}
+
+export const SETTINGS_OPTION_LABELS: Record<string, Record<string, { zh: string; en: string }>> = {
+  'backend.spotify_bridge_target': {
+    auto: { zh: '自动选择（优先可用音源 / yt-dlp）', en: 'Auto (best available / yt-dlp)' },
+    ytdlp: { zh: 'YouTube / yt-dlp', en: 'YouTube / yt-dlp' },
+    netease: { zh: '网易云音乐', en: 'Netease Cloud Music' },
+    qqmusic: { zh: 'QQ 音乐', en: 'QQ Music' },
+    kugou: { zh: '酷狗音乐', en: 'Kugou Music' },
+  },
+}
+
+export function formatSettingOption(fieldKey: string, option: string): string {
+  const entry = SETTINGS_OPTION_LABELS[fieldKey]?.[option]
+  if (!entry) return option
+  return locale.value === 'en-US' ? entry.en : entry.zh
 }
 
 export function translateTheme(id: string, fallbackName: string, fallbackSummary: string) {

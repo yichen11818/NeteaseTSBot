@@ -4,6 +4,37 @@ from dataclasses import dataclass
 import math
 
 
+VALID_FX_PRESETS: tuple[str, ...] = (
+    "none",
+    "bass_boost",
+    "nightcore",
+    "slowed_reverb",
+    "8d",
+    "karaoke",
+    "vaporwave",
+)
+
+_VALID_FX_PRESET_SET = frozenset(VALID_FX_PRESETS)
+
+FX_PRESET_FILTERS: dict[str, str] = {
+    "bass_boost": "equalizer=f=60:t=h:width=80:g=7,equalizer=f=120:t=h:width=100:g=4",
+    "nightcore": "aresample=48000,asetrate=48000*1.25,aresample=48000",
+    "slowed_reverb": "aresample=48000,asetrate=48000*0.85,aresample=48000,aecho=0.8:0.88:60|90:0.35|0.25",
+    "8d": "apulsator=hz=0.125:amount=0.85",
+    "karaoke": "stereotools=mlev=0.05:sbal=0:mode=lr>lr",
+    "vaporwave": "aresample=48000,asetrate=48000*0.82,aresample=48000,lowpass=f=4200,aecho=0.8:0.85:70:0.3",
+}
+
+LOUDNORM_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+
+def normalize_preset(raw: str | None) -> str:
+    text = ("" if raw is None else str(raw)).strip().lower()
+    if text in _VALID_FX_PRESET_SET:
+        return text
+    return "none"
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     if not math.isfinite(value):
         return low
@@ -19,6 +50,10 @@ class AudioFxState:
     swap_lr: bool = False
     bass_db: float = 0.0    # 0.0 .. 18.0 dB
     reverb_mix: float = 0.0 # 0.0 .. 1.0
+    preset: str = "none"
+
+    def __post_init__(self) -> None:
+        self.preset = normalize_preset(self.preset)
 
     def update(
         self,
@@ -28,8 +63,9 @@ class AudioFxState:
         swap_lr: bool | None = None,
         bass_db: float | None = None,
         reverb_mix: float | None = None,
+        preset: str | None = None,
     ) -> bool:
-        before = (self.pan, self.width, self.swap_lr, self.bass_db, self.reverb_mix)
+        before = (self.pan, self.width, self.swap_lr, self.bass_db, self.reverb_mix, self.preset)
         if pan is not None:
             self.pan = _clamp(float(pan), -1.0, 1.0)
         if width is not None:
@@ -40,12 +76,20 @@ class AudioFxState:
             self.bass_db = _clamp(float(bass_db), 0.0, 18.0)
         if reverb_mix is not None:
             self.reverb_mix = _clamp(float(reverb_mix), 0.0, 1.0)
-        return (self.pan, self.width, self.swap_lr, self.bass_db, self.reverb_mix) != before
+        if preset is not None:
+            self.preset = normalize_preset(preset)
+        return (self.pan, self.width, self.swap_lr, self.bass_db, self.reverb_mix, self.preset) != before
 
 
-def build_ffmpeg_filtergraph(fx: AudioFxState) -> str:
+def build_ffmpeg_filtergraph(fx: AudioFxState, *, loudnorm: bool = False) -> str:
     """Build an FFmpeg -af chain approximating the Rust voice-service DSP."""
     filters: list[str] = []
+
+    preset = normalize_preset(fx.preset)
+    if preset != "none":
+        preset_chain = FX_PRESET_FILTERS.get(preset)
+        if preset_chain:
+            filters.append(preset_chain)
 
     if fx.swap_lr:
         filters.append("pan=stereo|c0=c1|c1=c0")
@@ -74,6 +118,9 @@ def build_ffmpeg_filtergraph(fx: AudioFxState) -> str:
         out_gain = max(0.55, 1.0 - mix * 0.25)
         filters.append(f"aecho=0.8:{out_gain:.2f}:45|90:{decay1:.2f}|{decay2:.2f}")
 
+    if loudnorm:
+        filters.append(LOUDNORM_FILTER)
+
     return ",".join(filters)
 
 
@@ -87,6 +134,7 @@ def build_ffmpeg_options(
     *,
     start_time_s: float = 0.0,
     fx: AudioFxState | None = None,
+    loudnorm: bool = False,
 ) -> tuple[str, str]:
     """Return (before_options, options) strings for discord.FFmpegPCMAudio."""
     before_parts: list[str] = ["-nostdin"]
@@ -102,8 +150,12 @@ def build_ffmpeg_options(
 
     out_parts: list[str] = ["-vn"]
     if fx is not None:
-        af = build_ffmpeg_filtergraph(fx)
-        if af:
-            out_parts.extend(["-af", af])
+        af = build_ffmpeg_filtergraph(fx, loudnorm=loudnorm)
+    elif loudnorm:
+        af = LOUDNORM_FILTER
+    else:
+        af = ""
+    if af:
+        out_parts.extend(["-af", af])
 
     return " ".join(before_parts), " ".join(out_parts)

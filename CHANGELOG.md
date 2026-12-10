@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+- **Web 可视化聊天指令配置与 Discord 原生斜杠指令**：新增 `backend/chat_commands.py`、`GET/PUT /admin/commands` 与设置页「聊天指令」可视化编辑器，支持自定义全局与 Discord 多前缀（如 `!,.,/`）、按需开启前缀强制校验、逐条开关命令与自定义别名（自动检测冲突）；Discord 新增原生 Slash Commands（`/play` `/add` `/search` `/skip` `/pause` `/resume` `/stop` `/queue` `/now` `/volume` `/mode` `/fx` `/save` `/load` `/join` `/leave` `/help`）与自动跟进点歌者所在语音频道
+- **Discord 交互式 Embed 播控卡片与语音状态完善**：新增原地编辑不刷屏的 Now Playing Embed 卡片（含封面、歌手、时长、来源徽章、8 枚播控按钮，按钮经专用 `TARGET_MODE_INTERNAL_UI` 隔离防伪造）；新增 `on_voice_state_update` 监听（被踢状态同步、空频道 1.5s 防抖自动暂停/恢复、可选空频道自动退频道 `discord_auto_leave_seconds`）；语音频道状态栏显示当前曲目、停播清空 Bot Presence、捕获 FFmpeg 非零退出并触发后端自动恢复
+- **Spotify 链接自动桥接播放（免额外容器）**：新增 `backend/spotify_bridge.py`，支持 `open.spotify.com/(intl-xx/)?(track|playlist|album)/...`、`spotify:` URI 与 `spotify.link` / `spoti.fi` 短链，自动提取曲名与歌手并按配置（`auto` / `ytdlp` / `netease` / `qqmusic` / `kugou`）桥接播放
+- **自动响度均衡（Loudnorm）与一键音效预设（TS + Discord + Web）**：Rust `voice-service` 与 `discord_voice` 同步支持可选 EBU R128 响度均衡（`voice.loudnorm_enabled`），并在 `proto/voice.proto`、`/voice/fx`、`AudioEffectsCard.vue` 与聊天 `fx` 指令中新增 7 档一键音效预设（`none` / `bass_boost` / `nightcore` / `slowed_reverb` / `8d` / `karaoke` / `vaporwave`），切换预设时原地无缝重启解码生效
+- **YouTube SponsorBlock 自动跳过广告/非音乐片段（可选开关）**：`yt-dlp` 缓存下载可选启用 `SponsorBlock` + `ModifyChapters` 后处理（独立缓存键隔离，API 不可达时自动回退原音频）
+
 - **人声闪避（Voice Ducking，可选开关）**：在 Rust `voice-service` 实时 PCM 管线中新增平滑 Attack / Hold / Release 音量包络，检测到频道内其他成员发言时自动压低背景音乐，发言结束后平滑恢复（默认关闭，可在「系统配置 → 语音与频道行为」调节目标比例与三段时长）
 - **频道无人自动暂停与恢复（可选开关）**：`voice-service` 监听频道成员进出事件，当频道内无其他成员时自动暂停播放、有人重新进入时自动恢复，且不会覆盖用户手动暂停状态（默认关闭）
 - **保存/加载队列清单与重启自动恢复队列（可选开关）**：新增 `SavedQueue` 持久化表、Web 队列页「清单」弹窗与聊天指令（`!save` / `!load [-a]` / `!queues`），支持一键替换或追加已存队列；并新增可选「重启后自动恢复队列播放」开关（默认关闭）
@@ -15,7 +21,7 @@
 - **修复 TeamSpeak 聊天与 Web 分享的 QQ 音乐歌单导入**（[PR #44](https://github.com/yichen11818/NeteaseTSBot/pull/44)，感谢 [@nitonitori](https://github.com/nitonitori)）：改用 `get_song_list()` 解析嵌套 `cdlist[0].songlist`，延迟到播放时按配置音质取流避免单曲受限阻断整单导入，并区分导入结果与首曲起播错误
 - **修复认证常量时间比较在非 ASCII 输入下报 500 的问题**（[PR #43](https://github.com/yichen11818/NeteaseTSBot/pull/43)，感谢 [@JCXYOZH](https://github.com/JCXYOZH)）：改用 UTF-8 字节做 `hmac.compare_digest`，支持中文密码改密并避免非 ASCII 用户名/Token 触发 500
 - **修复「我的喜欢」曲目过多时 `localStorage` 溢出问题**（[#42](https://github.com/yichen11818/NeteaseTSBot/issues/42)）：网易云喜欢列表缓存迁移至 IndexedDB + 精简载荷 + 内存降级并清理旧缓存
-- **开源致谢**：上述语音行为、队列与音源扩展参考了 [ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)（MIT）与 [MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（MIT）的思路与协议实现。
+- **开源致谢**：上述语音行为、队列、音源与 Discord 体验扩展参考了 [ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)（MIT）、[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（MIT）、[ChocoMeow/Vocard](https://github.com/ChocoMeow/Vocard)、[museofficial/muse](https://github.com/museofficial/muse) 与 [Ariastarcos/mirasaki-music-bot](https://github.com/Ariastarcos/mirasaki-music-bot) 的设计与实现思路。
 
 ## [v1.3.1](docs/releases/v1.3.1.md) - 2026-12-09
 

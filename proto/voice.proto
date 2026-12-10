@@ -36,6 +36,11 @@ message PlayRequest {
   string title = 2;
   string requested_by = 3;
   string notice = 4;
+  string artist = 5;
+  string album = 6;
+  string artwork_url = 7;
+  double duration_s = 8;
+  string source = 9;
 }
 
 message SeekRequest {
@@ -88,6 +93,8 @@ message SetAudioFxRequest {
   optional bool swap_lr = 3;
   optional float bass_db = 4;
   optional float reverb_mix = 5;
+  // Named FX preset: none, bass_boost, nightcore, slowed_reverb, 8d, karaoke, vaporwave.
+  optional string preset = 6;
 }
 
 message AudioFxResponse {
@@ -96,6 +103,7 @@ message AudioFxResponse {
   bool swap_lr = 3;
   float bass_db = 4;
   float reverb_mix = 5;
+  string preset = 6;
 }
 
 message SubscribeRequest {
@@ -120,6 +128,7 @@ message ChatEvent {
     TARGET_MODE_PRIVATE = 1;
     TARGET_MODE_CHANNEL = 2;
     TARGET_MODE_SERVER = 3;
+    TARGET_MODE_INTERNAL_UI = 4;
   }
 
   TargetMode target_mode = 1;

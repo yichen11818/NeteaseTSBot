@@ -26,11 +26,12 @@ mod playback;
 mod pcm_playback_tests;
 
 use playback::PlaybackRequest;
+use voice_service::audio_fx::{build_ffmpeg_args, default_fx_preset, normalize_fx_preset};
 use voice_service::auto_pause::{
     count_other_normal_listeners, decide_occupancy_action, OccupancyAction, OccupancyDebouncer,
 };
 use voice_service::ducking::{VoiceDuckingConfig, VoiceDuckingState};
-use voice_service::playback_status::{SharedStatus, STATE_PAUSED, STATE_PLAYING};
+use voice_service::playback_status::SharedStatus;
 
 use voice_service::pcm_buffer::{max_frames_from_config, PcmBuffer, PcmFrame};
 
@@ -102,6 +103,8 @@ struct PersistedVoiceState {
     fx_swap_lr: bool,
     fx_bass_db: f32,
     fx_reverb_mix: f32,
+    #[serde(default = "default_fx_preset", alias = "preset")]
+    fx_preset: String,
 }
 
 impl Default for PersistedVoiceState {
@@ -113,6 +116,7 @@ impl Default for PersistedVoiceState {
             fx_swap_lr: false,
             fx_bass_db: 0.0,
             fx_reverb_mix: 0.0,
+            fx_preset: default_fx_preset(),
         }
     }
 }
@@ -126,6 +130,7 @@ impl PersistedVoiceState {
             fx_swap_lr: st.fx_swap_lr,
             fx_bass_db: st.fx_bass_db,
             fx_reverb_mix: st.fx_reverb_mix,
+            fx_preset: normalize_fx_preset(&st.fx_preset).to_string(),
         }
     }
 }
@@ -289,11 +294,30 @@ struct VoiceServiceImpl {
     status: Arc<Mutex<SharedStatus>>,
     playback: Arc<Mutex<Option<PlaybackControl>>>,
     ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
+    loudnorm_enabled: bool,
     ts3_audio_tx: mpsc::Sender<OutPacket>,
     ts3_notice_tx: mpsc::Sender<(i32, String)>,
     ts3_cmd_tx: mpsc::Sender<OutCommand>,
     events_tx: broadcast::Sender<voicev1::Event>,
     persist_tx: mpsc::Sender<PersistedVoiceState>,
+}
+
+fn apply_dsp_fx_fields(st: &mut SharedStatus, r: &voicev1::SetAudioFxRequest) {
+    if let Some(p) = r.pan {
+        st.fx_pan = sanitize_finite_clamp(p, 0.0, -1.0, 1.0);
+    }
+    if let Some(w) = r.width {
+        st.fx_width = sanitize_finite_clamp(w, 1.0, 0.0, 3.0);
+    }
+    if let Some(s) = r.swap_lr {
+        st.fx_swap_lr = s;
+    }
+    if let Some(b) = r.bass_db {
+        st.fx_bass_db = sanitize_finite_clamp(b, 0.0, 0.0, 18.0);
+    }
+    if let Some(m) = r.reverb_mix {
+        st.fx_reverb_mix = sanitize_finite_clamp(m, 0.0, 0.0, 1.0);
+    }
 }
 
 fn load_persisted_voice_state(path: &Path) -> Option<PersistedVoiceState> {
@@ -361,9 +385,12 @@ impl VoiceService for VoiceServiceImpl {
             title: r.title,
             source_url: r.source_url,
             notice: r.notice,
+            duration_s: r.duration_s,
+            source: r.source,
             start_time_s: 0.0,
             paused: false,
             auto_paused: false,
+            emit_start: true,
         })
         .await?;
 
@@ -582,26 +609,38 @@ impl VoiceService for VoiceServiceImpl {
         req: Request<voicev1::SetAudioFxRequest>,
     ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
         let r = req.into_inner();
-        let snapshot = {
+        let snapshot = if let Some(preset_raw) = r.preset.as_deref() {
+            // Lock order is strictly playback -> status across the entire service.
+            let mut playback = self.playback.lock().await;
+            let (snapshot, preset_changed) = {
+                let mut st = self.status.lock().await;
+                apply_dsp_fx_fields(&mut st, &r);
+
+                let normalized = normalize_fx_preset(preset_raw);
+                let previous = normalize_fx_preset(&st.fx_preset);
+                let preset_changed = previous != normalized;
+                st.fx_preset = normalized.to_string();
+
+                (PersistedVoiceState::from_status(&st), preset_changed)
+            };
+
+            if preset_changed {
+                let restarted = self
+                    .restart_active_playback_with_lock(&mut playback, None, false)
+                    .await?;
+                if restarted {
+                    emit_log(
+                        &self.events_tx,
+                        2,
+                        format!("audio fx preset switched live: {}", snapshot.fx_preset),
+                    );
+                }
+            }
+
+            snapshot
+        } else {
             let mut st = self.status.lock().await;
-
-            if let Some(p) = r.pan {
-                st.fx_pan = sanitize_finite_clamp(p, 0.0, -1.0, 1.0);
-            }
-            if let Some(w) = r.width {
-                st.fx_width = sanitize_finite_clamp(w, 1.0, 0.0, 3.0);
-            }
-            if let Some(s) = r.swap_lr {
-                st.fx_swap_lr = s;
-            }
-
-            if let Some(b) = r.bass_db {
-                st.fx_bass_db = sanitize_finite_clamp(b, 0.0, 0.0, 18.0);
-            }
-            if let Some(m) = r.reverb_mix {
-                st.fx_reverb_mix = sanitize_finite_clamp(m, 0.0, 0.0, 1.0);
-            }
-
+            apply_dsp_fx_fields(&mut st, &r);
             PersistedVoiceState::from_status(&st)
         };
         let _ = self.persist_tx.try_send(snapshot);
@@ -623,6 +662,7 @@ impl VoiceService for VoiceServiceImpl {
             swap_lr: st.fx_swap_lr,
             bass_db: st.fx_bass_db,
             reverb_mix: st.fx_reverb_mix,
+            preset: normalize_fx_preset(&st.fx_preset).to_string(),
         }))
     }
 
@@ -974,16 +1014,14 @@ async fn apply_channel_occupancy(
         let mut st = status.lock().await;
         match decide_occupancy_action(st.state, st.auto_paused, auto_pause_enabled, other_users) {
             OccupancyAction::Pause => {
-                st.state = STATE_PAUSED;
-                st.auto_paused = true;
+                st.auto_pause();
                 if let Some(pb) = playback_guard.as_ref() {
                     let _ = pb.paused_tx.send(true);
                 }
                 Some("auto_paused: channel empty")
             }
             OccupancyAction::Resume => {
-                st.state = STATE_PLAYING;
-                st.auto_paused = false;
+                st.resume();
                 if let Some(pb) = playback_guard.as_ref() {
                     let _ = pb.paused_tx.send(false);
                 }
@@ -1795,6 +1833,8 @@ async fn check_ffmpeg_exit_status(
 async fn playback_loop(
     source_url: String,
     start_time_s: f64,
+    fx_preset: String,
+    loudnorm_enabled: bool,
     ts3_audio_tx: mpsc::Sender<OutPacket>,
     mut paused_rx: watch::Receiver<bool>,
     cancel: CancellationToken,
@@ -1807,38 +1847,19 @@ async fn playback_loop(
     } else {
         0.0
     };
-    info!(source_url = %source_url, start_time_s = %format!("{start_time_s:.3}"), "playback starting");
+    let normalized_preset = normalize_fx_preset(&fx_preset);
+    info!(
+        source_url = %source_url,
+        start_time_s = %format!("{start_time_s:.3}"),
+        fx_preset = %normalized_preset,
+        loudnorm_enabled = loudnorm_enabled,
+        "playback starting"
+    );
 
-    let is_network_input = source_url.starts_with("http://") || source_url.starts_with("https://");
+    let ffmpeg_args = build_ffmpeg_args(&source_url, start_time_s, normalized_preset, loudnorm_enabled);
     let mut ffmpeg = tokio::process::Command::new("ffmpeg");
-    ffmpeg
-        .arg("-nostdin")
-        .arg("-loglevel")
-        .arg("error");
-    if is_network_input {
-        ffmpeg
-            .arg("-reconnect")
-            .arg("1")
-            .arg("-reconnect_streamed")
-            .arg("1")
-            .arg("-reconnect_delay_max")
-            .arg("5")
-            .arg("-rw_timeout")
-            .arg("15000000");
-    }
-    if start_time_s > 0.0 {
-        ffmpeg.arg("-ss").arg(format!("{start_time_s:.3}"));
-    }
     let child = ffmpeg
-        .arg("-i")
-        .arg(&source_url)
-        .arg("-f")
-        .arg("s16le")
-        .arg("-ar")
-        .arg("48000")
-        .arg("-ac")
-        .arg("2")
-        .arg("pipe:1")
+        .args(&ffmpeg_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -2256,16 +2277,19 @@ async fn main() -> Result<()> {
         init_status.fx_swap_lr = ps.fx_swap_lr;
         init_status.fx_bass_db = sanitize_finite_clamp(ps.fx_bass_db, 0.0, 0.0, 18.0);
         init_status.fx_reverb_mix = sanitize_finite_clamp(ps.fx_reverb_mix, 0.0, 0.0, 1.0);
+        init_status.fx_preset = normalize_fx_preset(&ps.fx_preset).to_string();
     }
 
     let shared_status = Arc::new(Mutex::new(init_status));
     let shared_playback = Arc::new(Mutex::new(None));
     let ducking_cfg = ducking_config_from_env();
+    let loudnorm_enabled = env_flag("TSBOT_VOICE_LOUDNORM_ENABLED");
     let shared_ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(ducking_cfg)));
     info!(
         ducking_enabled = ducking_cfg.enabled,
         ducking_volume_percent = ducking_cfg.volume_percent,
         auto_pause_empty_channel = env_flag("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL"),
+        loudnorm_enabled = loudnorm_enabled,
         "voice behavior flags loaded"
     );
 
@@ -2349,6 +2373,7 @@ async fn main() -> Result<()> {
         status: shared_status,
         playback: shared_playback,
         ducking: shared_ducking,
+        loudnorm_enabled,
         ts3_audio_tx,
         ts3_notice_tx,
         ts3_cmd_tx,
@@ -2554,6 +2579,7 @@ mod main_tests {
             status: status.clone(),
             playback,
             ducking,
+            loudnorm_enabled: false,
             ts3_audio_tx,
             ts3_notice_tx,
             ts3_cmd_tx,
@@ -2568,6 +2594,7 @@ mod main_tests {
                 swap_lr: Some(true),
                 bass_db: Some(f32::NEG_INFINITY),
                 reverb_mix: Some(f32::NAN),
+                preset: None,
             }))
             .await
             .expect("set_audio_fx should succeed");
@@ -2579,6 +2606,7 @@ mod main_tests {
         assert!(st.fx_swap_lr);
         assert_eq!(st.fx_bass_db, 0.0);
         assert_eq!(st.fx_reverb_mix, 0.0);
+        assert_eq!(st.fx_preset, "none");
         drop(st);
 
         let persisted = persist_rx
@@ -2587,6 +2615,112 @@ mod main_tests {
         let serialized =
             serde_json::to_string(&persisted).expect("sanitized FX state must serialize to JSON");
         assert!(serialized.contains("\"fx_width\":1.0"));
+        assert!(serialized.contains("\"fx_preset\":\"none\""));
+    }
+
+    #[test]
+    fn persisted_voice_state_deserializes_legacy_json_without_preset() {
+        let legacy_json = r#"{
+            "volume_percent": 85,
+            "fx_pan": -0.25,
+            "fx_width": 1.4,
+            "fx_swap_lr": true,
+            "fx_bass_db": 6.0,
+            "fx_reverb_mix": 0.3
+        }"#;
+        let state: PersistedVoiceState =
+            serde_json::from_str(legacy_json).expect("legacy voice_state.json must deserialize");
+        assert_eq!(state.volume_percent, 85);
+        assert_eq!(state.fx_pan, -0.25);
+        assert_eq!(state.fx_width, 1.4);
+        assert!(state.fx_swap_lr);
+        assert_eq!(state.fx_bass_db, 6.0);
+        assert_eq!(state.fx_reverb_mix, 0.3);
+        assert_eq!(state.fx_preset, "none");
+
+        // Supports canonical fx_preset field.
+        let with_fx_preset = r#"{"volume_percent": 90, "fx_preset": "nightcore"}"#;
+        let state2: PersistedVoiceState =
+            serde_json::from_str(with_fx_preset).expect("fx_preset JSON must deserialize");
+        assert_eq!(state2.fx_preset, "nightcore");
+
+        // Also accepts legacy/alias `preset` field name.
+        let with_alias = r#"{"volume_percent": 90, "preset": "Vaporwave"}"#;
+        let state3: PersistedVoiceState =
+            serde_json::from_str(with_alias).expect("preset alias JSON must deserialize");
+        assert_eq!(normalize_fx_preset(&state3.fx_preset), "vaporwave");
+    }
+
+    #[tokio::test]
+    async fn set_and_get_audio_fx_normalizes_and_persists_preset() {
+        let status = Arc::new(Mutex::new(SharedStatus::idle()));
+        let playback = Arc::new(Mutex::new(None));
+        let ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(
+            VoiceDuckingConfig::default(),
+        )));
+        let (ts3_audio_tx, _ts3_audio_rx) = mpsc::channel::<OutPacket>(4);
+        let (ts3_notice_tx, _ts3_notice_rx) = mpsc::channel::<(i32, String)>(4);
+        let (ts3_cmd_tx, _ts3_cmd_rx) = mpsc::channel::<OutCommand>(4);
+        let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
+        let (persist_tx, mut persist_rx) = mpsc::channel::<PersistedVoiceState>(4);
+
+        let svc = VoiceServiceImpl {
+            status: status.clone(),
+            playback,
+            ducking,
+            loudnorm_enabled: true,
+            ts3_audio_tx,
+            ts3_notice_tx,
+            ts3_cmd_tx,
+            events_tx,
+            persist_tx,
+        };
+
+        let initial = svc
+            .get_audio_fx(Request::new(voicev1::Empty {}))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(initial.preset, "none");
+
+        svc.set_audio_fx(Request::new(voicev1::SetAudioFxRequest {
+            pan: None,
+            width: None,
+            swap_lr: None,
+            bass_db: None,
+            reverb_mix: None,
+            preset: Some("  Slowed_Reverb ".to_string()),
+        }))
+        .await
+        .unwrap();
+
+        let updated = svc
+            .get_audio_fx(Request::new(voicev1::Empty {}))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(updated.preset, "slowed_reverb");
+        assert_eq!(persist_rx.try_recv().unwrap().fx_preset, "slowed_reverb");
+
+        // Unknown preset normalizes cleanly back to "none".
+        svc.set_audio_fx(Request::new(voicev1::SetAudioFxRequest {
+            pan: None,
+            width: None,
+            swap_lr: None,
+            bass_db: None,
+            reverb_mix: None,
+            preset: Some("does_not_exist".to_string()),
+        }))
+        .await
+        .unwrap();
+
+        let fallback = svc
+            .get_audio_fx(Request::new(voicev1::Empty {}))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(fallback.preset, "none");
+        assert_eq!(persist_rx.try_recv().unwrap().fx_preset, "none");
     }
 
     #[tokio::test]

@@ -75,6 +75,13 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.ytdlp_proxy", "music_universal", "yt-dlp 代理地址（可选）", env="TSBOT_YTDLP_PROXY", default="", backend_attr="ytdlp_proxy", help="例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080，留空直连。"),
     SettingDefinition("backend.ytdlp_cookies_file", "music_universal", "yt-dlp Cookies 文件路径（可选）", env="TSBOT_YTDLP_COOKIES_FILE", default="", backend_attr="ytdlp_cookies_file", help="Netscape 格式 cookies.txt 路径；若下方已粘贴 Cookies 内容则优先使用下方内容。"),
     SettingDefinition("backend.ytdlp_cookies", "music_universal", "yt-dlp Cookies 内容（可选）", type="secret", env="TSBOT_YTDLP_COOKIES", sensitive=True, backend_attr="ytdlp_cookies", help="加密存储的 Netscape cookies.txt 文本，用于缓解 VPS IP 访问 YouTube 时的风控验证。"),
+    SettingDefinition("backend.ytdlp_sponsorblock_enabled", "music_universal", "启用 YouTube SponsorBlock 自动跳广告/非音乐片段", type="boolean", env="TSBOT_YTDLP_SPONSORBLOCK_ENABLED", default=False, backend_attr="ytdlp_sponsorblock_enabled", help="开启后，下载缓存 YouTube 音频时自动通过 SponsorBlock 剪除赞助广告与非音乐片段（API 不可达时自动回退原音频）。"),
+    SettingDefinition("backend.ytdlp_sponsorblock_categories", "music_universal", "SponsorBlock 移除类别", env="TSBOT_YTDLP_SPONSORBLOCK_CATEGORIES", default="sponsor,music_offtopic,selfpromo,interaction", backend_attr="ytdlp_sponsorblock_categories", help="逗号分隔：sponsor, music_offtopic, selfpromo, interaction, intro, outro, preview, filler。"),
+    SettingDefinition("backend.spotify_bridge_enabled", "music_universal", "启用 Spotify 链接自动桥接播放", type="boolean", env="TSBOT_SPOTIFY_BRIDGE_ENABLED", default=True, backend_attr="spotify_bridge_enabled", help="无需额外容器或 API Key：粘贴 Spotify 单曲/歌单/专辑链接或 spotify.link 短链，自动提取曲名与歌手并桥接到现有音源播放。"),
+    SettingDefinition("backend.spotify_bridge_target", "music_universal", "Spotify 桥接目标音源", type="select", env="TSBOT_SPOTIFY_BRIDGE_TARGET", default="auto", options=("auto", "ytdlp", "netease", "qqmusic", "kugou"), backend_attr="spotify_bridge_target", help="auto 按 yt-dlp → 网易云 → QQ 音乐 → 酷狗 顺序自动匹配；也可指定固定目标音源。"),
+    SettingDefinition("backend.chat_command_prefix", "commands", "聊天指令前缀（全局 / TS）", env="TSBOT_CHAT_COMMAND_PREFIX", default="", backend_attr="chat_command_prefix", help="多个前缀用英文逗号分隔（如 !,.,/）；留空则保持兼容模式（支持可选 ! 前缀或直接发送中文/英文指令）。"),
+    SettingDefinition("backend.chat_command_require_prefix", "commands", "聊天必须带前缀才触发指令", type="boolean", env="TSBOT_CHAT_COMMAND_REQUIRE_PREFIX", default=False, backend_attr="chat_command_require_prefix", help="开启后，频道普通聊天不会误触发无前缀指令（未填自定义前缀时要求以 ! 开头）。"),
+    SettingDefinition("backend.chat_command_overrides", "commands", "聊天指令自定义配置（JSON）", env="TSBOT_CHAT_COMMAND_OVERRIDES", default="{}", backend_attr="chat_command_overrides", help="由网页「聊天指令」可视化面板维护各命令的启用状态与自定义别名。"),
     SettingDefinition("backend.audio_fx_admin_only", "audio", "仅管理员可调整音效", type="boolean", env="TSBOT_AUDIO_FX_ADMIN_ONLY", default=False, backend_attr="audio_fx_admin_only", help="开启后只有管理员能修改输出音效，前台播放器不再显示音效入口。"),
     SettingDefinition("voice.ducking_enabled", "voice_behavior", "启用人声闪避（Voice Ducking）", type="boolean", env="TSBOT_VOICE_DUCKING_ENABLED", default=False, restart="voice", help="当频道内有其他成员说话时，自动平滑压低背景音乐音量，说完后平滑恢复。"),
     SettingDefinition("voice.ducking_volume_percent", "voice_behavior", "闪避目标音量比例（%）", type="integer", env="TSBOT_VOICE_DUCKING_VOLUME_PERCENT", default=30, minimum=0, maximum=100, restart="voice", strict_integer=True, help="有人说话时将音乐压低至原音量的百分比（0-100，默认 30%）。"),
@@ -82,6 +89,7 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.ducking_hold_ms", "voice_behavior", "闪避保持时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_HOLD_MS", default=700, minimum=0, maximum=10000, restart="voice", strict_integer=True, help="说话停顿后保持低音量的缓冲时长，避免句间抖动，默认 700ms。"),
     SettingDefinition("voice.ducking_release_ms", "voice_behavior", "闪避恢复时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_RELEASE_MS", default=500, minimum=0, maximum=5000, restart="voice", strict_integer=True, help="无人说话后平滑恢复到原音量的时长，默认 500ms。"),
     SettingDefinition("voice.auto_pause_empty_channel", "voice_behavior", "频道无人时自动暂停", type="boolean", env="TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL", default=False, restart="voice", help="机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复用户手动暂停的曲目。"),
+    SettingDefinition("voice.loudnorm_enabled", "voice_behavior", "启用自动响度均衡（Loudnorm）", type="boolean", env="TSBOT_VOICE_LOUDNORM_ENABLED", default=False, restart="voice", help="通过 FFmpeg EBU R128 响度均衡（I=-16 LUFS）自动拉齐不同来源歌曲的音量差异，适合跨平台混播（对 TS 与 Discord 均生效）。"),
     SettingDefinition("backend.saved_queues_enabled", "queue_behavior", "启用保存/加载队列清单", type="boolean", env="TSBOT_SAVED_QUEUES_ENABLED", default=False, backend_attr="saved_queues_enabled", help="开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。"),
     SettingDefinition("backend.auto_resume_queue_on_startup", "queue_behavior", "重启后自动恢复队列播放", type="boolean", env="TSBOT_AUTO_RESUME_QUEUE_ON_STARTUP", default=False, backend_attr="auto_resume_queue_on_startup", help="开启后，服务重启且队列非空时自动从队首恢复播放（不记忆上次曲目内部进度）。"),
     SettingDefinition("backend.upload_media_enabled", "queue_behavior", "启用网页拖拽上传本地音视频临时播歌", type="boolean", env="TSBOT_UPLOAD_MEDIA_ENABLED", default=False, backend_attr="upload_media_enabled", help="开启后可在搜索页拖拽上传本地音频/视频（视频自动抽取音轨），播放结束或清空队列后自动清理临时文件。"),
@@ -119,7 +127,10 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.discord_guild_id", "discord", "Discord 服务器 (Guild) ID", env="TSBOT_DISCORD_GUILD_ID", restart="voice", help="可选，填写后启动时自动加入指定服务器与语音频道。"),
     SettingDefinition("voice.discord_voice_channel_id", "discord", "Discord 默认语音频道 ID", env="TSBOT_DISCORD_VOICE_CHANNEL_ID", restart="voice", help="机器人启动后自动连接的语音频道 ID；也可在文字频道发 !join 拉入当前频道。"),
     SettingDefinition("voice.discord_text_channel_id", "discord", "Discord 文字通知频道 ID", env="TSBOT_DISCORD_TEXT_CHANNEL_ID", restart="voice", help="机器人发送播报与回复指令的默认文字频道 ID（留空则回复最近触发指令的频道）。"),
-    SettingDefinition("voice.discord_command_prefix", "discord", "Discord 指令前缀", env="TSBOT_DISCORD_COMMAND_PREFIX", default="!", restart="voice", help="例如 ! 或 /，在文字频道以 !play / !skip / !join / !leave 触发（留空则直接响应中英文指令）。"),
+    SettingDefinition("voice.discord_command_prefix", "discord", "Discord 指令前缀", env="TSBOT_DISCORD_COMMAND_PREFIX", default="!", restart="voice", help="支持逗号分隔多个前缀（如 !,.,/），留空则直接响应中英文指令；默认 ! 以防误触发群聊。"),
+    SettingDefinition("voice.discord_slash_commands_enabled", "discord", "启用 Discord 原生斜杠指令（/play 等）", type="boolean", env="TSBOT_DISCORD_SLASH_COMMANDS_ENABLED", default=True, restart="voice", help="注册原生 Discord Slash Commands（/play /skip /queue /fx /volume /join /leave 等），自动带参数提示且不依赖前缀。"),
+    SettingDefinition("voice.discord_embed_player_enabled", "discord", "启用 Discord 交互式 Embed 播控卡片", type="boolean", env="TSBOT_DISCORD_EMBED_PLAYER_ENABLED", default=True, restart="voice", help="切歌时在文字频道原地更新带封面与播控按钮（⏯ ⏭ 🔀 🔁 🔉 🔊 ⏹ 📜）的 Embed 卡片，不刷屏。"),
+    SettingDefinition("voice.discord_auto_leave_seconds", "discord", "Discord 空频道自动退出时间（秒）", type="integer", env="TSBOT_DISCORD_AUTO_LEAVE_SECONDS", default=0, minimum=0, maximum=86400, restart="voice", strict_integer=True, help="语音频道无人持续指定秒数后自动退出语音频道；0 表示保持 24/7 驻留不自动退出。"),
 )
 
 
@@ -224,6 +235,17 @@ def validate_value(definition: SettingDefinition, value: Any) -> Any:
             raise ValueError("必须是 http:// 或 https:// 地址")
         if definition.key == "backend.jellyfin_url" and value and not re.match(r"^https?://", value, re.IGNORECASE):
             raise ValueError("必须是 http:// 或 https:// 地址")
+        if definition.key == "backend.chat_command_overrides":
+            from .chat_commands import validate_command_overrides
+            if not value:
+                value = "{}"
+            else:
+                try:
+                    parsed = json.loads(value)
+                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    raise ValueError("必须是合法的 JSON 对象") from exc
+                validated = validate_command_overrides(parsed)
+                value = json.dumps(validated, ensure_ascii=False)
         if definition.options:
             selected = next((option for option in definition.options if option.lower() == value.lower()), None)
             if selected is None:

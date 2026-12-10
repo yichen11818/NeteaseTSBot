@@ -8,7 +8,8 @@ import { loadAppBranding } from '../appConfig'
 import FloatingToast from '../components/FloatingToast.vue'
 import CookieView from './CookieView.vue'
 import AudioPreferencesPanel from '../components/AudioPreferencesPanel.vue'
-import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN } from '../i18n'
+import ChatCommandsEditor from '../components/ChatCommandsEditor.vue'
+import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN, formatSettingOption } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
 interface SettingField {
@@ -53,16 +54,17 @@ interface ManagedAsset {
 const GROUPS = [
   { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
-  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '人声闪避与频道无人自动暂停', description: '频道内有人说话时自动平滑压低背景音乐，频道无人时自动暂停并在有人回来时恢复（默认关闭，按需开启）。' },
+  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避与无人暂停', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停并在有人回来时恢复。' },
   { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
-  { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、频道与 DAVE 加密', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 Discord 强制 DAVE 端到端加密），支持 !join / !leave 跟随频道。' },
+  { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、斜杠指令、卡片与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
+  { id: 'commands', label: '聊天指令', section: 'common', summary: '前缀、触发词别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名及每条指令的启停状态。' },
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ、酷狗与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
   { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '音质与托管自动续期', description: '使用内建接口，支持 M4A / MP3 128 / MP3 320，以及扫码登录后的 24 小时自动续期。' },
   { id: 'music_kugou', label: '酷狗音乐', section: 'common', summary: '内建直连与默认音质', description: '内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与可选扫码登录。' },
   { id: 'music_jellyfin', label: 'Jellyfin 音乐库', section: 'common', summary: '自建媒体库、直传与电台', description: '连接自建 Jellyfin 服务器播放自有曲库，支持同步歌词、Instant Mix 电台与播放进度回传（默认关闭）。' },
-  { id: 'music_universal', label: '通用音源', section: 'common', summary: 'yt-dlp、本地音频与直链策略', description: '配置本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 内网拦截策略，以及 yt-dlp 时长/歌单上限、代理和可选 Cookies。' },
-  { id: 'audio', label: '输出音效', section: 'common', summary: '低音、混响、声像与立体声宽度', description: '调整机器人正在发送的音频效果，保存后对所有听众立即生效。' },
+  { id: 'music_universal', label: '通用音源', section: 'common', summary: 'Spotify 桥接、SponsorBlock 与本地音频', description: '配置 Spotify 链接桥接、YouTube SponsorBlock 跳段、本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 拦截策略与 yt-dlp 限制、代理及 Cookies。' },
+  { id: 'audio', label: '输出音效', section: 'common', summary: '一键预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
   { id: 'music', label: 'B 站与缓存', section: 'common', summary: '点播时长与下载限制', description: '配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
   { id: 'backend', label: '服务与日志', section: 'advanced', summary: '语音服务通信与问题排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
@@ -105,7 +107,21 @@ const FIELD_HELP: Record<string, string> = {
   'voice.serverquery_port': 'ServerQuery 管理端口，通常为 TCP 10011，不是语音端口 9987。',
   'voice.serverquery_sid': '需要管理的 TeamSpeak 虚拟服务器 ID。',
   'voice.serverquery_use_port': '通过语音端口定位需要管理的 TeamSpeak 虚拟服务器。',
+  'voice.loudnorm_enabled': '自动统一不同歌曲与音源的播放响度（EBU R128），避免切歌时声音忽大忽小。',
+  'voice.discord_slash_commands_enabled': '在 Discord 服务器中注册原生 /slash 斜杠指令（如 /play、/skip、/queue），支持命令自动补全。',
+  'voice.discord_embed_player_enabled': '在 Discord 文字频道中发送带封面、曲目信息与快捷控制按钮的富文本播放器卡片。',
+  'voice.discord_auto_leave_seconds': '语音频道无人或空闲超过指定秒数后自动断开离开；填 0 表示关闭自动离开。',
+  'backend.spotify_bridge_enabled': '解析 Spotify 单曲、歌单或专辑链接元数据，并自动桥接到可用音乐平台搜索播放。',
+  'backend.spotify_bridge_target': '指定 Spotify 链接桥接时优先使用的目标音源；auto 按可用性自动匹配。',
+  'backend.ytdlp_sponsorblock_enabled': '借助 SponsorBlock 自动跳过 YouTube 音频中的非音乐片段（广告、片头片尾、闲聊等）。',
+  'backend.ytdlp_sponsorblock_categories': '逗号分隔的 SponsorBlock 跳过分类，例如 music_offtopic,sponsor,intro,outro。',
 }
+
+const COMMAND_EDITOR_MANAGED_KEYS = new Set([
+  'backend.chat_command_overrides',
+  'backend.chat_command_prefix',
+  'backend.chat_command_require_prefix',
+])
 
 const GROUP_ALIASES: Record<string, string> = {
   setup: 'teamspeak',
@@ -152,7 +168,14 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 let waitGeneration = 0
 
 const activeCategory = computed(() => GROUPS.find(group => group.id === activeGroup.value)!)
-const activeFields = computed(() => payload.value?.fields.filter((field) => (field.key === 'web.log_level' ? 'backend' : field.group) === activeGroup.value) || [])
+const activeFields = computed(
+  () =>
+    payload.value?.fields.filter(
+      (field) =>
+        !COMMAND_EDITOR_MANAGED_KEYS.has(field.key) &&
+        (field.key === 'web.log_level' ? 'backend' : field.group) === activeGroup.value,
+    ) || [],
+)
 const activeAssets = computed(() => payload.value?.assets.filter((asset) => asset.group === activeGroup.value) || [])
 const activeNeedsVoiceRestart = computed(() => (
   activeFields.value.some((field) => field.restart === 'voice')
@@ -178,6 +201,14 @@ async function load() {
     showToast(error.value, 'error', 8000)
   } finally {
     loading.value = false
+  }
+}
+
+async function refreshSettingsSilently() {
+  try {
+    hydrate(await apiGet<SettingsPayload>('/admin/settings'))
+  } catch {
+    // Keep existing draft on transient refresh error.
   }
 }
 
@@ -224,7 +255,13 @@ async function persistSettings(apply: boolean) {
   else saving.value = true
   error.value = ''
   try {
-    const result = await apiPut<SettingsPayload>('/admin/settings', { values: draft.value, apply })
+    const valuesToSave: Record<string, any> = {}
+    for (const [key, val] of Object.entries(draft.value)) {
+      if (!COMMAND_EDITOR_MANAGED_KEYS.has(key)) {
+        valuesToSave[key] = val
+      }
+    }
+    const result = await apiPut<SettingsPayload>('/admin/settings', { values: valuesToSave, apply })
     hydrate(result)
     if (!apply) {
       showToast('配置已保存', 'success')
@@ -379,7 +416,7 @@ onBeforeUnmount(() => {
         <p class="text-sm text-gray-500 mt-1">{{ bi('按用途管理机器人、音乐账号和运行参数', 'Manage voice drivers, music sources, and runtime configuration') }}</p>
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <template v-if="activeGroup !== 'authorization'">
+        <template v-if="activeGroup !== 'authorization' && activeGroup !== 'commands'">
           <button class="btn-secondary settings-header-action" type="button" :disabled="loading || saving || applying" @click="saveConfig">
             <Save :size="17" />
             {{ saving ? bi('正在保存', 'Saving...') : bi('保存配置', 'Save Draft') }}
@@ -428,6 +465,7 @@ onBeforeUnmount(() => {
 
             <p v-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
+            <ChatCommandsEditor v-else-if="activeGroup === 'commands'" @saved="refreshSettingsSilently" />
             <AudioPreferencesPanel v-else-if="activeGroup === 'audio'" />
 
             <section v-if="activeAssets.length" class="theme-settings-panel bg-white border border-gray-200 rounded-lg divide-y divide-gray-100 mb-6">
@@ -474,7 +512,7 @@ onBeforeUnmount(() => {
                 </label>
 
                 <select v-else-if="field.type === 'select'" :id="field.key" v-model="draft[field.key]" class="input-field w-full">
-                  <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
+                  <option v-for="option in field.options" :key="option" :value="option">{{ formatSettingOption(field.key, option) }}</option>
                 </select>
 
                 <textarea v-else-if="field.type === 'multiline'" :id="field.key" v-model="draft[field.key]" rows="4" class="input-field w-full resize-y" />

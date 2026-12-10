@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
+from .spotify_bridge import parse_spotify_ref
 from .universal_sources import UniversalSourceError, validate_http_url
 
 _URL_BBCODE_RE = re.compile(r"\[/?url(?:=[^\]]*)?\]", re.IGNORECASE)
@@ -41,6 +42,8 @@ _ALLOWED_SHORT_HOSTS = frozenset({
     "c.y.qq.com",
     "c6.y.qq.com",
     "i.y.qq.com",
+    "spotify.link",
+    "spoti.fi",
 })
 _ALLOWED_KUGOU_SHORT_HOST_RE = re.compile(r"^t\d*\.kugou\.com$", re.IGNORECASE)
 
@@ -49,6 +52,7 @@ _SHORT_LINK_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^https?://(?:c|c6|i)\.y\.qq\.com/base/fcgi-bin/u\?__=[0-9A-Za-z_-]+(?:&.*)?$", re.IGNORECASE),
     re.compile(r"^https?://b23\.tv/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
     re.compile(r"^https?://t\d*\.kugou\.com/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
+    re.compile(r"^https?://(?:spotify\.link|spoti\.fi)/[0-9A-Za-z_-]+(?:[?#].*)?$", re.IGNORECASE),
 )
 
 
@@ -214,6 +218,11 @@ def _extract_platform_url(text: str, platform: str | None) -> str:
             host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
             if host == "kugou.com" or host.endswith(".kugou.com"):
                 return u
+    elif platform == "spotify":
+        for u in urls:
+            host = (urlparse(u).hostname or "").strip().lower().rstrip(".")
+            if host in {"open.spotify.com", "play.spotify.com"}:
+                return u
     return urls[0]
 
 
@@ -259,6 +268,10 @@ def parse_song_ref(raw: str) -> SongRef | None:
         if yt_vid:
             return SongRef(song_id=yt_vid, platform="youtube")
 
+    sp = parse_spotify_ref(q)
+    if sp and sp.kind == "track":
+        return SongRef(song_id=sp.item_id, platform="spotify")
+
     return None
 
 
@@ -283,6 +296,10 @@ def parse_playlist_ref(raw: str) -> PlaylistRef | None:
             m = _YT_PLAYLIST_RE.search(u)
             if m:
                 return PlaylistRef(playlist_id=m.group(1), platform="youtube")
+
+    sp = parse_spotify_ref(q)
+    if sp and sp.kind in {"playlist", "album"}:
+        return PlaylistRef(playlist_id=f"{sp.kind}:{sp.item_id}", platform="spotify")
 
     return None
 
@@ -374,6 +391,9 @@ async def resolve_share_text(
     playlist = parse_playlist_ref(candidate)
     if playlist:
         clean_url = resolved_url or _extract_platform_url(candidate, playlist.platform)
+        if not clean_url and playlist.platform == "spotify" and ":" in playlist.playlist_id:
+            sp_kind, sp_id = playlist.playlist_id.split(":", 1)
+            clean_url = f"https://open.spotify.com/{sp_kind}/{sp_id}"
         return ResolvedShare(
             kind="playlist",
             platform=playlist.platform,
@@ -386,6 +406,8 @@ async def resolve_share_text(
         clean_url = resolved_url or _extract_platform_url(candidate, song.platform)
         if not clean_url and song.platform == "youtube":
             clean_url = f"https://www.youtube.com/watch?v={song.song_id}"
+        elif not clean_url and song.platform == "spotify":
+            clean_url = f"https://open.spotify.com/track/{song.song_id}"
         return ResolvedShare(
             kind="song",
             platform=song.platform,

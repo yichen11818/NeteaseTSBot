@@ -130,4 +130,86 @@ describe('offline demo behavior', () => {
     const qqSt = get('/admin/qqmusic/status')
     expect(qqSt.session?.renewal_status).toBe('scheduled')
   })
+
+  it('supports audio fx presets, admin commands editor, and Spotify share resolution in demo mode', () => {
+    expect(get('/voice/fx').preset).toBe('none')
+    const updatedFx = send('/voice/fx', { preset: 'nightcore', bass_db: 6 }, 'PUT')
+    expect(updatedFx).toMatchObject({ ok: true, preset: 'nightcore', bass_db: 6 })
+    expect(get('/voice/fx').preset).toBe('nightcore')
+
+    const initialCmds = get('/admin/commands')
+    expect(initialCmds.discord_prefix).toBe('!')
+    expect(initialCmds.commands.length).toBeGreaterThanOrEqual(10)
+
+    const savedCmds = send(
+      '/admin/commands',
+      {
+        prefix: '!,.,/',
+        require_prefix: true,
+        discord_prefix: '?',
+        commands: {
+          play: { enabled: true, aliases: ['play', 'music', '点播'] },
+          clear: { enabled: false, aliases: ['clear'] },
+        },
+      },
+      'PUT',
+    )
+    expect(savedCmds.ok).toBe(true)
+    expect(savedCmds.restart_required).toEqual(['voice'])
+    expect(savedCmds.prefix).toBe('!,.,/')
+    expect(savedCmds.require_prefix).toBe(true)
+    expect(savedCmds.discord_prefix).toBe('?')
+    const playCmd = savedCmds.commands.find((c: any) => c.id === 'play')
+    const clearCmd = savedCmds.commands.find((c: any) => c.id === 'clear')
+    expect(playCmd.customized).toBe(true)
+    expect(playCmd.aliases).toEqual(['play', 'music', '点播'])
+    expect(clearCmd.enabled).toBe(false)
+    expect(clearCmd.customized).toBe(true)
+
+    const resetCmds = send('/admin/commands', { reset: true }, 'PUT')
+    expect(resetCmds.ok).toBe(true)
+    expect(resetCmds.restart_required).toEqual(['voice'])
+    expect(resetCmds.prefix).toBe('')
+    expect(resetCmds.require_prefix).toBe(false)
+    expect(resetCmds.discord_prefix).toBe('!')
+    expect(resetCmds.commands.every((c: any) => !c.customized && c.enabled)).toBe(true)
+
+    const spTrack = send('/resolve/share', {
+      text: 'https://open.spotify.com/intl-zh/track/4cOdK2wGLETKBW3PvgPWqT',
+      enqueue: true,
+      play_now: true,
+    })
+    expect(spTrack).toMatchObject({
+      matched: true,
+      kind: 'song',
+      platform: 'spotify',
+      id: '4cOdK2wGLETKBW3PvgPWqT',
+      enqueued: true,
+    })
+
+    const spPlaylist = send('/resolve/share', {
+      text: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+      enqueue: true,
+    })
+    expect(spPlaylist).toMatchObject({
+      matched: true,
+      kind: 'playlist',
+      platform: 'spotify',
+      id: '37i9dQZF1DXcBWIGoYBM5M',
+      enqueued: true,
+    })
+    expect(spPlaylist.added).toBeGreaterThan(0)
+
+    const spShort = send('/resolve/share', {
+      text: 'https://spotify.link/abc123',
+      enqueue: false,
+    })
+    expect(spShort).toMatchObject({
+      matched: true,
+      kind: 'song',
+      platform: 'spotify',
+      id: 'abc123',
+      enqueued: false,
+    })
+  })
 })

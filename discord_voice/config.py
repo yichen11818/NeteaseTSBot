@@ -18,6 +18,28 @@ def _parse_optional_int(raw: str) -> int | None:
         return None
 
 
+def _parse_bool(raw: str | None, *, default: bool) -> bool:
+    text = ("" if raw is None else str(raw)).strip().lower()
+    if not text:
+        return default
+    if text in {"1", "true", "yes", "on", "y", "t"}:
+        return True
+    if text in {"0", "false", "no", "off", "n", "f"}:
+        return False
+    return default
+
+
+def _parse_clamped_int(raw: str | None, *, default: int, low: int, high: int) -> int:
+    text = ("" if raw is None else str(raw)).strip()
+    if not text:
+        return default
+    try:
+        val = int(text)
+    except ValueError:
+        return default
+    return max(low, min(high, val))
+
+
 @dataclass(frozen=True)
 class DiscordVoiceConfig:
     token: str = ""
@@ -28,6 +50,11 @@ class DiscordVoiceConfig:
     log_level: str = "INFO"
     config_revision: str = ""
     state_file: str = "./logs/voice_state.json"
+    loudnorm_enabled: bool = False
+    auto_pause_empty_channel: bool = False
+    auto_leave_seconds: int = 0
+    slash_commands_enabled: bool = True
+    embed_player_enabled: bool = True
 
     @property
     def is_configured(self) -> bool:
@@ -79,18 +106,34 @@ def load_discord_config(
         log_level=log_level,
         config_revision=pick("TSBOT_VOICE_CONFIG_REVISION", "").strip(),
         state_file=state_file,
+        loudnorm_enabled=_parse_bool(pick("TSBOT_VOICE_LOUDNORM_ENABLED", ""), default=False),
+        auto_pause_empty_channel=_parse_bool(pick("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL", ""), default=False),
+        auto_leave_seconds=_parse_clamped_int(
+            pick("TSBOT_DISCORD_AUTO_LEAVE_SECONDS", ""),
+            default=0,
+            low=0,
+            high=86400,
+        ),
+        slash_commands_enabled=_parse_bool(pick("TSBOT_DISCORD_SLASH_COMMANDS_ENABLED", ""), default=True),
+        embed_player_enabled=_parse_bool(pick("TSBOT_DISCORD_EMBED_PLAYER_ENABLED", ""), default=True),
     )
 
 
 def strip_command_prefix(content: str, prefix: str) -> str | None:
-    """Return normalized command payload if message matches prefix, else None."""
+    """Return normalized command payload if message matches prefix (or comma-separated prefixes), else None."""
     text = (content or "").strip()
     if not text:
         return None
     clean_prefix = (prefix or "").strip()
     if not clean_prefix:
         return text
-    if not text.startswith(clean_prefix):
-        return None
-    rest = text[len(clean_prefix):].strip()
-    return rest or None
+
+    candidates = [part.strip() for part in clean_prefix.split(",") if part.strip()]
+    if not candidates:
+        candidates = [clean_prefix]
+
+    for candidate in sorted(set(candidates), key=len, reverse=True):
+        if text.startswith(candidate):
+            rest = text[len(candidate):].strip()
+            return rest or None
+    return None

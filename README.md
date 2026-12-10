@@ -155,9 +155,9 @@
 | **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、**中英双语界面（i18n，支持 `?lang=en` 与一键切换）**、自适应 4 柱声波 Logo |
 | **通用音源与快捷点歌** | 内建 **`yt-dlp`**（YouTube / SoundCloud / 播客等千余站点）、**直链 / 网络电台**（SSRF 防护）、**本地音频库**、可选 **网页拖拽上传音视频临时播歌**（视频自动抽音轨、播完自动清理），以及 **App 分享文案/短链自动识别**与聊天 `!play #序号` |
 | **队列清单与续播** | 支持可选 **保存/替换/追加已存队列清单**（Web + `!save` / `!load` / `!queues`）及 **服务重启自动恢复队列播放** |
-| **可选 Discord 驱动** | 复用同一 gRPC 语音契约，搭配 `docker-compose.discord.yml` 即可接入 Discord（支持强制 **DAVE 端到端语音加密**与 `!join` / `!leave`） |
+| **可选 Discord 驱动** | 复用同一 gRPC 语音契约，搭配 `docker-compose.discord.yml` 即可接入 Discord（支持强制 **DAVE 端到端语音加密**、原生 `/slash` 斜杠指令、原地更新交互式 Embed 播控卡片、自动跟随/空频道暂停与退频道、语音频道状态栏） |
 | **NAS / 面板商店** | [deploy/appstores/](deploy/appstores/README.md) 内置 **1Panel / CasaOS / Unraid / 飞牛 fnOS / 绿联 / 群晖** 粘贴即用模板 |
-| **播控与输出音效** | 四态播控循环、滚轮微调音量与数字滚动动画，控制台与播放页统一的毛玻璃「输出音效」浮层（支持 `audio_fx_admin_only` 权限锁定） |
+| **播控、预设与响度均衡** | 四态播控循环、滚轮微调音量、Web 可视化自定义聊天指令前缀与别名、毛玻璃「输出音效」与 7 档一键预设（Nightcore / Slowed+Reverb / 8D / 重低音 / Karaoke / 蒸汽波）、可选 Loudnorm 自动响度均衡、Spotify 链接桥接与 YouTube SponsorBlock |
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
 
@@ -663,6 +663,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 - **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)**（MIT）— 人声闪避、频道无人自动暂停、已存队列清单与重启续播、Jellyfin 曲库适配、拖拽上传临时音视频、QQ 音乐托管自动续期、App 分享短链解析与酷狗直连等能力参考了该项目的思路与实现。
 - **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)**（MIT）— 酷狗音乐客户端加密、签名与 KRC 歌词解码协议参考。
 - **[Jellyfin](https://jellyfin.org/)** — 开源媒体服务器，提供开放的音乐库与播放汇报 API。
+- **[ChocoMeow/Vocard](https://github.com/ChocoMeow/Vocard)** / **[museofficial/muse](https://github.com/museofficial/muse)** / **[Ariastarcos/mirasaki-music-bot](https://github.com/Ariastarcos/mirasaki-music-bot)** — Discord 交互式 Embed 播控卡片、原生 Slash Commands、Spotify 桥接、SponsorBlock、Loudnorm 响度均衡与一键音效预设等交互体验参考。
 
 ### 社区支持与友情链接
 

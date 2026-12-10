@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { zhCN, type MessageKey } from './zh-CN'
 import { enUS } from './en-US'
-import { detectInitialLocale, normalizeLocale, setLocale, t, THEME_EN, SKIN_EN, LAYOUT_EN } from './index'
+import {
+  detectInitialLocale,
+  normalizeLocale,
+  setLocale,
+  t,
+  THEME_EN,
+  SKIN_EN,
+  LAYOUT_EN,
+  SETTINGS_GROUP_EN,
+  SETTINGS_FIELD_EN,
+  formatSettingOption,
+} from './index'
 import { THEMES } from '../theme'
 import { PLAYER_LAYOUTS, PLAYER_SKINS } from '../playerSkin'
 
@@ -49,5 +60,29 @@ describe('Web UI i18n', () => {
     expect(t('queue.count', { count: 12 })).toBe('12 tracks')
     setLocale('zh-CN')
     expect(t('queue.count', { count: 12 })).toBe('共 12 首')
+  })
+
+  it('covers new runtime settings groups, fields, and spotify bridge target option labels', () => {
+    expect(SETTINGS_GROUP_EN.commands?.label).toBe('Chat Commands')
+    for (const key of [
+      'voice.loudnorm_enabled',
+      'voice.discord_slash_commands_enabled',
+      'voice.discord_embed_player_enabled',
+      'voice.discord_auto_leave_seconds',
+      'backend.spotify_bridge_enabled',
+      'backend.spotify_bridge_target',
+      'backend.ytdlp_sponsorblock_enabled',
+      'backend.ytdlp_sponsorblock_categories',
+    ]) {
+      expect(SETTINGS_FIELD_EN[key]?.label, `missing EN label for ${key}`).toBeTruthy()
+      expect(SETTINGS_FIELD_EN[key]?.help, `missing EN help for ${key}`).toBeTruthy()
+    }
+    setLocale('zh-CN')
+    expect(formatSettingOption('backend.spotify_bridge_target', 'netease')).toContain('网易云')
+    expect(formatSettingOption('backend.spotify_bridge_target', 'auto')).toContain('自动')
+    setLocale('en-US')
+    expect(formatSettingOption('backend.spotify_bridge_target', 'netease')).toContain('Netease')
+    expect(formatSettingOption('backend.spotify_bridge_target', 'kugou')).toContain('Kugou')
+    setLocale('zh-CN')
   })
 })
