@@ -8,6 +8,14 @@ import httpx
 from .config import settings
 
 
+# Match NeteaseCloudMusicApi's desktop profile for the v1 playback request.
+# The API forwards its `ua` query option to NetEase as the User-Agent.
+_DESKTOP_PLAYBACK_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152"
+)
+
+
 class NeteaseClient:
     def __init__(self) -> None:
         self._base = settings.netease_api_base.rstrip("/")
@@ -54,6 +62,7 @@ class NeteaseClient:
             "id": song_id,
             "level": level,
             "timestamp": int(time.time() * 1000),
+            "ua": _DESKTOP_PLAYBACK_USER_AGENT,
         }
         return await self._get("/song/url/v1", params=params, cookie=self._ensure_pc_os_cookie(cookie))
 
