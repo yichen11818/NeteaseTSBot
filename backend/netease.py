@@ -8,6 +8,14 @@ import httpx
 from .config import settings
 
 
+# Match NeteaseCloudMusicApi's desktop profile for the v1 playback request.
+# The API forwards its `ua` query option to NetEase as the User-Agent.
+_DESKTOP_PLAYBACK_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152"
+)
+
+
 class NeteaseClient:
     def __init__(self) -> None:
         self._base = settings.netease_api_base.rstrip("/")
@@ -43,22 +51,19 @@ class NeteaseClient:
             params={"keywords": keywords, "limit": limit, "offset": offset, "type": type_},
         )
 
-    def _playback_params(self, song_id: str) -> dict[str, Any]:
-        params: dict[str, Any] = {"id": song_id, "timestamp": int(time.time() * 1000)}
-        user_agent = settings.netease_playback_user_agent.strip()
-        if user_agent:
-            params["ua"] = user_agent
-        return params
-
     async def song_url(self, song_id: str, cookie: str | None = None, br: int | None = None) -> dict[str, Any]:
-        params = self._playback_params(song_id)
+        params: dict[str, Any] = {"id": song_id, "timestamp": int(time.time() * 1000)}
         if br is not None:
             params["br"] = int(br)
         return await self._get("/song/url", params=params, cookie=cookie)
 
     async def song_url_v1(self, song_id: str, level: str, cookie: str | None = None) -> dict[str, Any]:
-        params = self._playback_params(song_id)
-        params["level"] = level
+        params: dict[str, Any] = {
+            "id": song_id,
+            "level": level,
+            "timestamp": int(time.time() * 1000),
+            "ua": _DESKTOP_PLAYBACK_USER_AGENT,
+        }
         return await self._get("/song/url/v1", params=params, cookie=self._ensure_pc_os_cookie(cookie))
 
     async def song_detail(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:

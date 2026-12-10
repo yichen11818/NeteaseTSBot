@@ -424,7 +424,6 @@ DATABASE_URL=sqlite:///./tsbot.db
 
 - 依赖外部 `NeteaseCloudMusicApi` 服务。
 - 需要在 Web 系统配置中填写该服务地址。
-- 如果你的部署需要指定网易云取流请求的 User-Agent，可以在后端环境文件设置 `TSBOT_NETEASE_PLAYBACK_USER_AGENT`，然后重建或重启后端。该值通过 API 服务的 `ua` 参数传递，只用于 `/song/url/v1` 和 `/song/url`。留空时沿用 API 服务的默认值。
 
 ### QQ 音乐
 

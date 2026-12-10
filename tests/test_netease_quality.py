@@ -68,30 +68,25 @@ class NeteaseQualityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("/song/url", self.requests[2].url.path)
         self.assertEqual("320000", self.requests[2].url.params["br"])
 
-    async def test_playback_user_agent_is_forwarded_only_for_playback_urls(self):
+    async def test_v1_uses_desktop_playback_profile_without_configuration(self):
         self.responses = [
             (400, {"code": -460}),
             (400, {"code": -460}),
             (200, self.playable()),
             (200, {"songs": []}),
         ]
-        user_agent = "Mozilla/5.0 (Test Desktop)"
-        with patch.object(main.settings, "netease_playback_user_agent", f" {user_agent} "):
-            result = await main.song_url("22699090", "auto", session=None)
-            await main.netease.song_detail("22699090")
+        result = await main.song_url("22699090", "auto", session=None)
+        await main.netease.song_detail("22699090")
 
         self.assertEqual("https://audio.example/song.mp3", result["url"])
-        self.assertEqual([user_agent] * 3, [r.url.params.get("ua") for r in self.requests[:3]])
-        self.assertNotIn("ua", self.requests[3].url.params)
+        self.assertEqual(["/song/url/v1", "/song/url/v1", "/song/url", "/song/detail"],
+                         [request.url.path for request in self.requests])
+        user_agent = self.requests[0].url.params["ua"]
+        self.assertIn("Windows NT", user_agent)
+        self.assertIn("NeteaseMusicDesktop/", user_agent)
+        self.assertEqual(user_agent, self.requests[1].url.params["ua"])
+        self.assertTrue(all("ua" not in request.url.params for request in self.requests[2:]))
         self.assertNotEqual(user_agent, self.requests[0].headers["user-agent"])
-
-    async def test_blank_playback_user_agent_uses_api_default(self):
-        self.responses = [(200, self.playable()), (200, self.playable())]
-        with patch.object(main.settings, "netease_playback_user_agent", "  "):
-            await main.song_url("22699090", "standard", session=None)
-            await main.netease.song_url("22699090", br=320000)
-
-        self.assertTrue(all("ua" not in request.url.params for request in self.requests))
 
     async def test_standard_risk_error_ends_auto_fallback_after_legacy_retry(self):
         self.responses = [
