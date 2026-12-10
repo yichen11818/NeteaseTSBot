@@ -6,8 +6,8 @@ Security fixes are provided on the latest `main` branch and the most recent mino
 
 | Version | Supported |
 | --- | --- |
-| `v1.3.x` / `main` | Yes |
-| `< v1.3.0` | No — please upgrade to the latest release |
+| `v1.4.x` / `main` | Yes |
+| `< v1.4.0` | No — please upgrade to the latest release |
 
 ## Reporting a Vulnerability / 报告安全漏洞
 

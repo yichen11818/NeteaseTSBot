@@ -2,7 +2,7 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
-## [Unreleased]
+## [v1.4.0](docs/releases/v1.4.0.md) - 2026-12-10
 
 - **Web 可视化聊天指令配置与 Discord 原生斜杠指令**：新增 `backend/chat_commands.py`、`GET/PUT /admin/commands` 与设置页「聊天指令」可视化编辑器，支持自定义全局与 Discord 多前缀（如 `!,.,/`）、按需开启前缀强制校验、逐条开关命令与自定义别名（自动检测冲突）；Discord 新增原生 Slash Commands（`/play` `/add` `/search` `/skip` `/pause` `/resume` `/stop` `/queue` `/now` `/volume` `/mode` `/fx` `/save` `/load` `/join` `/leave` `/help`）与自动跟进点歌者所在语音频道
 - **Discord 交互式 Embed 播控卡片与语音状态完善**：新增原地编辑不刷屏的 Now Playing Embed 卡片（含封面、歌手、时长、来源徽章、8 枚播控按钮，按钮经专用 `TARGET_MODE_INTERNAL_UI` 隔离防伪造）；新增 `on_voice_state_update` 监听（被踢状态同步、空频道 1.5s 防抖自动暂停/恢复、可选空频道自动退频道 `discord_auto_leave_seconds`）；语音频道状态栏显示当前曲目、停播清空 Bot Presence、捕获 FFmpeg 非零退出并触发后端自动恢复
