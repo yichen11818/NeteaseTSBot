@@ -1760,7 +1760,7 @@ def _normalize_qqmusic_song(song: dict) -> dict | None:
         "source": "qqmusic",
         "track_id": f"qqmusic:{song_mid}",
         "song_mid": song_mid,
-        "title": str(song.get("name") or song_mid).strip(),
+        "title": str(song.get("name") or song.get("songname") or song.get("title") or song_mid).strip(),
         "artist": _extract_qqmusic_artist_names(song),
         "album": album_name,
         "album_mid": album_mid,
@@ -4446,6 +4446,7 @@ async def _enqueue_qqmusic_song(
     quality: str | None = None,
     album_mid: str = "",
     duration_ms: int | None = None,
+    defer_stream: bool = False,
 ) -> tuple[int, bool]:
     """Enqueue a QQ Music song"""
     quality = _resolve_enqueue_quality("qqmusic", quality)
@@ -4461,10 +4462,12 @@ async def _enqueue_qqmusic_song(
         qqmusic.set_cookie(cookie)
 
         # Get music URL from QQ Music
-        url = await qqmusic.get_music_url_simple(song_mid, quality)
+        url = ""
+        if play_now or not defer_stream:
+            url = await qqmusic.get_music_url_simple(song_mid, quality)
         if play_request_generation is not None and not await _is_play_request_current(play_request_generation):
             raise HTTPException(status_code=409, detail="playback request was superseded by a newer command")
-        if not url:
+        if not url and (play_now or not defer_stream):
             raise HTTPException(status_code=404, detail="无法获取 QQ 音乐播放链接，可能需要 VIP 会员或该歌曲不可用")
         
         # Get song cover using album MID
@@ -5277,7 +5280,7 @@ async def _handle_chat_command(
                     selected_playlist = {"id": resolved_pl.item_id, "name": ""}
                 elif resolved_pl.platform == "qqmusic":
                     qq_tracks = await _enqueue_qq_playlist_by_id(resolved_pl.item_id, requested_by=invoker_name or "chat")
-                    await reply(f"已从 QQ 音乐歌单加入 {qq_tracks['added']} 首歌曲")
+                    await reply(_qq_playlist_import_notice(qq_tracks))
                     return
                 elif resolved_pl.platform == "youtube":
                     resolved_yt = await asyncio.to_thread(
@@ -5685,7 +5688,7 @@ async def _handle_chat_command(
                             return
                         if resolved_share.platform == "qqmusic":
                             qq_res = await _enqueue_qq_playlist_by_id(resolved_share.item_id, requested_by=invoker_name or "chat", play_first=play_now)
-                            await reply(f"已识别 QQ 音乐分享歌单，加入 {qq_res['added']} 首")
+                            await reply(_qq_playlist_import_notice(qq_res))
                             return
                         if resolved_share.platform == "youtube":
                             target_url = resolved_share.resolved_url
@@ -8436,38 +8439,73 @@ async def _enqueue_qq_playlist_by_id(playlist_id: str, *, requested_by: str = "w
         qqmusic.set_cookie(cookie)
     finally:
         session.close()
-    detail = await qqmusic.get_playlist_detail(playlist_id)
-    song_list = (detail or {}).get("songs") or (detail or {}).get("songlist") or []
-    added = 0
+    try:
+        detail = await qqmusic.get_song_list(playlist_id)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="QQ 音乐歌单获取失败，请稍后重试") from exc
+    if not isinstance(detail, dict) or detail.get("code") not in (0, "0"):
+        raise HTTPException(status_code=502, detail="QQ 音乐未返回歌单详情，请检查歌单是否可访问")
+    cdlist = detail.get("cdlist")
+    if isinstance(cdlist, list) and not cdlist:
+        raise HTTPException(status_code=404, detail="QQ 音乐歌单不存在或不可访问")
+    if not isinstance(cdlist, list) or not isinstance(cdlist[0], dict):
+        raise HTTPException(status_code=502, detail="QQ 音乐返回了无效的歌单详情")
+    playlist = cdlist[0]
+    song_list = playlist.get("songlist")
+    if not isinstance(song_list, list):
+        raise HTTPException(status_code=502, detail="QQ 音乐返回了无效的歌单曲目列表")
+    if not song_list:
+        raise HTTPException(status_code=404, detail="QQ 音乐歌单没有曲目")
+
+    added_ids: list[int] = []
+    failed = 0
     for song in song_list:
-        if not isinstance(song, dict):
+        track = _normalize_qqmusic_song(song) if isinstance(song, dict) else None
+        if track is None:
+            failed += 1
             continue
-        mid = str(song.get("mid") or song.get("songmid") or "").strip()
-        if not mid:
-            continue
-        title = str(song.get("name") or song.get("title") or mid)
-        singers = song.get("singer") or []
-        artist = ", ".join(str(a.get("name") or "") for a in singers if isinstance(a, dict) and a.get("name"))
-        album_obj = song.get("album") if isinstance(song.get("album"), dict) else {}
-        album_mid = str(album_obj.get("mid") or song.get("albummid") or "")
-        dur = song.get("interval")
-        duration_ms = int(dur) * 1000 if isinstance(dur, (int, float)) and dur > 0 else None
+        item_id, _ = await _enqueue_qqmusic_song(
+            song_mid=track["song_mid"],
+            title=track["title"],
+            artist=track["artist"],
+            play_now=False,
+            requested_by=requested_by,
+            album_mid=track["album_mid"],
+            duration_ms=track["duration_ms"],
+            defer_stream=True,
+        )
+        added_ids.append(item_id)
+    if not added_ids:
+        raise HTTPException(status_code=404, detail="QQ 音乐歌单中没有可加入的曲目")
+    if play_first:
         try:
-            await _enqueue_qqmusic_song(
-                song_mid=mid,
-                title=title,
-                artist=artist,
-                play_now=bool(play_first and added == 0),
-                requested_by=requested_by,
-                album_mid=album_mid,
-                duration_ms=duration_ms,
+            await _continue_auto_play(
+                None, repeat_finished=False, preferred_item_id=added_ids[0],
+                report_initial_error=True, requested_by=requested_by,
             )
-            added += 1
-        except Exception:
-            continue
-    if added and not play_first:
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                raise
+            # The import succeeded even if the requested first track cannot play.
+            playback_error = "歌单已入队，首曲未能立即播放"
+        except httpx.HTTPError:
+            playback_error = "歌单已入队，首曲暂时无法取流"
+        else:
+            playback_error = ""
+    else:
         await _auto_start_if_idle(requested_by=requested_by)
-    return {"ok": True, "added": added}
+        playback_error = ""
+    title = str(playlist.get("dissname") or playlist_id).strip()
+    return {"added": len(added_ids), "failed": failed, "title": title, "playback_error": playback_error}
+
+
+def _qq_playlist_import_notice(result: dict[str, Any]) -> str:
+    notice = f"已从 QQ 音乐歌单《{result['title']}》加入 {result['added']} 首歌曲"
+    if result["failed"]:
+        notice += f"，{result['failed']} 首无法加入"
+    if result["playback_error"]:
+        notice += f"。{result['playback_error']}"
+    return notice
 
 
 async def _enqueue_jellyfin_song(
@@ -8975,7 +9013,7 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
             payload.update({"enqueued": True, "added": added, "title": pl_name})
         elif resolved.platform == "qqmusic":
             res = await _enqueue_qq_playlist_by_id(resolved.item_id, requested_by="web_share", play_first=bool(req.play_now))
-            payload.update({"enqueued": True, "added": res["added"]})
+            payload.update(enqueued=True, **res)
         elif resolved.platform == "youtube":
             try:
                 resolved_yt = await asyncio.to_thread(
