@@ -54,8 +54,8 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 </p>
 
 <p>
-  <b>v1.4.0 Released</b> (<a href="docs/releases/v1.4.0.md">Release Notes</a>) ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, universal sources, and bilingual UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
+  <b>v1.4.1 Released</b> (<a href="docs/releases/v1.4.1.md">Release Notes</a>) ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated aggregated multi-source search, playlists, universal sources, and 7-locale UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
 </p>
 
 </div>
@@ -161,7 +161,7 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 | **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
 | **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
 
-> Release history: [CHANGELOG.md](CHANGELOG.md) · [v1.4.0 Voice Behavior, Jellyfin/Kugou/Spotify, Web Commands, Discord Upgrade & FX Presets](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS Template Fixes](docs/releases/v1.3.1.md) · [v1.3.0 Universal Sources, EN/ZH i18n, Discord & ARM64](docs/releases/v1.3.0.md) · [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
+> Release history: [CHANGELOG.md](CHANGELOG.md) · [v1.4.1 7-Locale i18n, Aggregated Search, Web Power Suite & Settings Toggles](docs/releases/v1.4.1.md) · [v1.4.0 Voice Behavior, Jellyfin/Kugou/Spotify, Web Commands, Discord Upgrade & FX Presets](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS Template Fixes](docs/releases/v1.3.1.md) · [v1.3.0 Universal Sources, EN/ZH i18n, Discord & ARM64](docs/releases/v1.3.0.md) · [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
 
 ## Comparison
 
@@ -492,8 +492,8 @@ Compose runs 3 services by default:
 # Docker Hub (default latest)
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# Pin a release tag, for example v1.4.0
-TSBOT_IMAGE_TAG=v1.4.0 docker compose -f docker-compose.prebuilt.yml up -d
+# Pin a release tag, for example v1.4.1
+TSBOT_IMAGE_TAG=v1.4.1 docker compose -f docker-compose.prebuilt.yml up -d
 
 # Switch to GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \

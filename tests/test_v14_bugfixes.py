@@ -1383,7 +1383,8 @@ class DeploymentAndWorkflowFilesTests(unittest.TestCase):
         self.assertIn("/app/data/.cookie_key", appstores_readme)
 
         casaos_compose = (ROOT / "deploy" / "appstores" / "casaos" / "tsbot" / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertIn("TSBot v1.4.0", casaos_compose)
+        self.assertIn("TSBot v1.4.1", casaos_compose)
+        self.assertNotIn("TSBot v1.4.0", casaos_compose)
         self.assertNotIn("TSBot v1.3.1", casaos_compose)
         self.assertNotIn("TSBot v1.3.0", casaos_compose)
 

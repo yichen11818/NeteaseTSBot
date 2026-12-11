@@ -2,20 +2,22 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
-## [Unreleased]
+## [v1.4.1](docs/releases/v1.4.1.md) - 2026-12-12
 
-- **7 语种国际化（i18n）升级**：前端从双语扩展至 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Русский** 7 套完整语言包，顶栏/登录页/全屏播放页升级为多语言下拉选择器（`LocaleSwitcher`），多语种 `bi()` 短语引擎自动屏蔽非中文环境中文回退；新增 `backend.bot_locale` 配置
+- **全平台「聚合搜索」与搜索列表布局重构**：当已启用 ≥ 2 个可搜索音源时，搜索页首位展示 **聚合搜索**，一次搜索并行检索所有已启用音源（网易云 / QQ 音乐 / 酷狗 / Jellyfin / B 站 / yt-dlp / 本地音频），支持轮询混排、彩色来源徽章、按平台数量筛选胶囊与一键播控/收藏；搜索列表重构为固定比例自适应行布局，彻底解决长标题截断与右侧留白问题
+- **7 语种国际化（i18n）升级**：前端从双语扩展至 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Русский** 7 套完整语言包，主界面顶栏与登录页升级为多语言下拉选择器（`LocaleSwitcher`），全屏播放页精简顶栏移除语言按钮，多语种 `bi()` 短语引擎自动屏蔽非中文环境中文回退；新增 `backend.bot_locale` 配置
 - **开屏动画 & 全屏播放页上滑动效**：新增主题自适应开屏动画（`SplashOverlay`，按会话展示、支持点击跳过与 `prefers-reduced-motion`）与点开全屏播放页时的自底向上滑入/滑回动效（`player-sheet`，底栏与主界面同步景深缩放），移动端底栏支持上滑展开全屏播放页、左右滑动切歌
 - **Web 控制台效率与互动升级**：
   - **全局快捷键 + `Ctrl+K` 命令面板**：支持 `Ctrl+K` 跨页面即搜即播/切预设/切 16 套主题/快速导航，`Space`/`N`/`M`/`Shift+↑↓`/`L`/`Q`/`?` 快捷键与 `?` 帮助弹窗
   - **SSE 实时推送（`GET /events`）**：多端控制台毫秒级同步播放状态、队列、音效与配置变更（Nginx 独立无缓冲路由，断线自动回退轮询）
   - **右侧「快捷队列抽屉」、队列去重/打乱/总时长与睡眠定时器**：支持任意页面呼出毛玻璃队列抽屉，队列新增一键去重（`POST /queue/deduplicate`）、打乱顺序（`POST /queue/shuffle-order`）与剩余总时长，底栏新增睡眠定时器（`15/30/45/60/90` 分钟、自定义或「播完当前曲目后停止」）
-  - **开黑群听歌统计看板、歌词 `±0.5s` 偏移微调、缓存运行面板与 PWA**：历史页新增「听歌统计」看板（`GET /history/stats`：最常播 Top 10、点歌达人榜、音源分布、24 小时活跃图）；全屏歌词页支持按曲目记忆的 `±0.5s` 时间偏移微调；设置页新增「缓存与运行状态」面板（`GET /admin/cache` + 一键清理保护播放中文件）；支持 PWA 添加到主屏幕（`manifest.webmanifest` + 不缓存 API/SSE 的极简 `sw.js`）
+  - **开黑群听歌统计看板、合并式歌词偏移浮层、缓存运行面板与 PWA**：历史页新增「听歌统计」看板（`GET /history/stats`：最常播 Top 10、点歌达人榜、音源分布、24 小时活跃图）；全屏歌词页将时间偏移合并为单枚紧凑按钮移至播控栏「输出音效」旁并支持 `±0.5s` / `-15s ~ +15s` 滑块调节与按曲目记忆；设置页新增「缓存与运行状态」面板（`GET /admin/cache` + 一键清理保护播放中文件）并补齐在线 Demo 全部设置分组；支持 PWA 添加到主屏幕（`manifest.webmanifest` + 不缓存 API/SSE 的极简 `sw.js`）
 - **Web 设置开关全面补齐**：
   - **TeamSpeak 机器人头像开关与动态专辑封面头像**：新增 `voice.ts3_avatar_enabled`（可一键停用上传而不删除已传静态图）与可选 `voice.ts3_dynamic_cover_avatar`（切歌自动下载校验封面并经 `VoiceService.SetAvatar` 更新为 TS 机器人头像，2s 节流 + MD5 去重，停播恢复静态头像）
   - **TS6 在线等级系统接入 Web 高级设置**：将全部 10 项 `backend.levels_*` 参数纳入「高级设置 → TS6 等级系统」，支持密钥加密存储、阈值 JSON 校验与保存应用后热启停（免重启后端）
   - **频道播报、简介同步与 Discord 行为开关**：新增 `backend.chat_announce_enabled`（频道自动文字播报）、`backend.ts_description_sync_enabled`（TS 客户端简介自动同步）、`voice.discord_auto_join_enabled`（Discord 点歌自动跟进语音频道）与 `voice.discord_voice_status_enabled`（Discord 语音频道状态栏同步）
   - **全部音乐源独立总开关与搜索页联动**：补齐 `netease_enabled`、`qqmusic_enabled`、`bilibili_enabled`、`ytdlp_enabled`、`direct_url_enabled`、`local_music_enabled` 并透出到 `/features`，关闭后后端接口返回 403、搜索页与通用音源面板自动隐藏对应标签并切换至首个可用音源
+- **社区 PR 修复**：合并 [PR #45](https://github.com/yichen11818/NeteaseTSBot/pull/45)（网易云 v1 取流默认采用桌面端 User-Agent，感谢 [@nitonitori](https://github.com/nitonitori)）与 [PR #46](https://github.com/yichen11818/NeteaseTSBot/pull/46)（Rust `voice-service` 忽略机器人自身发出的 TeamSpeak 聊天回显并加固断连态转发，感谢 [@nitonitori](https://github.com/nitonitori)）
 
 ## [v1.4.0](docs/releases/v1.4.0.md) - 2026-12-10
 

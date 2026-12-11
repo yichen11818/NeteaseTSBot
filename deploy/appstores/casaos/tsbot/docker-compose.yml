@@ -1,7 +1,7 @@
 name: tsbot
 services:
   web:
-    image: yumi118/neteasetsbot-web:v1.4.0
+    image: yumi118/neteasetsbot-web:v1.4.1
     container_name: tsbot-web
     restart: unless-stopped
     depends_on:
@@ -22,7 +22,7 @@ services:
             zh_CN: TSBot Web 控制台访问端口
 
   backend:
-    image: yumi118/neteasetsbot-backend:v1.4.0
+    image: yumi118/neteasetsbot-backend:v1.4.1
     container_name: tsbot-backend
     restart: unless-stopped
     depends_on:
@@ -106,7 +106,7 @@ services:
             zh_CN: 本地音频库目录（只读挂载，支持同名 .lrc 歌词）
 
   voice-service:
-    image: yumi118/neteasetsbot-voice-service:v1.4.0
+    image: yumi118/neteasetsbot-voice-service:v1.4.1
     container_name: tsbot-voice
     restart: unless-stopped
     networks:
@@ -148,11 +148,11 @@ x-casaos:
   index: /
   port_map: "8080"
   scheme: http
-  version: "1.4.0"
-  update_at: "2026-12-10"
+  version: "1.4.1"
+  update_at: "2026-12-12"
   release_notes:
-    en_US: TSBot v1.4.0 with voice ducking, empty-channel auto-pause, saved queues, Jellyfin & Kugou & Spotify bridge, drag-and-drop uploads, Web-configurable chat commands, Discord Slash Commands & interactive Embed player, Loudnorm, YouTube SponsorBlock, and 7 one-click FX presets.
-    zh_CN: TSBot v1.4.0：新增人声闪避、频道无人自动暂停、队列清单、Jellyfin/酷狗/Spotify 桥接、拖拽上传、Web 可视化聊天指令配置、Discord 原生斜杠指令与交互式 Embed 卡片、Loudnorm 响度均衡、YouTube SponsorBlock 与 7 档一键音效预设。
+    en_US: TSBot v1.4.1 with 7-locale i18n, parallel aggregated multi-source search, Ctrl+K command palette, SSE live sync, slide-over queue drawer, sleep timer, history insights, merged lyric offset popover, PWA, dynamic TS3 cover avatar & full Web source/behavior toggles.
+    zh_CN: TSBot v1.4.1：新增 7 语种国际化、全平台并行聚合搜索、开屏与播放页上滑动效、Ctrl+K 命令面板、SSE 实时同步、快捷队列抽屉、睡眠定时、听歌统计看板、合并式歌词偏移浮层、PWA、TS3 动态封面头像与全套 Web 设置开关。
   architectures:
     - amd64
     - arm64
@@ -186,11 +186,11 @@ x-casaos:
       en_US: |
         A random TSBOT_COOKIE_KEY is automatically generated and saved in /DATA/AppData/tsbot/data/.cookie_key on first start if left empty.
         After startup, check /DATA/AppData/tsbot/logs/initial-admin-password.txt for the one-time admin password, log in, and configure your TeamSpeak server under Settings.
-        To use Discord (DAVE E2EE) instead of TeamSpeak, swap the voice-service image to yumi118/neteasetsbot-discord-voice:v1.4.0.
+        To use Discord (DAVE E2EE) instead of TeamSpeak, swap the voice-service image to yumi118/neteasetsbot-discord-voice:v1.4.1.
       zh_CN: |
         首次启动时若 TSBOT_COOKIE_KEY 留空，将自动生成随机密钥并持久化保存在 /DATA/AppData/tsbot/data/.cookie_key。
         启动后请查看 /DATA/AppData/tsbot/logs/initial-admin-password.txt 获取一次性管理员初始密码，登录改密后在系统设置中填入 TeamSpeak 连接信息。
-        如需改用 Discord 语音驱动（支持 DAVE E2EE），将 voice-service 镜像替换为 yumi118/neteasetsbot-discord-voice:v1.4.0 即可。
+        如需改用 Discord 语音驱动（支持 DAVE E2EE），将 voice-service 镜像替换为 yumi118/neteasetsbot-discord-voice:v1.4.1 即可。
   website: https://yichen11818.github.io/NeteaseTSBot/
   repo: https://github.com/yichen11818/NeteaseTSBot
   support: https://github.com/yichen11818/NeteaseTSBot/issues

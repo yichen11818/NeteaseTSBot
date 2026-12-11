@@ -54,8 +54,8 @@
 </p>
 
 <p>
-  <b>v1.4.0 已发布</b>（<a href="docs/releases/v1.4.0.md">完整更新说明</a>） ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验 Demo →</a></b>（无需安装，内置模拟歌单与双语时间轴歌词，不播放真实音频 · <a href="docs/DEMO.md">演示部署说明</a>）
+  <b>v1.4.1 已发布</b>（<a href="docs/releases/v1.4.1.md">完整更新说明</a>） ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验 Demo →</a></b>（无需安装，内置多源聚合搜索、模拟歌单与 7 语种界面，不播放真实音频 · <a href="docs/DEMO.md">演示部署说明</a>）
 </p>
 
 </div>
@@ -161,7 +161,7 @@
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
 
-> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.4.0 语音行为、Jellyfin/酷狗/Spotify、Web 指令自定义、Discord 深度升级与一键预设](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS 模板修复](docs/releases/v1.3.1.md) · [v1.3.0 通用音源、中英双语、Discord 驱动与 ARM64](docs/releases/v1.3.0.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.4.1 7 语种 i18n、全平台聚合搜索、Web 效率套件与设置开关补齐](docs/releases/v1.4.1.md) · [v1.4.0 语音行为、Jellyfin/酷狗/Spotify、Web 指令自定义、Discord 深度升级与一键预设](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS 模板修复](docs/releases/v1.3.1.md) · [v1.3.0 通用音源、中英双语、Discord 驱动与 ARM64](docs/releases/v1.3.0.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
 
 ## 对比传统方案
 
@@ -521,8 +521,8 @@ Compose 默认启动 3 个服务：
 # Docker Hub（默认 latest）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 固定版本，例如 v1.4.0
-TSBOT_IMAGE_TAG=v1.4.0 docker compose -f docker-compose.prebuilt.yml up -d
+# 固定版本，例如 v1.4.1
+TSBOT_IMAGE_TAG=v1.4.1 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 切换到 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
