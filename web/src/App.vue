@@ -272,13 +272,13 @@ function toggleSidebar() {
               <ServerSelector :servers="servers" :selected="selectedServer" />
               <button
                 type="button"
-                class="theme-toolbar-btn hidden sm:inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50/80 px-2.5 py-1.5 text-xs text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                class="tsbot-cmd-trigger theme-toolbar-btn hidden sm:inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors"
                 :title="t('nav.commandPalette')"
                 @click="commandPaletteOpen = true"
               >
                 <Search :size="14" />
                 <span class="hidden lg:inline">{{ bi('快捷搜歌 / 命令...', 'Quick search / commands...') }}</span>
-                <kbd class="rounded border border-gray-300/80 bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-gray-500">Ctrl K</kbd>
+                <kbd class="tsbot-cmd-kbd rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl K</kbd>
               </button>
             </div>
 
@@ -396,6 +396,23 @@ function toggleSidebar() {
 </template>
 
 <style scoped>
+.tsbot-cmd-trigger {
+  background: var(--t-subtle, #eef1f6);
+  border: 1px solid var(--t-border, #e1e6ef);
+  color: var(--t-muted, #526071);
+}
+
+.tsbot-cmd-trigger:hover {
+  color: var(--t-text, #111827);
+  border-color: var(--t-accentLine, #c2d8fe);
+}
+
+.tsbot-cmd-kbd {
+  background: var(--t-panel, #ffffff);
+  border: 1px solid var(--t-border, #e1e6ef);
+  color: var(--t-muted, #526071);
+}
+
 /* Fullscreen Now-Playing sheet rising smoothly up from the bottom player bar */
 .player-sheet-enter-active {
   transition:
