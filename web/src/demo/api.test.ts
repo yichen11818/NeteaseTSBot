@@ -212,4 +212,97 @@ describe('offline demo behavior', () => {
       enqueued: false,
     })
   })
+
+  it('exposes all new runtime settings and reflects live source toggles in /features', () => {
+    const initial = get('/admin/settings')
+    const byKey = new Map<string, any>(initial.fields.map((f: any) => [f.key, f]))
+
+    const expectedMeta: Array<[string, string, string, unknown]> = [
+      ['voice.ts3_avatar_enabled', 'teamspeak', 'boolean', true],
+      ['voice.ts3_dynamic_cover_avatar', 'teamspeak', 'boolean', false],
+      ['backend.ts_description_sync_enabled', 'teamspeak', 'boolean', true],
+      ['backend.chat_announce_enabled', 'voice_behavior', 'boolean', true],
+      ['voice.discord_auto_join_enabled', 'discord', 'boolean', true],
+      ['voice.discord_voice_status_enabled', 'discord', 'boolean', true],
+      ['backend.netease_enabled', 'music_netease', 'boolean', true],
+      ['backend.qqmusic_enabled', 'music_qqmusic', 'boolean', true],
+      ['backend.bilibili_enabled', 'music', 'boolean', true],
+      ['backend.ytdlp_enabled', 'music_universal', 'boolean', true],
+      ['backend.direct_url_enabled', 'music_universal', 'boolean', true],
+      ['backend.local_music_enabled', 'music_universal', 'boolean', true],
+      ['backend.levels_enabled', 'levels', 'boolean', false],
+      ['backend.levels_webquery_url', 'levels', 'url', 'http://127.0.0.1:10080'],
+      ['backend.levels_api_key', 'levels', 'secret', ''],
+      ['backend.levels_server_id', 'levels', 'integer', 1],
+      ['backend.levels_poll_seconds', 'levels', 'integer', 60],
+      ['backend.levels_db', 'levels', 'string', './data/levels.db'],
+      ['backend.levels_thresholds', 'levels', 'multiline', '{}'],
+      ['backend.levels_protected_groups', 'levels', 'string', '6'],
+      ['backend.levels_excluded_uids', 'levels', 'string', ''],
+      ['backend.levels_afk_channels', 'levels', 'string', ''],
+    ]
+
+    for (const [key, group, type, value] of expectedMeta) {
+      const field = byKey.get(key)
+      expect(field, `missing demo setting ${key}`).toBeDefined()
+      expect(field.group, `wrong group for ${key}`).toBe(group)
+      expect(field.type, `wrong type for ${key}`).toBe(type)
+      expect(field.value, `wrong default value for ${key}`).toBe(value)
+      expect(field.label, `missing label for ${key}`).toBeTruthy()
+    }
+    expect(byKey.get('backend.levels_api_key').sensitive).toBe(true)
+    expect(byKey.get('backend.levels_api_key').configured).toBe(false)
+
+    // Non-empty secret values are rejected, while empty values from form drafts are allowed.
+    expect(() =>
+      send('/admin/settings', { values: { 'backend.levels_api_key': 'top-secret' }, apply: true }, 'PUT'),
+    ).toThrow('凭据')
+
+    expect(get('/features')).toMatchObject({
+      netease_enabled: true,
+      qqmusic_enabled: true,
+      bilibili_enabled: true,
+      kugou_enabled: true,
+      jellyfin_enabled: false,
+      ytdlp_enabled: true,
+      direct_url_enabled: true,
+      local_music_enabled: true,
+      upload_media_enabled: false,
+      spotify_bridge_enabled: true,
+    })
+
+    send(
+      '/admin/settings',
+      {
+        values: {
+          'backend.netease_enabled': false,
+          'backend.bilibili_enabled': false,
+          'backend.ytdlp_enabled': false,
+          'backend.direct_url_enabled': false,
+          'backend.local_music_enabled': false,
+          'backend.spotify_bridge_enabled': false,
+          'backend.levels_api_key': '',
+        },
+        apply: true,
+      },
+      'PUT',
+    )
+
+    expect(get('/features')).toMatchObject({
+      netease_enabled: false,
+      qqmusic_enabled: true,
+      bilibili_enabled: false,
+      ytdlp_enabled: false,
+      direct_url_enabled: false,
+      local_music_enabled: false,
+      spotify_bridge_enabled: false,
+    })
+    expect(get('/config/public').features.netease_enabled).toBe(false)
+    expect(
+      send('/resolve/share', {
+        text: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT',
+        enqueue: true,
+      }),
+    ).toEqual({ matched: false })
+  })
 })

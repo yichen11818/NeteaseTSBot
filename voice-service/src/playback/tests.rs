@@ -17,6 +17,7 @@ fn service() -> VoiceServiceImpl {
         ts3_audio_tx: mpsc::channel(1).0,
         ts3_notice_tx: mpsc::channel(1).0,
         ts3_cmd_tx: mpsc::channel(1).0,
+        ts3_avatar_tx: watch::channel(crate::AvatarUpdate::Initial).0,
         events_tx: broadcast::channel(16).0,
         persist_tx: mpsc::channel(4).0,
     }

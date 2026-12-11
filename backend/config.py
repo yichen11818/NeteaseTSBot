@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     web_log_level: str = "INFO"
     voice_description_title: str = "Yumi TSBot"
     voice_description_intro: str = "TeamSpeak 音乐机器人\\n支持网易云 / QQ 音乐 / B站"
+    ts_description_sync_enabled: bool = True
+    ts3_avatar_enabled: bool = True
+    ts3_dynamic_cover_avatar: bool = False
+    chat_announce_enabled: bool = True
+    netease_enabled: bool = True
+    qqmusic_enabled: bool = True
+    bilibili_enabled: bool = True
+    ytdlp_enabled: bool = True
+    direct_url_enabled: bool = True
+    local_music_enabled: bool = True
     bilibili_max_duration_minutes: int = 180
     bilibili_audio_cache_ttl_hours: int = 72
     bilibili_audio_cache_max_mb: int = 2048

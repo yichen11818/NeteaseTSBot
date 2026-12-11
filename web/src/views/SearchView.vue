@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { artworkUrl } from '../utils/artwork'
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { apiGet, apiPost } from '../api'
 import { 
@@ -27,7 +27,16 @@ import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
 import ExtendedSourcesPanel from '../components/ExtendedSourcesPanel.vue'
-import { looksLikeShareText } from '../utils/shareDetect'
+import { detectSharePlatform, isSharePlatformEnabled, type ShareSourceFlags } from '../utils/shareDetect'
+import {
+  DEFAULT_SOURCE_FEATURES,
+  getEnabledSearchPlatforms,
+  hasAnyUniversalSource,
+  parseSourceFeatures,
+  resolveSelectedPlatform,
+  type SearchPlatformId,
+  type SourceFeatureFlags,
+} from '../utils/sourceFeatures'
 import { useI18n } from '../i18n'
 import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { buildNeteaseQueuePayload } from '../utils/queue'
@@ -46,26 +55,63 @@ const showSuggestions = ref(false)
 const isSearchFocused = ref(false)
 const defaultKeyword = ref('')
 const { t, bi } = useI18n()
-const selectedPlatform = ref<'netease' | 'qqmusic' | 'kugou' | 'jellyfin' | 'bilibili' | 'ytdlp' | 'url' | 'local' | 'upload'>('netease')
-const kugouEnabled = ref(true)
-const jellyfinEnabled = ref(false)
-const uploadMediaEnabled = ref(false)
+const selectedPlatform = ref<SearchPlatformId>('netease')
+const sourceFeatures = ref<SourceFeatureFlags>({ ...DEFAULT_SOURCE_FEATURES })
+const neteaseEnabled = computed(() => sourceFeatures.value.netease_enabled)
+const qqmusicEnabled = computed(() => sourceFeatures.value.qqmusic_enabled)
+const bilibiliEnabled = computed(() => sourceFeatures.value.bilibili_enabled)
+const kugouEnabled = computed(() => sourceFeatures.value.kugou_enabled)
+const jellyfinEnabled = computed(() => sourceFeatures.value.jellyfin_enabled)
+const ytdlpEnabled = computed(() => sourceFeatures.value.ytdlp_enabled)
+const directUrlEnabled = computed(() => sourceFeatures.value.direct_url_enabled)
+const localMusicEnabled = computed(() => sourceFeatures.value.local_music_enabled)
+const uploadMediaEnabled = computed(() => sourceFeatures.value.upload_media_enabled)
+const spotifyBridgeEnabled = computed(() => sourceFeatures.value.spotify_bridge_enabled)
+const enabledPlatforms = computed(() => getEnabledSearchPlatforms(sourceFeatures.value))
+const hasEnabledPlatforms = computed(() => enabledPlatforms.value.length > 0)
+const hasUniversalSource = computed(() => hasAnyUniversalSource(sourceFeatures.value))
+const shareSourceFlags = computed<ShareSourceFlags>(() => ({
+  neteaseEnabled: neteaseEnabled.value,
+  qqmusicEnabled: qqmusicEnabled.value,
+  bilibiliEnabled: bilibiliEnabled.value,
+  kugouEnabled: kugouEnabled.value,
+  ytdlpEnabled: ytdlpEnabled.value,
+  spotifyBridgeEnabled: spotifyBridgeEnabled.value,
+}))
+const detectedSharePlatform = computed(() => detectSharePlatform(keywords.value))
+const canResolveShareText = computed(() =>
+  isSharePlatformEnabled(detectedSharePlatform.value, shareSourceFlags.value),
+)
+const isDetectedShareDisabled = computed(() =>
+  detectedSharePlatform.value !== null && !canResolveShareText.value,
+)
 const uploadMediaMaxMb = ref(200)
 const qqMusicConfigured = ref(false)
 const isUniversalPlatform = () => selectedPlatform.value === 'ytdlp' || selectedPlatform.value === 'url' || selectedPlatform.value === 'local'
 const isExtendedPlatform = () => selectedPlatform.value === 'kugou' || selectedPlatform.value === 'jellyfin' || selectedPlatform.value === 'upload'
 
+function syncSelectedPlatform() {
+  const next = resolveSelectedPlatform(selectedPlatform.value, sourceFeatures.value)
+  if (next && next !== selectedPlatform.value) {
+    selectedPlatform.value = next
+    songs.value = []
+    error.value = ''
+    suggestions.value = []
+    showSuggestions.value = false
+  }
+}
+
 async function loadFeatureFlags() {
   try {
     const res = await apiGet<any>('/features')
-    kugouEnabled.value = res?.kugou_enabled !== false
-    jellyfinEnabled.value = Boolean(res?.jellyfin_enabled)
-    uploadMediaEnabled.value = Boolean(res?.upload_media_enabled)
+    sourceFeatures.value = parseSourceFeatures(res)
     qqMusicConfigured.value = Boolean(res?.qqmusic_configured)
     const maxMb = Number(res?.upload_media_max_mb)
     if (Number.isFinite(maxMb) && maxMb > 0) uploadMediaMaxMb.value = maxMb
   } catch {
     // Keep defaults on error
+  } finally {
+    syncSelectedPlatform()
   }
 }
 function onUniversalStatus(msg: string) {
@@ -140,7 +186,7 @@ function clearSearchHistory() {
 }
 
 async function search(isLoadMore = false) {
-  if (!keywords.value.trim()) return
+  if (!hasEnabledPlatforms.value || !keywords.value.trim()) return
   
   if (!isLoadMore) {
     loading.value = true
@@ -159,7 +205,7 @@ async function search(isLoadMore = false) {
   showSuggestions.value = false
 
   // App share copy / short link auto-resolution
-  if (!isLoadMore && looksLikeShareText(keywords.value)) {
+  if (!isLoadMore && canResolveShareText.value) {
     try {
       const resolved = await apiPost<any>('/resolve/share', {
         text: keywords.value.trim(),
@@ -794,15 +840,15 @@ function handleBlur() {
 }
 
 // 页面加载时初始化
-import { onMounted } from 'vue'
-
-onMounted(() => {
-  void loadFeatureFlags()
-  loadHotSearches()
-  loadDefaultKeyword()
+onMounted(async () => {
   refreshFavoriteSongIds()
   loadSearchHistory()
-  if (DEMO_MODE) {
+  await loadFeatureFlags()
+  if (neteaseEnabled.value) {
+    void loadHotSearches()
+    void loadDefaultKeyword()
+  }
+  if (DEMO_MODE && hasEnabledPlatforms.value && !isUniversalPlatform() && !isExtendedPlatform()) {
     keywords.value = 'TSBot'
     void search()
   }
@@ -819,11 +865,12 @@ onMounted(() => {
       </h1>
       
       <!-- Platform selector -->
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div v-if="hasEnabledPlatforms" class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm font-medium text-gray-700">{{ t('search.platformLabel') }}</span>
           <div class="flex flex-wrap bg-gray-100 rounded-lg p-1 gap-0.5">
             <button
+              v-if="neteaseEnabled"
               @click="selectedPlatform = 'netease'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -835,6 +882,7 @@ onMounted(() => {
               {{ t('source.netease') }}
             </button>
             <button
+              v-if="qqmusicEnabled"
               @click="selectedPlatform = 'qqmusic'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -870,6 +918,7 @@ onMounted(() => {
               {{ t('source.jellyfin') }}
             </button>
             <button
+              v-if="bilibiliEnabled"
               @click="selectedPlatform = 'bilibili'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -881,6 +930,7 @@ onMounted(() => {
               {{ t('source.bilibili') }}
             </button>
             <button
+              v-if="ytdlpEnabled"
               @click="selectedPlatform = 'ytdlp'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -892,6 +942,7 @@ onMounted(() => {
               {{ t('source.ytdlp') }}
             </button>
             <button
+              v-if="directUrlEnabled"
               @click="selectedPlatform = 'url'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -903,6 +954,7 @@ onMounted(() => {
               {{ t('source.url') }}
             </button>
             <button
+              v-if="localMusicEnabled"
               @click="selectedPlatform = 'local'"
               :class="[
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
@@ -962,7 +1014,7 @@ onMounted(() => {
       </div>
       
       <!-- Search bar -->
-      <div v-if="!isUniversalPlatform() && !isExtendedPlatform()" class="relative max-w-2xl">
+      <div v-if="hasEnabledPlatforms && !isUniversalPlatform() && !isExtendedPlatform()" class="relative max-w-2xl">
         <div class="relative group">
           <Search :size="20" class="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" />
           <input
@@ -982,11 +1034,17 @@ onMounted(() => {
             class="absolute right-2 top-1/2 transform -translate-y-1/2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
           >
             <Loader2 v-if="loading" :size="16" class="animate-spin" />
-            <span v-else>{{ looksLikeShareText(keywords) ? bi('识别点歌', 'Resolve') : t('search.button') }}</span>
+            <span v-else>{{ canResolveShareText ? bi('识别点歌', 'Resolve') : t('search.button') }}</span>
           </button>
         </div>
-        <p v-if="looksLikeShareText(keywords)" class="mt-1.5 text-xs text-blue-600">
+        <p v-if="canResolveShareText" class="mt-1.5 text-xs text-blue-600">
           {{ bi('已检测到 App 分享文案或短链，回车 / 点击按钮将自动解析歌曲或歌单并点播', 'Detected share copy or short link — press Enter or click Resolve to queue automatically') }}
+        </p>
+        <p v-else-if="isDetectedShareDisabled" class="mt-1.5 text-xs text-amber-600">
+          {{ detectedSharePlatform === 'spotify'
+            ? bi('已检测到 Spotify 链接，但 Spotify 链接桥接已在设置中停用', 'Detected a Spotify link, but Spotify Link Bridge is disabled in Settings')
+            : bi('已检测到分享链接，但对应音源已在设置中停用', 'Detected a share link, but its music source is disabled in Settings')
+          }}
         </p>
         
         <!-- Search suggestions and history -->
@@ -1036,13 +1094,34 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- All sources disabled empty state -->
+    <div v-if="!hasEnabledPlatforms" class="flex-1 overflow-y-auto px-4 md:px-6 py-12 pb-24 flex items-center justify-center">
+      <EmptyState
+        :icon="Settings"
+        :title="bi('当前未启用任何音源', 'No Music Sources Enabled')"
+        :description="bi('所有音乐平台与通用音源均已在设置中停用，请前往「设置」至少启用一个音源。', 'All music platforms and universal sources are currently disabled. Enable at least one source in Settings.')"
+      >
+        <RouterLink
+          to="/settings"
+          class="btn-primary inline-flex items-center gap-2"
+        >
+          <Settings :size="16" />
+          {{ bi('前往设置', 'Open Settings') }}
+        </RouterLink>
+      </EmptyState>
+    </div>
+
     <!-- Universal Source Content (yt-dlp / Direct URL / Local Library) -->
-    <div v-if="selectedPlatform === 'ytdlp' || selectedPlatform === 'url' || selectedPlatform === 'local'" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
+    <div v-else-if="hasUniversalSource && (selectedPlatform === 'ytdlp' || selectedPlatform === 'url' || selectedPlatform === 'local')" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
       <div v-if="status" class="mx-6 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
         {{ status }}
       </div>
       <UniversalSourcePanel
         :mode="selectedPlatform"
+        :ytdlp-enabled="ytdlpEnabled"
+        :direct-url-enabled="directUrlEnabled"
+        :local-music-enabled="localMusicEnabled"
+        @update:mode="selectedPlatform = $event"
         @status="onUniversalStatus"
         @error="onUniversalError"
       />

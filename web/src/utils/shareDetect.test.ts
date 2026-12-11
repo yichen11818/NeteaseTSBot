@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { looksLikeShareText } from './shareDetect'
+import { detectSharePlatform, isSharePlatformEnabled, looksLikeShareText } from './shareDetect'
 
 describe('looksLikeShareText', () => {
   it('recognizes Netease, QQ Music, Bilibili, Kugou and YouTube share copy', () => {
@@ -36,5 +36,32 @@ describe('looksLikeShareText', () => {
     expect(looksLikeShareText('')).toBe(false)
     expect(looksLikeShareText('周杰伦 晴天')).toBe(false)
     expect(looksLikeShareText('https://example.com/about')).toBe(false)
+  })
+
+  it('detects share platforms and respects disabled source / spotify bridge flags', () => {
+    expect(detectSharePlatform('https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT')).toBe('spotify')
+    expect(detectSharePlatform('https://music.163.com/#/song?id=186016')).toBe('netease')
+    expect(detectSharePlatform('https://c6.y.qq.com/base/fcgi-bin/u?__=xyz123')).toBe('qqmusic')
+    expect(detectSharePlatform('https://b23.tv/BV1xx411c7mD')).toBe('bilibili')
+    expect(detectSharePlatform('https://t1.kugou.com/song.html?id=abc')).toBe('kugou')
+    expect(detectSharePlatform('https://youtu.be/dQw4w9WgXcQ')).toBe('ytdlp')
+
+    expect(
+      looksLikeShareText('https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT', {
+        spotifyBridgeEnabled: false,
+      }),
+    ).toBe(false)
+    expect(
+      looksLikeShareText('https://music.163.com/#/song?id=186016', {
+        neteaseEnabled: false,
+      }),
+    ).toBe(false)
+    expect(
+      looksLikeShareText('https://youtu.be/dQw4w9WgXcQ', {
+        ytdlpEnabled: false,
+      }),
+    ).toBe(false)
+    expect(isSharePlatformEnabled('bilibili', { bilibiliEnabled: false })).toBe(false)
+    expect(isSharePlatformEnabled('bilibili', { neteaseEnabled: false })).toBe(true)
   })
 })

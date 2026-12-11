@@ -17,6 +17,7 @@ service VoiceService {
   rpc SendNotice(NoticeRequest) returns (CommandResponse);
 
   rpc SetClientDescription(SetClientDescriptionRequest) returns (CommandResponse);
+  rpc SetAvatar(SetAvatarRequest) returns (CommandResponse);
 
   rpc SetVolume(SetVolumeRequest) returns (CommandResponse);
   rpc GetStatus(Empty) returns (StatusResponse);
@@ -63,6 +64,11 @@ message NoticeRequest {
 
 message SetClientDescriptionRequest {
   string description = 1;
+}
+
+message SetAvatarRequest {
+  // Local file path to upload as the TeamSpeak avatar; empty restores configured static avatar.
+  string file_path = 1;
 }
 
 message StatusResponse {

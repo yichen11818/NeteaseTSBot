@@ -403,12 +403,22 @@ let savedQueues: SavedQueueDemo[] = [
 ]
 let nextSavedQueueId = 2
 
+const DEMO_SENSITIVE_KEYS = new Set(['backend.levels_api_key'])
+
 const initialSettings = (): Record<string, string | number | boolean> => ({
   'web.app_name': 'TSBot',
   'backend.voice_grpc_addr': 'voice-service:50051',
+  'backend.netease_enabled': true,
   'backend.netease_api_base': 'http://netease-api:3000/',
   'backend.netease_default_quality': 'auto',
+  'backend.qqmusic_enabled': true,
   'backend.qqmusic_default_quality': '320',
+  'backend.kugou_enabled': true,
+  'backend.jellyfin_enabled': false,
+  'backend.bilibili_enabled': true,
+  'backend.ytdlp_enabled': true,
+  'backend.direct_url_enabled': true,
+  'backend.local_music_enabled': true,
   'backend.local_music_dir': '/app/music',
   'backend.spotify_bridge_enabled': true,
   'backend.spotify_bridge_target': 'auto',
@@ -417,18 +427,34 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.ytdlp_max_duration_minutes': 180,
   'backend.ytdlp_max_playlist_items': 50,
   'voice.loudnorm_enabled': true,
+  'backend.chat_announce_enabled': true,
   'voice.driver': 'teamspeak',
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
   'voice.ts3_nickname': 'TSBot Demo',
   'voice.ts3_channel_id': '',
   'voice.ts3_channel_path': 'Music Lounge',
+  'voice.ts3_avatar_enabled': true,
+  'voice.ts3_dynamic_cover_avatar': false,
+  'backend.ts_description_sync_enabled': true,
   'voice.discord_guild_id': '',
   'voice.discord_voice_channel_id': '',
   'voice.discord_command_prefix': '!',
+  'voice.discord_auto_join_enabled': true,
+  'voice.discord_voice_status_enabled': true,
   'voice.discord_slash_commands_enabled': true,
   'voice.discord_embed_player_enabled': true,
   'voice.discord_auto_leave_seconds': 300,
+  'backend.levels_enabled': false,
+  'backend.levels_webquery_url': 'http://127.0.0.1:10080',
+  'backend.levels_api_key': '',
+  'backend.levels_server_id': 1,
+  'backend.levels_poll_seconds': 60,
+  'backend.levels_db': './data/levels.db',
+  'backend.levels_thresholds': '{}',
+  'backend.levels_protected_groups': '6',
+  'backend.levels_excluded_uids': '',
+  'backend.levels_afk_channels': '',
 })
 let settings: Record<string, string | number | boolean> = initialSettings()
 let applyPending = false
@@ -436,7 +462,15 @@ let applyPending = false
 const labels: Record<string, string> = {
   'web.app_name': '界面名称',
   'backend.voice_grpc_addr': 'Voice gRPC 地址',
+  'backend.netease_enabled': '启用网易云音乐音源',
   'backend.netease_api_base': '网易云 API 地址',
+  'backend.qqmusic_enabled': '启用 QQ 音乐音源',
+  'backend.kugou_enabled': '启用酷狗音乐音源',
+  'backend.jellyfin_enabled': '启用 Jellyfin 音乐库',
+  'backend.bilibili_enabled': '启用 B 站音源',
+  'backend.ytdlp_enabled': '启用 yt-dlp 音源',
+  'backend.direct_url_enabled': '启用直链 / 网络电台音源',
+  'backend.local_music_enabled': '启用本地音频库',
   'backend.local_music_dir': '本地音频目录',
   'backend.spotify_bridge_enabled': '启用 Spotify 链接桥接',
   'backend.spotify_bridge_target': 'Spotify 桥接目标音源',
@@ -445,20 +479,36 @@ const labels: Record<string, string> = {
   'backend.ytdlp_max_duration_minutes': 'yt-dlp 最大单曲时长（分钟）',
   'backend.ytdlp_max_playlist_items': 'yt-dlp 单次歌单导入上限',
   'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
+  'backend.chat_announce_enabled': '启用频道自动播报',
   'voice.driver': '语音驱动类型',
   'voice.ts3_host': 'TeamSpeak 服务器',
   'voice.ts3_port': 'TeamSpeak 端口',
   'voice.ts3_nickname': '机器人昵称',
   'voice.ts3_channel_id': '频道 ID',
   'voice.ts3_channel_path': '频道路径',
+  'voice.ts3_avatar_enabled': '启用机器人头像上传',
+  'voice.ts3_dynamic_cover_avatar': '动态同步专辑封面为头像',
+  'backend.ts_description_sync_enabled': '自动同步播放状态到简介',
   'voice.discord_guild_id': 'Discord 服务器 (Guild) ID',
   'voice.discord_voice_channel_id': 'Discord 默认语音频道 ID',
   'voice.discord_command_prefix': 'Discord 指令前缀',
+  'voice.discord_auto_join_enabled': '点歌时自动加入语音频道',
+  'voice.discord_voice_status_enabled': '在语音频道状态栏显示播放曲目',
   'voice.discord_slash_commands_enabled': '启用 Discord 原生斜杠指令 (/slash)',
   'voice.discord_embed_player_enabled': '启用 Discord 富文本播放器卡片',
   'voice.discord_auto_leave_seconds': 'Discord 空闲自动离场时长（秒）',
   'backend.netease_default_quality': '默认请求音质',
   'backend.qqmusic_default_quality': '默认请求音质',
+  'backend.levels_enabled': '启用 TS6 等级系统',
+  'backend.levels_webquery_url': 'WebQuery 服务地址',
+  'backend.levels_api_key': 'WebQuery API Key',
+  'backend.levels_server_id': '虚拟服务器 ID',
+  'backend.levels_poll_seconds': '轮询间隔（秒）',
+  'backend.levels_db': '等级数据库路径',
+  'backend.levels_thresholds': '等级阈值映射（JSON）',
+  'backend.levels_protected_groups': '受保护服务器组 ID',
+  'backend.levels_excluded_uids': '排除客户端 UID',
+  'backend.levels_afk_channels': '挂机频道 ID',
 }
 
 const qualityOptions: Record<string, string[]> = {
@@ -587,40 +637,70 @@ function advance(direction: number) {
   choose(queue[next]?.id ?? null)
 }
 
+function demoSettingGroup(key: string): string {
+  if (key.includes('netease_')) return 'music_netease'
+  if (key.includes('qqmusic_')) return 'music_qqmusic'
+  if (key.includes('kugou_')) return 'music_kugou'
+  if (key.includes('jellyfin_')) return 'music_jellyfin'
+  if (key.includes('bilibili_')) return 'music'
+  if (
+    key.includes('ytdlp_') ||
+    key.includes('local_music') ||
+    key.includes('direct_url') ||
+    key.includes('spotify_')
+  ) {
+    return 'music_universal'
+  }
+  if (key === 'voice.loudnorm_enabled' || key === 'backend.chat_announce_enabled') {
+    return 'voice_behavior'
+  }
+  if (key === 'backend.ts_description_sync_enabled') {
+    return 'teamspeak'
+  }
+  if (key.startsWith('backend.levels_')) {
+    return 'levels'
+  }
+  if (key === 'voice.driver' || key.startsWith('voice.discord_')) {
+    return 'discord'
+  }
+  if (key.startsWith('voice.')) {
+    return 'teamspeak'
+  }
+  if (key.startsWith('web.')) {
+    return 'web'
+  }
+  return 'backend'
+}
+
+function demoSettingType(key: string, value: string | number | boolean) {
+  if (DEMO_SENSITIVE_KEYS.has(key)) return 'secret'
+  if (key === 'backend.levels_thresholds') return 'multiline'
+  if (qualityOptions[key]) return 'select'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'number') return 'integer'
+  if (key.endsWith('_base') || key.endsWith('_url')) return 'url'
+  return 'string'
+}
+
+function demoSettingMinimum(key: string): number | null {
+  if (key.endsWith('_port') || key === 'backend.levels_server_id') return 1
+  if (key === 'backend.levels_poll_seconds') return 10
+  if (key === 'voice.discord_auto_leave_seconds') return 0
+  return null
+}
+
 function payload() {
   return {
     fields: Object.entries(settings).map(([key, value]) => ({
       key,
       value,
       label: labels[key],
-      group: key.includes('netease_')
-        ? 'music_netease'
-        : key.includes('qqmusic_')
-          ? 'music_qqmusic'
-          : key.includes('ytdlp_') || key.includes('local_music') || key.includes('direct_url') || key.includes('spotify_')
-            ? 'music_universal'
-            : key === 'voice.loudnorm_enabled'
-              ? 'voice_behavior'
-              : key === 'voice.driver' || key.startsWith('voice.discord_')
-                ? 'discord'
-                : key.startsWith('voice.')
-                  ? 'teamspeak'
-                  : key.startsWith('web.')
-                    ? 'web'
-                    : 'backend',
-      type: qualityOptions[key]
-        ? 'select'
-        : typeof value === 'boolean'
-          ? 'boolean'
-          : typeof value === 'number'
-            ? 'integer'
-            : key.endsWith('_base')
-              ? 'url'
-              : 'string',
-      sensitive: false,
-      configured: true,
+      group: demoSettingGroup(key),
+      type: demoSettingType(key, value),
+      sensitive: DEMO_SENSITIVE_KEYS.has(key),
+      configured: !DEMO_SENSITIVE_KEYS.has(key),
       restart: key.startsWith('voice.') ? 'voice' : 'none',
-      minimum: key.endsWith('_port') ? 1 : key === 'voice.discord_auto_leave_seconds' ? 0 : null,
+      minimum: demoSettingMinimum(key),
       maximum: key.endsWith('_port') ? 65535 : null,
       options: qualityOptions[key] ?? [],
       help:
@@ -697,8 +777,15 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     auto_resume_queue_on_startup: false,
     upload_media_enabled: false,
     upload_media_max_mb: 200,
-    jellyfin_enabled: false,
-    kugou_enabled: true,
+    netease_enabled: Boolean(settings['backend.netease_enabled']),
+    qqmusic_enabled: Boolean(settings['backend.qqmusic_enabled']),
+    bilibili_enabled: Boolean(settings['backend.bilibili_enabled']),
+    kugou_enabled: Boolean(settings['backend.kugou_enabled']),
+    jellyfin_enabled: Boolean(settings['backend.jellyfin_enabled']),
+    ytdlp_enabled: Boolean(settings['backend.ytdlp_enabled']),
+    direct_url_enabled: Boolean(settings['backend.direct_url_enabled']),
+    local_music_enabled: Boolean(settings['backend.local_music_enabled']),
+    spotify_bridge_enabled: Boolean(settings['backend.spotify_bridge_enabled']),
     qqmusic_auto_renew_enabled: true,
     qqmusic_configured: true,
   }
@@ -1128,10 +1215,20 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   } else if (route === '/admin/settings' && method === 'GET') result = payload()
   else if (route === '/admin/settings' && method === 'PUT') {
     const values = body.values || {}
-    if (Object.keys(values).some((key) => !Object.prototype.hasOwnProperty.call(settings, key))) {
-      throw new Error('演示模式不接收密码或平台凭据')
+    for (const [key, val] of Object.entries(values)) {
+      if (!Object.prototype.hasOwnProperty.call(settings, key)) {
+        throw new Error('演示模式不接收密码或平台凭据')
+      }
+      if (DEMO_SENSITIVE_KEYS.has(key) && val !== '' && val !== null && val !== undefined) {
+        throw new Error('演示模式不接收密码或平台凭据')
+      }
     }
-    settings = { ...settings, ...values }
+    const nextSettings = { ...settings }
+    for (const [key, val] of Object.entries(values)) {
+      if (DEMO_SENSITIVE_KEYS.has(key)) continue
+      nextSettings[key] = val as string | number | boolean
+    }
+    settings = nextSettings
     applyPending = !body.apply
     result = { ...payload(), ok: true, voice_restart_requested: false }
   } else if (route === '/admin/diagnostics' && method === 'GET') {
@@ -1269,6 +1366,8 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       ? /(?<![/?&=a-z0-9._-])https?:\/\/spotify\.link\/([a-z0-9_-]+)/i.exec(text)
       : null
     if (!/https?:\/\//i.test(text)) {
+      result = { matched: false }
+    } else if ((spotifyFullMatch || spotifyShortMatch) && !settings['backend.spotify_bridge_enabled']) {
       result = { matched: false }
     } else if (spotifyFullMatch && (spotifyFullMatch[1].toLowerCase() === 'playlist' || spotifyFullMatch[1].toLowerCase() === 'album')) {
       const kind = spotifyFullMatch[1].toLowerCase() as 'playlist' | 'album'

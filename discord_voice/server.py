@@ -758,6 +758,8 @@ class DiscordPyTransport:
 
     async def ensure_voice_for_member(self, member: Any) -> bool:
         """Auto-join the caller's voice channel when the bot is not currently in voice."""
+        if not self._config.auto_join_enabled:
+            return False
         if self.connected:
             return True
         voice_state = getattr(member, "voice", None)
@@ -1031,6 +1033,8 @@ class DiscordPyTransport:
         )
 
     async def set_voice_channel_status(self, text: str, *, channel: Any = None) -> None:
+        if not self._config.voice_status_enabled:
+            return
         target = channel
         if target is None:
             vc = self._voice_client
@@ -1677,6 +1681,9 @@ class DiscordVoiceServicer:
         await self.transport.set_presence(str(request.description or ""))
         return self.pb2.CommandResponse(ok=True, message="updated")
 
+    async def SetAvatar(self, request: Any, context: Any) -> Any:
+        return self.pb2.CommandResponse(ok=True, message="not applicable on discord")
+
     async def SetVolume(self, request: Any, context: Any) -> Any:
         async with self._lock:
             self.volume_percent = max(0, min(200, int(request.volume_percent)))
@@ -1782,6 +1789,8 @@ async def _watch_config_revision(
             or latest.auto_leave_seconds != initial.auto_leave_seconds
             or latest.slash_commands_enabled != initial.slash_commands_enabled
             or latest.embed_player_enabled != initial.embed_player_enabled
+            or latest.auto_join_enabled != initial.auto_join_enabled
+            or latest.voice_status_enabled != initial.voice_status_enabled
         ):
             logger.info("Detected updated voice-service.json; restarting Discord voice client.")
             stop_event.set()

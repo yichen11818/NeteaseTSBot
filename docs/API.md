@@ -1022,6 +1022,7 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | `GET` | `/upload/media` | 否 | 列出当前有效的临时上传音视频 |
 | `POST` | `/upload/media` | 否 | 原始二进制流上传本地音视频（查询参数 `filename`、`action=play\|next\|queue`，视频自动通过 FFmpeg 抽取音轨） |
 | `DELETE` | `/upload/media/{upload_id}` | 否 | 删除临时上传文件 |
+| `GET` | `/features` | 否 | 查询后端各音源（`netease_enabled`/`qqmusic_enabled`/`bilibili_enabled`/`kugou_enabled`/`jellyfin_enabled`/`ytdlp_enabled`/`direct_url_enabled`/`local_music_enabled`/`spotify_bridge_enabled`）与扩展开关（队列清单、拖拽上传、等级系统、自动播报、头像/简介同步等）状态 |
 | `POST` | `/resolve/share` | 否 | 解析 App 分享文案或短链（`{"text":"...","enqueue":true,"play_now":true}`），支持网易云/QQ/B站/酷狗/YouTube/Spotify |
 | `GET` | `/admin/commands` | 是 | 获取全部聊天指令目录、前缀策略与自定义启用/别名覆盖 |
 | `PUT` | `/admin/commands` | 是 | 在 Web 上配置全局/Discord 前缀、前缀强制开关、单指令启用状态与自定义别名（支持 `{"reset":true}` 重置） |

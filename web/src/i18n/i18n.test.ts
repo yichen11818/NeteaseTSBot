@@ -64,15 +64,40 @@ describe('Web UI i18n', () => {
 
   it('covers new runtime settings groups, fields, and spotify bridge target option labels', () => {
     expect(SETTINGS_GROUP_EN.commands?.label).toBe('Chat Commands')
+    expect(SETTINGS_GROUP_EN.levels?.label).toBe('TS6 Level System')
+    expect(SETTINGS_GROUP_EN.levels?.summary).toBeTruthy()
+    expect(SETTINGS_GROUP_EN.levels?.description).toBeTruthy()
     for (const key of [
       'voice.loudnorm_enabled',
+      'voice.ts3_avatar_enabled',
+      'voice.ts3_dynamic_cover_avatar',
+      'backend.ts_description_sync_enabled',
+      'backend.chat_announce_enabled',
+      'voice.discord_auto_join_enabled',
+      'voice.discord_voice_status_enabled',
       'voice.discord_slash_commands_enabled',
       'voice.discord_embed_player_enabled',
       'voice.discord_auto_leave_seconds',
+      'backend.netease_enabled',
+      'backend.qqmusic_enabled',
+      'backend.bilibili_enabled',
+      'backend.ytdlp_enabled',
+      'backend.direct_url_enabled',
+      'backend.local_music_enabled',
       'backend.spotify_bridge_enabled',
       'backend.spotify_bridge_target',
       'backend.ytdlp_sponsorblock_enabled',
       'backend.ytdlp_sponsorblock_categories',
+      'backend.levels_enabled',
+      'backend.levels_webquery_url',
+      'backend.levels_api_key',
+      'backend.levels_server_id',
+      'backend.levels_poll_seconds',
+      'backend.levels_db',
+      'backend.levels_thresholds',
+      'backend.levels_protected_groups',
+      'backend.levels_excluded_uids',
+      'backend.levels_afk_channels',
     ]) {
       expect(SETTINGS_FIELD_EN[key]?.label, `missing EN label for ${key}`).toBeTruthy()
       expect(SETTINGS_FIELD_EN[key]?.help, `missing EN help for ${key}`).toBeTruthy()

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiGet, apiPost } from '../api'
 import { useI18n } from '../i18n'
 import { artworkUrl } from '../utils/artwork'
+import { getEnabledUniversalModes, resolveUniversalMode, type UniversalMode } from '../utils/sourceFeatures'
 import EmptyState from './EmptyState.vue'
 import LoadingSpinner from './LoadingSpinner.vue'
 import {
@@ -26,16 +27,56 @@ import {
   Subtitles,
 } from 'lucide-vue-next'
 
-const props = defineProps<{
-  mode: 'ytdlp' | 'url' | 'local'
-}>()
+const props = withDefaults(
+  defineProps<{
+    mode?: UniversalMode
+    ytdlpEnabled?: boolean
+    directUrlEnabled?: boolean
+    localMusicEnabled?: boolean
+    showSubTabs?: boolean
+  }>(),
+  {
+    mode: undefined,
+    ytdlpEnabled: true,
+    directUrlEnabled: true,
+    localMusicEnabled: true,
+    showSubTabs: false,
+  },
+)
 
 const emit = defineEmits<{
+  (e: 'update:mode', mode: UniversalMode): void
   (e: 'status', msg: string): void
   (e: 'error', msg: string): void
 }>()
 
 const { t, bi } = useI18n()
+
+const enabledModes = computed<UniversalMode[]>(() =>
+  getEnabledUniversalModes({
+    ytdlpEnabled: props.ytdlpEnabled,
+    directUrlEnabled: props.directUrlEnabled,
+    localMusicEnabled: props.localMusicEnabled,
+  }),
+)
+
+const internalMode = ref<UniversalMode | null>(null)
+
+const effectiveMode = computed<UniversalMode | null>(() => {
+  if (props.mode && enabledModes.value.includes(props.mode)) return props.mode
+  if (internalMode.value && enabledModes.value.includes(internalMode.value)) return internalMode.value
+  return resolveUniversalMode(props.mode ?? internalMode.value, {
+    ytdlpEnabled: props.ytdlpEnabled,
+    directUrlEnabled: props.directUrlEnabled,
+    localMusicEnabled: props.localMusicEnabled,
+  })
+})
+
+function selectSubMode(next: UniversalMode) {
+  if (!enabledModes.value.includes(next)) return
+  internalMode.value = next
+  emit('update:mode', next)
+}
 
 // --- yt-dlp state ---
 const ytQuery = ref('')
@@ -214,20 +255,47 @@ async function enqueueLocal(path: string, opts: { playNow?: boolean; recursive?:
 }
 
 watch(
-  () => props.mode,
-  (m) => {
-    if (m === 'local') void loadLocal('')
+  [() => props.mode, enabledModes],
+  ([mode, modes]) => {
+    if (!modes.length) return
+    if (mode && !modes.includes(mode)) {
+      const fallback = modes[0]
+      internalMode.value = fallback
+      emit('update:mode', fallback)
+    }
   },
+  { immediate: true },
 )
 
+watch(effectiveMode, (m) => {
+  if (m === 'local' && props.localMusicEnabled) void loadLocal('')
+})
+
 onMounted(() => {
-  if (props.mode === 'local') void loadLocal('')
+  if (effectiveMode.value === 'local' && props.localMusicEnabled) void loadLocal('')
 })
 </script>
 
 <template>
+  <div v-if="showSubTabs && enabledModes.length > 1" class="px-6 pt-4">
+    <div class="inline-flex flex-wrap bg-gray-100 rounded-lg p-1 gap-0.5">
+      <button
+        v-for="tab in enabledModes"
+        :key="tab"
+        type="button"
+        @click="selectSubMode(tab)"
+        :class="[
+          'px-3 py-1.5 text-sm font-medium rounded-md transition-all duration-200',
+          effectiveMode === tab ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-600 hover:text-gray-900',
+        ]"
+      >
+        {{ tab === 'ytdlp' ? t('source.ytdlp') : tab === 'url' ? t('source.url') : t('source.local') }}
+      </button>
+    </div>
+  </div>
+
   <!-- YouTube / yt-dlp -->
-  <div v-if="mode === 'ytdlp'" class="px-6 py-5 max-w-5xl space-y-5">
+  <div v-if="effectiveMode === 'ytdlp' && ytdlpEnabled" class="px-6 py-5 max-w-5xl space-y-5">
     <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
       <div class="relative flex flex-col sm:flex-row gap-2">
         <div class="relative flex-1">
@@ -347,7 +415,7 @@ onMounted(() => {
   </div>
 
   <!-- Direct URL / Radio -->
-  <div v-else-if="mode === 'url'" class="px-6 py-6 max-w-2xl">
+  <div v-else-if="effectiveMode === 'url' && directUrlEnabled" class="px-6 py-6 max-w-2xl">
     <div class="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-4">
       <div class="flex items-start gap-3">
         <div class="p-2.5 rounded-xl bg-blue-50 text-blue-600">
@@ -419,7 +487,7 @@ onMounted(() => {
   </div>
 
   <!-- Local Audio Library -->
-  <div v-else class="px-6 py-5 max-w-5xl space-y-4">
+  <div v-else-if="effectiveMode === 'local' && localMusicEnabled" class="px-6 py-5 max-w-5xl space-y-4">
     <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
       <div class="relative flex-1">
         <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />

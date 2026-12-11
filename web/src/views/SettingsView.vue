@@ -54,7 +54,7 @@ interface ManagedAsset {
 const GROUPS = [
   { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
-  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避与无人暂停', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停并在有人回来时恢复。' },
+  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避、无人暂停与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
   { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
   { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、斜杠指令、卡片与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
   { id: 'commands', label: '聊天指令', section: 'common', summary: '前缀、触发词别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名及每条指令的启停状态。' },
@@ -65,11 +65,12 @@ const GROUPS = [
   { id: 'music_jellyfin', label: 'Jellyfin 音乐库', section: 'common', summary: '自建媒体库、直传与电台', description: '连接自建 Jellyfin 服务器播放自有曲库，支持同步歌词、Instant Mix 电台与播放进度回传（默认关闭）。' },
   { id: 'music_universal', label: '通用音源', section: 'common', summary: 'Spotify 桥接、SponsorBlock 与本地音频', description: '配置 Spotify 链接桥接、YouTube SponsorBlock 跳段、本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 拦截策略与 yt-dlp 限制、代理及 Cookies。' },
   { id: 'audio', label: '输出音效', section: 'common', summary: '一键预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
-  { id: 'music', label: 'B 站与缓存', section: 'common', summary: '点播时长与下载限制', description: '配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
+  { id: 'music', label: 'B 站与缓存', section: 'common', summary: '音源开关、点播时长与下载限制', description: '启用或停用 B 站音源，并配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
   { id: 'backend', label: '服务与日志', section: 'advanced', summary: '语音服务通信与问题排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
   { id: 'access', label: '外部 API', section: 'advanced', summary: '供脚本与其他系统调用', description: '为外部程序调用机器人接口配置访问 Token，适合接入脚本或其他系统。多个 Token 使用逗号分隔。' },
   { id: 'serverquery', label: 'ServerQuery 兼容', section: 'advanced', summary: 'TeamSpeak 管理接口', description: '配置 TeamSpeak 的 ServerQuery 管理接口，供机器人更新头像、简介等资料时使用。通常只在需要此兼容方式时配置。' },
+  { id: 'levels', label: 'TS6 等级系统', section: 'advanced', summary: '在线时长统计与自动授予服务器组', description: '通过 TeamSpeak 6 WebQuery 定时轮询在线成员并累计活跃时长，达到阈值后自动分配对应服务器组（支持受保护管理员组、排除 UID 与挂机频道过滤）。' },
 ] as const
 
 const NAV_SECTIONS = [
@@ -87,10 +88,16 @@ const FIELD_HELP: Record<string, string> = {
   'voice.ts3_channel_password': '目标频道设有加入密码时填写。',
   'voice.ts3_identity_file': 'Voice 服务读取的身份文件路径。保留原文件可让机器人延续已有身份与权限。',
   'voice.ts3_identity': '直接指定 TeamSpeak 身份内容；通常保留现有身份文件即可，无需填写。',
+  'voice.ts3_avatar_enabled': '开启或停用 TeamSpeak 机器人头像上传，停用后不会删除已上传的头像图片。',
+  'voice.ts3_dynamic_cover_avatar': '播放时自动将当前曲目的专辑封面设为 TeamSpeak 机器人头像，停止播放后恢复静态头像（需开启机器人头像上传）。',
+  'backend.ts_description_sync_enabled': '自动将当前播放曲目与队列摘要同步到 TeamSpeak 机器人客户端简介。',
   'voice.allow_direct_description': '允许通过 TeamSpeak 客户端连接直接更新机器人简介。',
   'voice.description_title': '显示在机器人 TeamSpeak 客户端简介中的标题。',
   'voice.description_intro': '显示在机器人 TeamSpeak 客户端简介中的说明文字。',
+  'backend.netease_enabled': '开启或停用网易云音乐音源；停用后搜索页会隐藏网易云音乐标签。',
   'backend.netease_api_base': '填写单独部署的 NeteaseCloudMusicApi 服务地址，用于网易云搜索、歌单及播放。',
+  'backend.qqmusic_enabled': '开启或停用 QQ 音乐音源；停用后搜索页会隐藏 QQ 音乐标签。',
+  'backend.bilibili_enabled': '开启或停用 B 站视频音频点播音源；停用后搜索页会隐藏 B 站标签。',
   'backend.bilibili_max_duration_minutes': '限制单个 B 站点播视频的长度，避免下载过长内容。',
   'backend.bilibili_audio_cache_ttl_hours': '缓存音频保留多久，过期内容会被清理。',
   'backend.bilibili_audio_cache_max_mb': '限制 B 站音频缓存占用的磁盘空间。',
@@ -108,13 +115,29 @@ const FIELD_HELP: Record<string, string> = {
   'voice.serverquery_sid': '需要管理的 TeamSpeak 虚拟服务器 ID。',
   'voice.serverquery_use_port': '通过语音端口定位需要管理的 TeamSpeak 虚拟服务器。',
   'voice.loudnorm_enabled': '自动统一不同歌曲与音源的播放响度（EBU R128），避免切歌时声音忽大忽小。',
+  'backend.chat_announce_enabled': '开启后自动在频道文字聊天播报切歌提示、无法播放或跳过通知；关闭后不影响对用户聊天指令的直接回复。',
+  'voice.discord_auto_join_enabled': '机器人尚未加入语音频道时，收到点歌或入队指令自动加入发起者所在频道（手动 !join / /join 始终可用）。',
+  'voice.discord_voice_status_enabled': '在 Discord 语音频道状态栏实时展示当前播放曲目（🎵 ...）。',
   'voice.discord_slash_commands_enabled': '在 Discord 服务器中注册原生 /slash 斜杠指令（如 /play、/skip、/queue），支持命令自动补全。',
   'voice.discord_embed_player_enabled': '在 Discord 文字频道中发送带封面、曲目信息与快捷控制按钮的富文本播放器卡片。',
   'voice.discord_auto_leave_seconds': '语音频道无人或空闲超过指定秒数后自动断开离开；填 0 表示关闭自动离开。',
+  'backend.ytdlp_enabled': '开启或停用 yt-dlp 音源（支持 YouTube、SoundCloud 及 1000+ 站点）；停用后搜索页会隐藏对应标签。',
+  'backend.direct_url_enabled': '开启或停用 HTTP(S) 音频直链与网络电台音源；停用后搜索页会隐藏对应标签。',
+  'backend.local_music_enabled': '开启或停用本地音频库浏览与点播；停用后搜索页会隐藏对应标签。',
   'backend.spotify_bridge_enabled': '解析 Spotify 单曲、歌单或专辑链接元数据，并自动桥接到可用音乐平台搜索播放。',
   'backend.spotify_bridge_target': '指定 Spotify 链接桥接时优先使用的目标音源；auto 按可用性自动匹配。',
   'backend.ytdlp_sponsorblock_enabled': '借助 SponsorBlock 自动跳过 YouTube 音频中的非音乐片段（广告、片头片尾、闲聊等）。',
   'backend.ytdlp_sponsorblock_categories': '逗号分隔的 SponsorBlock 跳过分类，例如 music_offtopic,sponsor,intro,outro。',
+  'backend.levels_enabled': '开启后按轮询间隔通过 TS6 WebQuery 统计成员在线时长并自动授予等级服务器组。',
+  'backend.levels_webquery_url': 'TeamSpeak 6 WebQuery HTTP 接口地址，例如 http://127.0.0.1:10080。',
+  'backend.levels_api_key': 'TeamSpeak 6 WebQuery 访问密钥，用于轮询在线成员与更新服务器组。',
+  'backend.levels_server_id': '目标 TeamSpeak 虚拟服务器 ID，通常为 1。',
+  'backend.levels_poll_seconds': '每隔多少秒轮询一次在线客户端并累计活跃时长（默认 60 秒）。',
+  'backend.levels_db': '保存成员在线时长与等级记录的 SQLite 数据库文件路径。',
+  'backend.levels_thresholds': 'JSON 格式，键为累计在线小时数，值为对应服务器组 ID，例如 {"10": 12, "50": 13}。',
+  'backend.levels_protected_groups': '逗号分隔的受保护服务器组 ID（请包含所有管理员组，如 6），避免被等级系统改动。',
+  'backend.levels_excluded_uids': '逗号分隔的 TeamSpeak 客户端 UID，这些账号不参与在线时长统计与等级分配。',
+  'backend.levels_afk_channels': '逗号分隔的挂机（AFK）频道 ID，成员位于这些频道期间不计入在线时长。',
 }
 
 const COMMAND_EDITOR_MANAGED_KEYS = new Set([
@@ -515,7 +538,13 @@ onBeforeUnmount(() => {
                   <option v-for="option in field.options" :key="option" :value="option">{{ formatSettingOption(field.key, option) }}</option>
                 </select>
 
-                <textarea v-else-if="field.type === 'multiline'" :id="field.key" v-model="draft[field.key]" rows="4" class="input-field w-full resize-y" />
+                <textarea
+                  v-else-if="field.type === 'multiline'"
+                  :id="field.key"
+                  v-model="draft[field.key]"
+                  rows="4"
+                  :class="['input-field w-full resize-y', field.key === 'backend.levels_thresholds' ? 'font-mono text-sm' : '']"
+                />
 
                 <div v-else-if="field.sensitive" class="flex gap-2 min-w-0">
                   <div class="relative flex-1 min-w-0">

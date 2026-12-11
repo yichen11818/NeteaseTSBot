@@ -864,6 +864,8 @@ class DiscordVoiceServiceTests(unittest.TestCase):
         self.assertEqual(0, default_cfg.auto_leave_seconds)
         self.assertTrue(default_cfg.slash_commands_enabled)
         self.assertTrue(default_cfg.embed_player_enabled)
+        self.assertTrue(default_cfg.auto_join_enabled)
+        self.assertTrue(default_cfg.voice_status_enabled)
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_file = Path(tmp) / "voice-service.json"
@@ -1687,6 +1689,295 @@ class DiscordVoiceServiceTests(unittest.TestCase):
                     )
                     self.assertEqual([], text_ch_plain.messages)
                     self.assertEqual(["Now playing Plain"], text_ch_plain.plain_sent)
+
+        asyncio.run(scenario())
+
+    def test_auto_join_and_voice_status_config_parsing(self):
+        # Absent / empty default to True for backward compatibility
+        cfg_default = load_discord_config(config_file="__nonexistent__.json", environ={})
+        self.assertTrue(cfg_default.auto_join_enabled)
+        self.assertTrue(cfg_default.voice_status_enabled)
+
+        cfg_empty = load_discord_config(
+            config_file="__nonexistent__.json",
+            environ={
+                "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "",
+                "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "",
+            },
+        )
+        self.assertTrue(cfg_empty.auto_join_enabled)
+        self.assertTrue(cfg_empty.voice_status_enabled)
+
+        # Env parsing: "0" and "false" -> False
+        cfg_env_false = load_discord_config(
+            config_file="__nonexistent__.json",
+            environ={
+                "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "0",
+                "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "false",
+            },
+        )
+        self.assertFalse(cfg_env_false.auto_join_enabled)
+        self.assertFalse(cfg_env_false.voice_status_enabled)
+
+        cfg_env_false2 = load_discord_config(
+            config_file="__nonexistent__.json",
+            environ={
+                "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "false",
+                "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "0",
+            },
+        )
+        self.assertFalse(cfg_env_false2.auto_join_enabled)
+        self.assertFalse(cfg_env_false2.voice_status_enabled)
+
+        # voice-service.json overrides env vars
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "voice-service.json"
+            cfg_file.write_text(
+                json.dumps({
+                    "TSBOT_DISCORD_AUTO_JOIN_ENABLED": False,
+                    "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "0",
+                }),
+                encoding="utf-8",
+            )
+            cfg_file_false = load_discord_config(
+                config_file=cfg_file,
+                environ={
+                    "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "1",
+                    "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "true",
+                },
+            )
+            self.assertFalse(cfg_file_false.auto_join_enabled)
+            self.assertFalse(cfg_file_false.voice_status_enabled)
+
+            cfg_file.write_text(
+                json.dumps({
+                    "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "true",
+                    "TSBOT_DISCORD_VOICE_STATUS_ENABLED": True,
+                }),
+                encoding="utf-8",
+            )
+            cfg_file_true = load_discord_config(
+                config_file=cfg_file,
+                environ={
+                    "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "0",
+                    "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "false",
+                },
+            )
+            self.assertTrue(cfg_file_true.auto_join_enabled)
+            self.assertTrue(cfg_file_true.voice_status_enabled)
+
+    def test_auto_join_disabled_blocks_playback_auto_join_but_allows_manual_join(self):
+        voice_pb2, _ = _load_voice_protos()
+        fake_discord, _ = _make_fake_discord_module()
+
+        class _FakeCommandTree:
+            def __init__(self, client) -> None:
+                self.client = client
+                self.commands: dict[str, Any] = {}
+
+            def command(self, *, name: str, description: str = ""):
+                def _decorator(fn):
+                    self.commands[name] = fn
+                    return fn
+                return _decorator
+
+            async def sync(self, *, guild=None) -> None:
+                pass
+
+        fake_discord.Interaction = object
+        fake_discord.app_commands = types.SimpleNamespace(
+            CommandTree=_FakeCommandTree,
+            choices=lambda **_kw: (lambda fn: fn),
+            describe=lambda **_kw: (lambda fn: fn),
+        )
+
+        def _make_interaction(*, user, channel_id: int, guild):
+            replied: list[tuple[str, dict]] = []
+
+            class _Resp:
+                def is_done(self) -> bool:
+                    return bool(replied)
+
+                async def send_message(self, content: str, **kwargs) -> None:
+                    replied.append((content, kwargs))
+
+            return types.SimpleNamespace(
+                user=user,
+                channel_id=channel_id,
+                guild=guild,
+                response=_Resp(),
+                replied=replied,
+            )
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_DISCORD_AUTO_JOIN_ENABLED": "0",
+                        "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state.json"),
+                    },
+                )
+                self.assertFalse(cfg.auto_join_enabled)
+                chat_forwards: list[dict] = []
+
+                async def _on_chat(**kwargs):
+                    chat_forwards.append(kwargs)
+
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    transport = DiscordPyTransport(
+                        config=cfg,
+                        on_chat_command=_on_chat,
+                        loop=asyncio.get_running_loop(),
+                    )
+                    servicer = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                    guild = _FakeGuild(10)
+                    vch = _FakeVoiceChannel(1001, "Music", guild)
+                    text_ch = _FakeTextChannel(2001, "general")
+                    alice = types.SimpleNamespace(
+                        id=42,
+                        name="Alice",
+                        display_name="Alice",
+                        bot=False,
+                        voice=types.SimpleNamespace(channel=vch),
+                    )
+
+                    # Direct ensure_voice_for_member returns False and does not connect
+                    self.assertFalse(await transport.ensure_voice_for_member(alice))
+                    self.assertFalse(transport.connected)
+                    self.assertEqual(0, len(vch.connect_calls))
+
+                    # Playback text command (!play) does NOT auto-join, still forwards command
+                    on_message = transport.client.events["on_message"]
+                    await on_message(
+                        types.SimpleNamespace(author=alice, guild=guild, channel=text_ch, content="!play 晴天")
+                    )
+                    self.assertFalse(transport.connected)
+                    self.assertEqual(0, len(vch.connect_calls))
+                    self.assertEqual("play 晴天", chat_forwards[-1]["text"])
+
+                    # Slash playback command (/play) does NOT auto-join, still emits UI command
+                    chat_entry = servicer.events.subscribe(chat=True, playback=False, log=False)
+                    inter_play = _make_interaction(user=alice, channel_id=2001, guild=guild)
+                    await transport._tree.commands["play"](inter_play, query="稻香")
+                    self.assertFalse(transport.connected)
+                    self.assertEqual(0, len(vch.connect_calls))
+                    self.assertEqual("cmd:play 稻香", chat_entry[0].get_nowait().chat.message)
+
+                    # Manual !join STILL connects to caller's voice channel
+                    await on_message(
+                        types.SimpleNamespace(author=alice, guild=guild, channel=text_ch, content="!join")
+                    )
+                    self.assertTrue(transport.connected)
+                    self.assertEqual(1, len(vch.connect_calls))
+                    self.assertTrue(any("Music" in msg for msg, _ in text_ch.sent))
+
+                    # Leave and verify manual /join also STILL connects
+                    await transport.leave_voice(guild=guild)
+                    self.assertFalse(transport.connected)
+                    inter_join = _make_interaction(user=alice, channel_id=2001, guild=guild)
+                    await transport._tree.commands["join"](inter_join)
+                    self.assertTrue(transport.connected)
+                    self.assertEqual(2, len(vch.connect_calls))
+
+        asyncio.run(scenario())
+
+    def test_voice_status_disabled_skips_channel_edit(self):
+        voice_pb2, _ = _load_voice_protos()
+        fake_discord, _ = _make_fake_discord_module()
+
+        class _TrackingVoiceChannel(_FakeVoiceChannel):
+            def __init__(self, channel_id: int, name: str, guild: _FakeGuild) -> None:
+                super().__init__(channel_id, name, guild)
+                self.edit_calls: list[dict] = []
+
+            async def edit(self, **kwargs) -> None:
+                self.edit_calls.append(kwargs)
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={
+                        "TSBOT_DISCORD_TOKEN": "tok",
+                        "TSBOT_DISCORD_VOICE_STATUS_ENABLED": "false",
+                        "TSBOT_DISCORD_EMBED_PLAYER_ENABLED": "false",
+                        "TSBOT_VOICE_STATE_FILE": str(Path(tmp) / "state.json"),
+                    },
+                )
+                self.assertFalse(cfg.voice_status_enabled)
+                with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+                    transport = DiscordPyTransport(
+                        config=cfg,
+                        on_chat_command=mock.AsyncMock(),
+                        loop=asyncio.get_running_loop(),
+                    )
+                    servicer = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+                    guild = _FakeGuild(10)
+                    vch = _TrackingVoiceChannel(1001, "Music", guild)
+                    transport._voice_client = await vch.connect()
+
+                    # Direct calls (with implicit and explicit channel) must be clean no-ops
+                    await transport.set_voice_channel_status("🎵 晴天")
+                    await transport.set_voice_channel_status("🎵 晴天", channel=vch)
+                    await transport.set_voice_channel_status("", channel=vch)
+                    self.assertEqual([], vch.edit_calls)
+
+                    # Servicer Play and Stop also never call channel.edit(status=...)
+                    await servicer.Play(voice_pb2.PlayRequest(source_url="/app/a.flac", title="晴天"), None)
+                    await servicer.Stop(voice_pb2.Empty(), None)
+                    self.assertEqual([], vch.edit_calls)
+
+        asyncio.run(scenario())
+
+    def test_set_avatar_rpc_noop_and_config_watcher_reload_fields(self):
+        from discord_voice import server as discord_server
+
+        voice_pb2, voice_pb2_grpc = _load_voice_protos()
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                state_path = Path(tmp) / "state.json"
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={"TSBOT_VOICE_STATE_FILE": str(state_path)},
+                )
+                svc = DiscordVoiceServicer(transport=_FakeTransport(), config=cfg, pb2=voice_pb2)
+
+                res = await svc.SetAvatar(voice_pb2.SetAvatarRequest(file_path="/tmp/cover.png"), None)
+                self.assertTrue(res.ok)
+                self.assertEqual("not applicable on discord", res.message)
+
+                # Confirm servicer satisfies full gRPC registration contract including SetAvatar
+                class _RegServer:
+                    def __init__(self) -> None:
+                        self.methods: dict[str, Any] = {}
+
+                    def add_generic_rpc_handlers(self, _handlers) -> None:
+                        pass
+
+                    def add_registered_method_handlers(self, _service_name, handlers) -> None:
+                        self.methods.update(handlers)
+
+                reg_server = _RegServer()
+                voice_pb2_grpc.add_VoiceServiceServicer_to_server(svc, reg_server)
+                self.assertIn("SetAvatar", reg_server.methods)
+
+                # Config watcher triggers reload on auto_join_enabled or voice_status_enabled changes
+                for env_override in (
+                    {"TSBOT_DISCORD_AUTO_JOIN_ENABLED": "0"},
+                    {"TSBOT_DISCORD_VOICE_STATUS_ENABLED": "false"},
+                ):
+                    initial = load_discord_config(config_file="__nonexistent__.json", environ={})
+                    updated = load_discord_config(config_file="__nonexistent__.json", environ=env_override)
+                    stop_ev = asyncio.Event()
+                    with (
+                        mock.patch.object(discord_server, "_CONFIG_POLL_SECONDS", 0.0),
+                        mock.patch.object(discord_server, "load_discord_config", return_value=updated),
+                    ):
+                        await asyncio.wait_for(discord_server._watch_config_revision(initial, stop_ev), timeout=1.0)
+                    self.assertTrue(stop_ev.is_set())
 
         asyncio.run(scenario())
 

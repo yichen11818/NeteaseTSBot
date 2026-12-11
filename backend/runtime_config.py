@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -44,8 +45,10 @@ class SettingDefinition:
 DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("web.app_name", "web", "界面名称", env="TSBOT_WEB_APP_NAME", default="Yumi TSBot", backend_attr="web_app_name"),
     SettingDefinition("web.log_level", "web", "Web 日志等级", type="select", env="VITE_LOG_LEVEL", default="INFO", options=("DEBUG", "INFO", "WARN", "ERROR"), backend_attr="web_log_level"),
+    SettingDefinition("backend.netease_enabled", "music_netease", "启用网易云音乐音源", type="boolean", env="TSBOT_NETEASE_ENABLED", default=True, backend_attr="netease_enabled", help="关闭后搜索页隐藏网易云标签页，且拦截网易云点歌、歌单导入与相关聊天指令。"),
     SettingDefinition("backend.netease_api_base", "music_netease", "网易云 API 地址", type="url", env="TSBOT_NETEASE_API_BASE", default="http://127.0.0.1:3000/", backend_attr="netease_api_base"),
     SettingDefinition("backend.netease_default_quality", "music_netease", "默认请求音质", type="select", env="TSBOT_NETEASE_DEFAULT_QUALITY", default="auto", options=NETEASE_QUALITIES, backend_attr="netease_default_quality", help="auto 为自动最高，不是跟随服务器。账号权限与平台风控可能限制实际播放音质；自动最高保留原有标准音质回退。只影响新点播。"),
+    SettingDefinition("backend.qqmusic_enabled", "music_qqmusic", "启用 QQ 音乐音源", type="boolean", env="TSBOT_QQMUSIC_ENABLED", default=True, backend_attr="qqmusic_enabled", help="关闭后搜索页隐藏 QQ 音乐标签页，并禁用 QQ 音乐点播与歌单导入。"),
     SettingDefinition("backend.qqmusic_default_quality", "music_qqmusic", "默认请求音质", type="select", env="TSBOT_QQMUSIC_DEFAULT_QUALITY", default="320", options=QQMUSIC_QUALITIES, backend_attr="qqmusic_default_quality", help="当前适配器支持 M4A、MP3 128 和 MP3 320。请求音质不保证实际格式或完整歌曲，会员权限、资源与试听限制仍适用。只影响新点播。"),
     SettingDefinition("backend.qqmusic_auto_renew_enabled", "music_qqmusic", "QQ 音乐自动续期", type="boolean", env="TSBOT_QQMUSIC_AUTO_RENEW_ENABLED", default=True, backend_attr="qqmusic_auto_renew_enabled", help="扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。"),
     SettingDefinition("backend.kugou_enabled", "music_kugou", "启用酷狗音乐音源", type="boolean", env="TSBOT_KUGOU_ENABLED", default=True, backend_attr="kugou_enabled", help="内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与扫码登录。"),
@@ -62,10 +65,14 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.log_level", "backend", "后端日志等级", type="select", env="TSBOT_LOG_LEVEL", default="INFO", options=("DEBUG", "INFO", "WARNING", "ERROR"), backend_attr="log_level"),
     SettingDefinition("backend.log_file", "backend", "后端日志文件", env="TSBOT_LOG_FILE", default="logs/backend.log", backend_attr="log_file"),
     SettingDefinition("backend.api_tokens", "access", "外部 API Token", type="secret", env="TSBOT_API_TOKENS", sensitive=True, backend_attr="api_tokens", help="多个 Token 使用逗号分隔"),
+    SettingDefinition("backend.bilibili_enabled", "music", "启用 B 站音源", type="boolean", env="TSBOT_BILIBILI_ENABLED", default=True, backend_attr="bilibili_enabled", help="关闭后搜索页隐藏 B 站标签页，并禁用 B 站视频/合集/收藏夹点播。"),
     SettingDefinition("backend.bilibili_max_duration_minutes", "music", "B站最大点播时长（分钟）", type="integer", env="TSBOT_BILIBILI_MAX_DURATION_MINUTES", default=180, minimum=0, maximum=10080, backend_attr="bilibili_max_duration_minutes"),
     SettingDefinition("backend.bilibili_audio_cache_ttl_hours", "music", "B站缓存保留时间（小时）", type="integer", env="TSBOT_BILIBILI_AUDIO_CACHE_TTL_HOURS", default=72, minimum=0, maximum=8760, backend_attr="bilibili_audio_cache_ttl_hours"),
     SettingDefinition("backend.bilibili_audio_cache_max_mb", "music", "B站缓存上限（MiB）", type="integer", env="TSBOT_BILIBILI_AUDIO_CACHE_MAX_MB", default=2048, minimum=0, maximum=1048576, backend_attr="bilibili_audio_cache_max_mb"),
     SettingDefinition("backend.bilibili_audio_partial_ttl_minutes", "music", "未完成下载保留时间（分钟）", type="integer", env="TSBOT_BILIBILI_AUDIO_PARTIAL_TTL_MINUTES", default=60, minimum=0, maximum=10080, backend_attr="bilibili_audio_partial_ttl_minutes"),
+    SettingDefinition("backend.ytdlp_enabled", "music_universal", "启用 yt-dlp 音源（YouTube 等千余站点）", type="boolean", env="TSBOT_YTDLP_ENABLED", default=True, backend_attr="ytdlp_enabled", help="关闭后隐藏 yt-dlp 搜索/解析面板并禁用 yt / ytadd 聊天点播。"),
+    SettingDefinition("backend.direct_url_enabled", "music_universal", "启用直链 / 网络电台音源", type="boolean", env="TSBOT_DIRECT_URL_ENABLED", default=True, backend_attr="direct_url_enabled", help="关闭后隐藏直链电台面板并禁用 url / 电台 聊天点播。"),
+    SettingDefinition("backend.local_music_enabled", "music_universal", "启用本地音频库", type="boolean", env="TSBOT_LOCAL_MUSIC_ENABLED", default=True, backend_attr="local_music_enabled", help="关闭后隐藏本地音频库面板并禁用 local / 本地 聊天点播。"),
     SettingDefinition("backend.local_music_dir", "music_universal", "本地音频目录", env="TSBOT_LOCAL_MUSIC_DIR", default="./music", backend_attr="local_music_dir", help="本地音频库根目录（Docker 部署默认挂载 ./music:/app/music:ro），严格限制目录内访问，支持同名 .lrc 歌词文件。"),
     SettingDefinition("backend.direct_url_allow_private", "music_universal", "允许直链访问内网地址", type="boolean", env="TSBOT_DIRECT_URL_ALLOW_PRIVATE", default=False, backend_attr="direct_url_allow_private", help="默认关闭以防止 SSRF；仅当需要播放局域网 NAS / 自建电台流时开启。"),
     SettingDefinition("backend.ytdlp_max_duration_minutes", "music_universal", "yt-dlp 最大单曲时长（分钟）", type="integer", env="TSBOT_YTDLP_MAX_DURATION_MINUTES", default=180, minimum=0, maximum=10080, backend_attr="ytdlp_max_duration_minutes"),
@@ -90,6 +97,7 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.ducking_release_ms", "voice_behavior", "闪避恢复时间（ms）", type="integer", env="TSBOT_VOICE_DUCKING_RELEASE_MS", default=500, minimum=0, maximum=5000, restart="voice", strict_integer=True, help="无人说话后平滑恢复到原音量的时长，默认 500ms。"),
     SettingDefinition("voice.auto_pause_empty_channel", "voice_behavior", "频道无人时自动暂停", type="boolean", env="TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL", default=False, restart="voice", help="机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复用户手动暂停的曲目。"),
     SettingDefinition("voice.loudnorm_enabled", "voice_behavior", "启用自动响度均衡（Loudnorm）", type="boolean", env="TSBOT_VOICE_LOUDNORM_ENABLED", default=False, restart="voice", help="通过 FFmpeg EBU R128 响度均衡（I=-16 LUFS）自动拉齐不同来源歌曲的音量差异，适合跨平台混播（对 TS 与 Discord 均生效）。"),
+    SettingDefinition("backend.chat_announce_enabled", "voice_behavior", "启用频道自动文字播报", type="boolean", env="TSBOT_CHAT_ANNOUNCE_ENABLED", default=True, backend_attr="chat_announce_enabled", help="控制切歌通知与不可播放跳过等自动频道文字播报；关闭后静默播歌，但不影响手动发聊天指令的回复。"),
     SettingDefinition("backend.saved_queues_enabled", "queue_behavior", "启用保存/加载队列清单", type="boolean", env="TSBOT_SAVED_QUEUES_ENABLED", default=False, backend_attr="saved_queues_enabled", help="开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。"),
     SettingDefinition("backend.auto_resume_queue_on_startup", "queue_behavior", "重启后自动恢复队列播放", type="boolean", env="TSBOT_AUTO_RESUME_QUEUE_ON_STARTUP", default=False, backend_attr="auto_resume_queue_on_startup", help="开启后，服务重启且队列非空时自动从队首恢复播放（不记忆上次曲目内部进度）。"),
     SettingDefinition("backend.upload_media_enabled", "queue_behavior", "启用网页拖拽上传本地音视频临时播歌", type="boolean", env="TSBOT_UPLOAD_MEDIA_ENABLED", default=False, backend_attr="upload_media_enabled", help="开启后可在搜索页拖拽上传本地音频/视频（视频自动抽取音轨），播放结束或清空队列后自动清理临时文件。"),
@@ -110,6 +118,9 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.ts3_channel_password", "teamspeak", "频道密码", type="password", env="TSBOT_TS3_CHANNEL_PASSWORD", sensitive=True, restart="voice"),
     SettingDefinition("voice.ts3_identity_file", "teamspeak", "Identity 文件", env="TSBOT_TS3_IDENTITY_FILE", default="./logs/identity.json", restart="voice"),
     SettingDefinition("voice.ts3_identity", "teamspeak", "Identity 内容", type="secret", env="TSBOT_TS3_IDENTITY", sensitive=True, restart="voice"),
+    SettingDefinition("voice.ts3_avatar_enabled", "teamspeak", "启用机器人头像上传", type="boolean", env="TSBOT_TS3_AVATAR_ENABLED", default=True, restart="voice", backend_attr="ts3_avatar_enabled", help="关闭后停止向 TeamSpeak 上传机器人头像，但保留已上传的静态头像文件，重新开启即可恢复。"),
+    SettingDefinition("voice.ts3_dynamic_cover_avatar", "teamspeak", "切歌自动切换专辑封面为机器人头像", type="boolean", env="TSBOT_TS3_DYNAMIC_COVER_AVATAR", default=False, restart="voice", backend_attr="ts3_dynamic_cover_avatar", help="开启后播放歌曲时自动将当前曲目封面设为 TeamSpeak 机器人头像，停止播放后恢复静态头像（需同时启用上方头像上传；默认关闭以防频繁传输触发服务器限流）。"),
+    SettingDefinition("backend.ts_description_sync_enabled", "teamspeak", "自动同步播放信息到客户端简介", type="boolean", env="TSBOT_TS_DESCRIPTION_SYNC_ENABLED", default=True, backend_attr="ts_description_sync_enabled", help="开启后切歌与队列变动时自动更新 TeamSpeak 机器人客户端简介；关闭后不再自动改写简介。"),
     SettingDefinition("voice.allow_direct_description", "teamspeak", "允许直接更新客户端简介", type="boolean", env="TSBOT_TS3_ALLOW_DIRECT_CLIENTUPDATE_DESCRIPTION", default=False, restart="voice"),
     SettingDefinition("voice.description_title", "teamspeak", "客户端简介标题", type="multiline", env="TSBOT_TS3_CLIENT_DESCRIPTION_TITLE", default="Yumi TSBot", restart="voice", backend_attr="voice_description_title"),
     SettingDefinition("voice.description_intro", "teamspeak", "客户端简介正文", type="multiline", env="TSBOT_TS3_CLIENT_DESCRIPTION_INTRO", default="TeamSpeak 音乐机器人\\n支持网易云 / QQ 音乐 / B站", restart="voice", backend_attr="voice_description_intro"),
@@ -131,6 +142,18 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("voice.discord_slash_commands_enabled", "discord", "启用 Discord 原生斜杠指令（/play 等）", type="boolean", env="TSBOT_DISCORD_SLASH_COMMANDS_ENABLED", default=True, restart="voice", help="注册原生 Discord Slash Commands（/play /skip /queue /fx /volume /join /leave 等），自动带参数提示且不依赖前缀。"),
     SettingDefinition("voice.discord_embed_player_enabled", "discord", "启用 Discord 交互式 Embed 播控卡片", type="boolean", env="TSBOT_DISCORD_EMBED_PLAYER_ENABLED", default=True, restart="voice", help="切歌时在文字频道原地更新带封面与播控按钮（⏯ ⏭ 🔀 🔁 🔉 🔊 ⏹ 📜）的 Embed 卡片，不刷屏。"),
     SettingDefinition("voice.discord_auto_leave_seconds", "discord", "Discord 空频道自动退出时间（秒）", type="integer", env="TSBOT_DISCORD_AUTO_LEAVE_SECONDS", default=0, minimum=0, maximum=86400, restart="voice", strict_integer=True, help="语音频道无人持续指定秒数后自动退出语音频道；0 表示保持 24/7 驻留不自动退出。"),
+    SettingDefinition("voice.discord_auto_join_enabled", "discord", "点歌自动跟进发起者所在语音频道", type="boolean", env="TSBOT_DISCORD_AUTO_JOIN_ENABLED", default=True, restart="voice", help="机器人未在语音频道时，用户执行点歌指令自动加入其所在语音频道；关闭后仅响应手动 !join / /join 或固定默认频道。"),
+    SettingDefinition("voice.discord_voice_status_enabled", "discord", "同步当前曲目到 Discord 语音频道状态栏", type="boolean", env="TSBOT_DISCORD_VOICE_STATUS_ENABLED", default=True, restart="voice", help="播放时自动在语音频道状态栏展示当前曲目，停播时清空；若服务器未授予频道状态权限或不希望改动频道状态可关闭。"),
+    SettingDefinition("backend.levels_enabled", "levels", "启用 TS6 在线等级系统", type="boolean", env="TSBOT_LEVELS_ENABLED", default=False, backend_attr="levels_enabled", help="通过 TeamSpeak WebQuery 定期统计成员在线时长并自动授予对应服务器组（修改后立即生效，无需重启后端）。"),
+    SettingDefinition("backend.levels_webquery_url", "levels", "WebQuery 地址", type="url", env="TSBOT_LEVELS_WEBQUERY_URL", default="http://127.0.0.1:10080", backend_attr="levels_webquery_url", help="TeamSpeak 6 WebQuery HTTP(S) 根地址，例如 http://127.0.0.1:10080。"),
+    SettingDefinition("backend.levels_api_key", "levels", "WebQuery API Key", type="secret", env="TSBOT_LEVELS_API_KEY", sensitive=True, backend_attr="levels_api_key", help="具有 clientlist 与服务器组管理权限的 WebQuery API Key（加密存储）。"),
+    SettingDefinition("backend.levels_server_id", "levels", "虚拟服务器 ID", type="integer", env="TSBOT_LEVELS_SERVER_ID", default=1, minimum=1, maximum=65535, backend_attr="levels_server_id", strict_integer=True),
+    SettingDefinition("backend.levels_poll_seconds", "levels", "轮询统计间隔（秒）", type="integer", env="TSBOT_LEVELS_POLL_SECONDS", default=60, minimum=5, maximum=3600, backend_attr="levels_poll_seconds", strict_integer=True, help="每隔多少秒通过 WebQuery 采样一次在线成员（5–3600 秒，默认 60）。"),
+    SettingDefinition("backend.levels_db", "levels", "等级数据库路径", env="TSBOT_LEVELS_DB", default="./data/levels.db", backend_attr="levels_db", help="独立 SQLite 数据库路径，用于持久化累计在线时长与租约。"),
+    SettingDefinition("backend.levels_thresholds", "levels", "等级阈值映射（JSON）", type="multiline", env="TSBOT_LEVELS_THRESHOLDS", default="{}", backend_attr="levels_thresholds", help="累计小时数到服务器组 ID 的 JSON 映射，例如 {\"1\": 20, \"10\": 21, \"30\": 22}。"),
+    SettingDefinition("backend.levels_protected_groups", "levels", "受保护服务器组 ID", env="TSBOT_LEVELS_PROTECTED_GROUPS", default="6", backend_attr="levels_protected_groups", help="逗号分隔的管理员/受保护服务器组 ID，等级系统绝不会增删这些组的成员。"),
+    SettingDefinition("backend.levels_excluded_uids", "levels", "排除的用户 UID", env="TSBOT_LEVELS_EXCLUDED_UIDS", default="", backend_attr="levels_excluded_uids", help="逗号分隔的 TeamSpeak Unique ID，列表中的用户不参与在线时长累计（例如音乐机器人自身）。"),
+    SettingDefinition("backend.levels_afk_channels", "levels", "挂机不计分频道 ID", env="TSBOT_LEVELS_AFK_CHANNELS", default="", backend_attr="levels_afk_channels", help="逗号分隔的频道 ID，位于这些频道内不累计在线时长。"),
 )
 
 
@@ -246,6 +269,28 @@ def validate_value(definition: SettingDefinition, value: Any) -> Any:
                     raise ValueError("必须是合法的 JSON 对象") from exc
                 validated = validate_command_overrides(parsed)
                 value = json.dumps(validated, ensure_ascii=False)
+        if definition.key == "backend.levels_thresholds":
+            if not value:
+                value = "{}"
+            else:
+                try:
+                    parsed = json.loads(value)
+                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    raise ValueError("等级阈值必须是合法的 JSON 对象") from exc
+                if not isinstance(parsed, dict):
+                    raise ValueError("等级阈值必须是 JSON 对象，例如 {\"1\": 20}")
+                for raw_h, raw_g in parsed.items():
+                    try:
+                        h = float(raw_h)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"小时数必须是数字: {raw_h}") from exc
+                    if not math.isfinite(h) or not (h > 0) or isinstance(raw_g, bool) or not isinstance(raw_g, int) or raw_g <= 0:
+                        raise ValueError("小时数须大于 0，服务器组 ID 须为正整数")
+        if definition.key in {"backend.levels_protected_groups", "backend.levels_afk_channels"} and value:
+            for part in value.split(","):
+                token = part.strip()
+                if token and not re.fullmatch(r"[0-9]+", token):
+                    raise ValueError(f"必须为逗号分隔的整数 ID: {token}")
         if definition.options:
             selected = next((option for option in definition.options if option.lower() == value.lower()), None)
             if selected is None:
@@ -376,7 +421,8 @@ def _voice_env(session: Session) -> dict[str, str]:
     # The voice logger historically reads TSBOT_LOG_LEVEL.
     result["TSBOT_LOG_LEVEL"] = result.pop("TSBOT_VOICE_LOG_LEVEL", "INFO")
     avatar = ASSET_BY_KEY["teamspeak-avatar"]
-    result["TSBOT_TS3_AVATAR_FILE"] = voice_avatar_config_path() if asset_path(avatar).is_file() else ""
+    avatar_enabled = bool(get_value(session, DEFINITION_BY_KEY["voice.ts3_avatar_enabled"]))
+    result["TSBOT_TS3_AVATAR_FILE"] = voice_avatar_config_path() if (avatar_enabled and asset_path(avatar).is_file()) else ""
     result["TSBOT_TS3_AVATAR_DIR"] = ""
     return result
 

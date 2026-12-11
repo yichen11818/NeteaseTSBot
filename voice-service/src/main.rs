@@ -56,6 +56,7 @@ static CONFIG_RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TEAMSPEAK_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 const AVATAR_UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const AVATAR_MIN_UPLOAD_INTERVAL: Duration = Duration::from_secs(2);
 const FFMPEG_EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct ConnectedResetGuard<'a>(&'a AtomicBool);
@@ -210,11 +211,128 @@ struct PlaybackControl {
     handle: tokio::task::JoinHandle<()>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AvatarUpdate {
+    Initial,
+    RestoreStatic,
+    Custom(PathBuf),
+}
+
 struct AvatarUploadState {
     handle: tsclientlib::FiletransferHandle,
-    local_path: PathBuf,
+    bytes: Vec<u8>,
     md5_hex: String,
     epoch: u64,
+    started_at: Instant,
+}
+
+struct AvatarRuntimeState {
+    static_avatar_path: Option<PathBuf>,
+    active_avatar_path: Option<PathBuf>,
+    avatar_set_done: bool,
+    last_uploaded_md5: Option<String>,
+    last_avatar_upload_at: Option<Instant>,
+    avatar_upload: Option<AvatarUploadState>,
+    avatar_upload_task: Option<tokio::task::AbortHandle>,
+    avatar_epoch: u64,
+}
+
+impl AvatarRuntimeState {
+    fn new(static_avatar_path: Option<PathBuf>) -> Self {
+        let active_avatar_path = static_avatar_path.clone();
+        let avatar_set_done = active_avatar_path.is_none();
+        Self {
+            static_avatar_path,
+            active_avatar_path,
+            avatar_set_done,
+            last_uploaded_md5: None,
+            last_avatar_upload_at: None,
+            avatar_upload: None,
+            avatar_upload_task: None,
+            avatar_epoch: 0,
+        }
+    }
+
+    fn has_in_flight_upload(&self) -> bool {
+        self.avatar_upload.is_some() || self.avatar_upload_task.is_some()
+    }
+
+    fn cancel_in_flight(&mut self) -> bool {
+        let had_in_flight = self.has_in_flight_upload();
+        self.avatar_upload = None;
+        if let Some(handle) = self.avatar_upload_task.take() {
+            handle.abort();
+        }
+        self.avatar_epoch = self.avatar_epoch.wrapping_add(1);
+        had_in_flight
+    }
+
+    fn apply_update(&mut self, incoming: Option<PathBuf>, now: Instant) {
+        let desired = incoming.or_else(|| self.static_avatar_path.clone());
+        match desired {
+            Some(path) => {
+                let next_md5 = resolve_avatar_file(&path)
+                    .as_deref()
+                    .and_then(|p| md5_hex_of_file(p).ok());
+                let unchanged = self.avatar_set_done
+                    && next_md5.is_some()
+                    && self.last_uploaded_md5.as_deref() == next_md5.as_deref();
+                if unchanged {
+                    self.active_avatar_path = Some(path);
+                    return;
+                }
+                let had_in_flight = self.cancel_in_flight();
+                if had_in_flight && self.last_avatar_upload_at.is_none() {
+                    self.last_avatar_upload_at = Some(now);
+                }
+                self.active_avatar_path = Some(path);
+                self.avatar_set_done = false;
+            }
+            None => {
+                self.cancel_in_flight();
+                self.active_avatar_path = None;
+                self.avatar_set_done = true;
+            }
+        }
+    }
+
+    fn is_ready_to_upload(&self, logged_connected: bool, now: Instant) -> bool {
+        avatar_upload_ready(
+            logged_connected,
+            self.avatar_set_done,
+            self.active_avatar_path.is_some(),
+            self.has_in_flight_upload(),
+            self.last_avatar_upload_at,
+            now,
+            AVATAR_MIN_UPLOAD_INTERVAL,
+        )
+    }
+}
+
+impl Drop for AvatarRuntimeState {
+    fn drop(&mut self) {
+        if let Some(handle) = self.avatar_upload_task.take() {
+            handle.abort();
+        }
+    }
+}
+
+fn avatar_upload_ready(
+    logged_connected: bool,
+    avatar_set_done: bool,
+    has_active_path: bool,
+    upload_in_flight: bool,
+    last_avatar_upload_at: Option<Instant>,
+    now: Instant,
+    min_interval: Duration,
+) -> bool {
+    if !logged_connected || avatar_set_done || !has_active_path || upload_in_flight {
+        return false;
+    }
+    match last_avatar_upload_at {
+        None => true,
+        Some(last) => now.saturating_duration_since(last) >= min_interval,
+    }
 }
 
 fn should_apply_avatar_upload_result(
@@ -246,7 +364,21 @@ fn pick_avatar_file(dir: &Path) -> Option<PathBuf> {
     files.into_iter().next()
 }
 
+fn resolve_avatar_file(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        Some(path.to_path_buf())
+    } else if path.is_dir() {
+        pick_avatar_file(path)
+    } else {
+        None
+    }
+}
+
 fn resolve_avatar_path_from_env() -> Option<PathBuf> {
+    if !env_flag_default("TSBOT_TS3_AVATAR_ENABLED", true) {
+        return None;
+    }
+
     let avatar_file = get_env("TSBOT_TS3_AVATAR_FILE", "");
     let avatar_file = avatar_file.trim();
     if !avatar_file.is_empty() {
@@ -261,10 +393,73 @@ fn resolve_avatar_path_from_env() -> Option<PathBuf> {
     Some(resolve_repo_relative(avatar_dir))
 }
 
-fn md5_hex_of_file(path: &Path) -> Result<String> {
+fn allowed_dynamic_avatar_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_canon_dir = |dir: &Path| {
+        if let Ok(canon) = fs::canonicalize(dir) {
+            if canon.is_dir() && !dirs.contains(&canon) {
+                dirs.push(canon);
+            }
+        }
+    };
+
+    if let Some(parent) = voice_config_path().parent() {
+        push_canon_dir(parent);
+    }
+
+    let avatar_file = get_env("TSBOT_TS3_AVATAR_FILE", "");
+    if !avatar_file.is_empty() {
+        if let Some(parent) = resolve_repo_relative(&avatar_file).parent() {
+            push_canon_dir(parent);
+        }
+    }
+
+    let avatar_dir = get_env("TSBOT_TS3_AVATAR_DIR", "");
+    if !avatar_dir.is_empty() {
+        let dir = resolve_repo_relative(&avatar_dir);
+        push_canon_dir(&dir);
+    }
+
+    dirs
+}
+
+fn validate_dynamic_avatar_path_in_dirs(
+    raw_path: &str,
+    allowed_dirs: &[PathBuf],
+) -> std::result::Result<PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("avatar path is empty".to_string());
+    }
+
+    let resolved = resolve_repo_relative(trimmed);
+    let canonical = fs::canonicalize(&resolved)
+        .map_err(|e| format!("avatar path not accessible: {e}"))?;
+    if !canonical.is_file() {
+        return Err("avatar path is not a regular file".to_string());
+    }
+
+    let in_allowed = allowed_dirs.iter().any(|dir| canonical.starts_with(dir));
+    if !in_allowed {
+        return Err("avatar path outside allowed directories".to_string());
+    }
+
+    Ok(canonical)
+}
+
+fn validate_dynamic_avatar_path(raw_path: &str) -> std::result::Result<PathBuf, String> {
+    let allowed_dirs = allowed_dynamic_avatar_dirs();
+    validate_dynamic_avatar_path_in_dirs(raw_path, &allowed_dirs)
+}
+
+fn read_avatar_file_with_md5(path: &Path) -> Result<(Vec<u8>, String)> {
     let bs = fs::read(path).map_err(|e| anyhow!("read avatar file failed: {e}"))?;
     let digest = md5::compute(&bs);
-    Ok(format!("{:x}", digest))
+    Ok((bs, format!("{:x}", digest)))
+}
+
+fn md5_hex_of_file(path: &Path) -> Result<String> {
+    read_avatar_file_with_md5(path).map(|(_, md5_hex)| md5_hex)
 }
 
 struct ChildKillOnDrop {
@@ -298,6 +493,7 @@ struct VoiceServiceImpl {
     ts3_audio_tx: mpsc::Sender<OutPacket>,
     ts3_notice_tx: mpsc::Sender<(i32, String)>,
     ts3_cmd_tx: mpsc::Sender<OutCommand>,
+    ts3_avatar_tx: watch::Sender<AvatarUpdate>,
     events_tx: broadcast::Sender<voicev1::Event>,
     persist_tx: mpsc::Sender<PersistedVoiceState>,
 }
@@ -493,6 +689,55 @@ impl VoiceService for VoiceServiceImpl {
             ok: true,
             message: "ok".to_string(),
         }))
+    }
+
+    async fn set_avatar(
+        &self,
+        req: Request<voicev1::SetAvatarRequest>,
+    ) -> std::result::Result<Response<voicev1::CommandResponse>, Status> {
+        if !env_flag_default("TSBOT_TS3_AVATAR_ENABLED", true)
+            || !env_flag("TSBOT_TS3_DYNAMIC_COVER_AVATAR")
+        {
+            return Ok(Response::new(voicev1::CommandResponse {
+                ok: true,
+                message: "dynamic avatar disabled".to_string(),
+            }));
+        }
+
+        let file_path = req.into_inner().file_path;
+        let trimmed = file_path.trim();
+        if trimmed.is_empty() {
+            self.ts3_avatar_tx.send_replace(AvatarUpdate::RestoreStatic);
+            emit_log(&self.events_tx, 2, "avatar restore requested");
+            return Ok(Response::new(voicev1::CommandResponse {
+                ok: true,
+                message: "ok".to_string(),
+            }));
+        }
+
+        match validate_dynamic_avatar_path(trimmed) {
+            Ok(canonical_path) => {
+                self.ts3_avatar_tx
+                    .send_replace(AvatarUpdate::Custom(canonical_path.clone()));
+                emit_log(
+                    &self.events_tx,
+                    2,
+                    format!("dynamic avatar requested: {}", canonical_path.display()),
+                );
+                Ok(Response::new(voicev1::CommandResponse {
+                    ok: true,
+                    message: "ok".to_string(),
+                }))
+            }
+            Err(err_msg) => {
+                warn!("set_avatar rejected: {err_msg}");
+                emit_log(&self.events_tx, 3, format!("set_avatar rejected: {err_msg}"));
+                Ok(Response::new(voicev1::CommandResponse {
+                    ok: false,
+                    message: err_msg,
+                }))
+            }
+        }
     }
 
     async fn resume(
@@ -740,14 +985,21 @@ fn load_voice_config() -> Vec<u8> {
     bytes
 }
 
+fn parse_env_flag_default(val: Option<&str>, default: bool) -> bool {
+    match val.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "true" | "yes" | "on") => true,
+        Some("0" | "false" | "no" | "off") => false,
+        _ => default,
+    }
+}
+
+fn env_flag_default(key: &str, default: bool) -> bool {
+    let val = env::var(key).ok();
+    parse_env_flag_default(val.as_deref(), default)
+}
+
 fn env_flag(key: &str) -> bool {
-    matches!(
-        env::var(key)
-            .ok()
-            .map(|v| v.trim().to_ascii_lowercase())
-            .as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    )
+    env_flag_default(key, false)
 }
 
 #[derive(Clone, Debug)]
@@ -1037,10 +1289,7 @@ async fn apply_channel_occupancy(
 
 struct Ts3EventLoopContext<'a> {
     logged_connected: &'a mut bool,
-    avatar_set_done: &'a bool,
-    avatar_path: &'a Option<PathBuf>,
-    avatar_upload: &'a mut Option<AvatarUploadState>,
-    avatar_epoch: &'a mut u64,
+    avatar_state: &'a mut AvatarRuntimeState,
     avatar_done_tx: &'a mpsc::Sender<(u64, std::result::Result<String, String>)>,
     out_buf: &'a mut VecDeque<OutPacket>,
     audio_rx: &'a mut mpsc::Receiver<OutPacket>,
@@ -1051,6 +1300,98 @@ struct Ts3EventLoopContext<'a> {
     ducking: &'a Arc<std::sync::Mutex<VoiceDuckingState>>,
     auto_pause_enabled: bool,
     events_tx: &'a broadcast::Sender<voicev1::Event>,
+}
+
+fn maybe_start_avatar_upload(
+    con: &mut Connection,
+    logged_connected: bool,
+    avatar_state: &mut AvatarRuntimeState,
+    events_tx: &broadcast::Sender<voicev1::Event>,
+) {
+    let now = Instant::now();
+    if let Some(st) = avatar_state.avatar_upload.as_ref() {
+        if now.saturating_duration_since(st.started_at) >= AVATAR_UPLOAD_TIMEOUT {
+            emit_log(
+                events_tx,
+                3,
+                format!(
+                    "avatar upload init timed out after {}s",
+                    AVATAR_UPLOAD_TIMEOUT.as_secs()
+                ),
+            );
+            avatar_state.cancel_in_flight();
+            avatar_state.avatar_set_done = true;
+            avatar_state.last_avatar_upload_at = Some(now);
+        }
+        return;
+    }
+
+    if !avatar_state.is_ready_to_upload(logged_connected, now) {
+        return;
+    }
+
+    let Some(path) = avatar_state.active_avatar_path.clone() else {
+        avatar_state.avatar_set_done = true;
+        return;
+    };
+
+    let Some(p) = resolve_avatar_file(&path) else {
+        if path.is_dir() {
+            emit_log(
+                events_tx,
+                3,
+                format!("avatar dir has no supported images: {}", path.display()),
+            );
+        } else {
+            emit_log(
+                events_tx,
+                3,
+                format!("avatar path not found: {}", path.display()),
+            );
+        }
+        avatar_state.avatar_set_done = true;
+        return;
+    };
+
+    let (bytes, md5_hex) = match read_avatar_file_with_md5(&p) {
+        Ok(v) => v,
+        Err(e) => {
+            emit_log(events_tx, 3, format!("avatar md5 failed: {e}"));
+            avatar_state.avatar_set_done = true;
+            return;
+        }
+    };
+
+    if avatar_state.last_uploaded_md5.as_deref() == Some(md5_hex.as_str()) {
+        avatar_state.avatar_set_done = true;
+        return;
+    }
+
+    let size = bytes.len() as u64;
+    let remote_path = format!("/avatar_{}", md5_hex);
+    match con.upload_file(ChannelId(0), &remote_path, None, size, true, false) {
+        Ok(h) => {
+            avatar_state.avatar_epoch = avatar_state.avatar_epoch.wrapping_add(1);
+            let epoch = avatar_state.avatar_epoch;
+            avatar_state.avatar_upload = Some(AvatarUploadState {
+                handle: h,
+                bytes,
+                md5_hex,
+                epoch,
+                started_at: now,
+            });
+            emit_log(
+                events_tx,
+                2,
+                format!("avatar upload started: {} -> {}", p.display(), remote_path),
+            );
+        }
+        Err(e) => {
+            emit_log(events_tx, 3, format!("avatar upload start failed: {e}"));
+            avatar_state.avatar_set_done = true;
+            avatar_state.last_avatar_upload_at = Some(now);
+        }
+    }
 }
 
 fn teamspeak_chat_event(
@@ -1104,99 +1445,6 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                     ctx.out_buf.clear();
                     while ctx.audio_rx.try_recv().is_ok() {}
                     emit_log(ctx.events_tx, 2, "ts3 connected");
-
-                    if !*ctx.avatar_set_done {
-                        if let Some(path) = ctx.avatar_path.as_ref() {
-                            let avatar_file = if path.is_file() {
-                                Some(path.clone())
-                            } else if path.is_dir() {
-                                pick_avatar_file(path)
-                            } else {
-                                None
-                            };
-
-                            if let Some(p) = avatar_file {
-                                match fs::metadata(&p) {
-                                    Ok(md) => {
-                                        let size = md.len();
-                                        match md5_hex_of_file(&p) {
-                                            Ok(md5_hex) => {
-                                                let remote_path = format!("/avatar_{}", md5_hex);
-                                                match con.upload_file(
-                                                    ChannelId(0),
-                                                    &remote_path,
-                                                    None,
-                                                    size,
-                                                    true,
-                                                    false,
-                                                ) {
-                                                    Ok(h) => {
-                                                        *ctx.avatar_epoch =
-                                                            ctx.avatar_epoch.wrapping_add(1);
-                                                        let epoch = *ctx.avatar_epoch;
-                                                        *ctx.avatar_upload =
-                                                            Some(AvatarUploadState {
-                                                                handle: h,
-                                                                local_path: p.clone(),
-                                                                md5_hex: md5_hex.clone(),
-                                                                epoch,
-                                                            });
-                                                        emit_log(
-                                                            ctx.events_tx,
-                                                            2,
-                                                            format!(
-                                                                "avatar upload started: {} -> {}",
-                                                                p.display(),
-                                                                remote_path
-                                                            ),
-                                                        );
-                                                    }
-                                                    Err(e) => {
-                                                        emit_log(
-                                                            ctx.events_tx,
-                                                            3,
-                                                            format!(
-                                                                "avatar upload start failed: {e}"
-                                                            ),
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            Err(e) => {
-                                                emit_log(
-                                                    ctx.events_tx,
-                                                    3,
-                                                    format!("avatar md5 failed: {e}"),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        emit_log(
-                                            ctx.events_tx,
-                                            3,
-                                            format!("avatar stat failed: {e}"),
-                                        );
-                                    }
-                                }
-                            } else if path.is_dir() {
-                                emit_log(
-                                    ctx.events_tx,
-                                    3,
-                                    format!(
-                                        "avatar dir has no supported images: {}",
-                                        path.display()
-                                    ),
-                                );
-                            } else {
-                                emit_log(
-                                    ctx.events_tx,
-                                    3,
-                                    format!("avatar path not found: {}", path.display()),
-                                );
-                            }
-                        }
-                    }
                 }
 
                 for e in evts {
@@ -1301,8 +1549,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
             Some(Some(Ok(StreamItem::DisconnectedTemporarily(reason)))) => {
                 TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
                 *ctx.logged_connected = false;
-                *ctx.avatar_upload = None;
-                *ctx.avatar_epoch = ctx.avatar_epoch.wrapping_add(1);
+                ctx.avatar_state.cancel_in_flight();
                 ctx.occupancy_debouncer.reset();
                 ctx.out_buf.clear();
                 while ctx.audio_rx.try_recv().is_ok() {}
@@ -1315,19 +1562,22 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
             }
 
             Some(Some(Ok(StreamItem::FileUpload(h, r)))) => {
-                if ctx.avatar_upload.as_ref().is_some_and(|st| st.handle.0 == h.0) {
-                    if let Some(st) = ctx.avatar_upload.take() {
-                        let local_path = st.local_path;
+                if ctx
+                    .avatar_state
+                    .avatar_upload
+                    .as_ref()
+                    .is_some_and(|st| st.handle.0 == h.0)
+                {
+                    if let Some(st) = ctx.avatar_state.avatar_upload.take() {
+                        let bytes = st.bytes;
                         let md5_hex = st.md5_hex;
                         let epoch = st.epoch;
                         let mut stream = r.stream;
                         let avatar_done_tx_clone = ctx.avatar_done_tx.clone();
-                        tokio::spawn(async move {
+                        let jh = tokio::spawn(async move {
                             let upload_res = tokio::time::timeout(AVATAR_UPLOAD_TIMEOUT, async {
-                                let mut file = tokio::fs::File::open(&local_path)
-                                    .await
-                                    .map_err(|e| format!("open avatar file failed: {e}"))?;
-                                tokio::io::copy(&mut file, &mut stream)
+                                stream
+                                    .write_all(&bytes)
                                     .await
                                     .map_err(|e| format!("upload avatar failed: {e}"))?;
                                 let _ = stream.shutdown().await;
@@ -1345,14 +1595,22 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                             };
                             let _ = avatar_done_tx_clone.send((epoch, outcome)).await;
                         });
+                        ctx.avatar_state.avatar_upload_task = Some(jh.abort_handle());
                     }
                 }
             }
 
             Some(Some(Ok(StreamItem::FiletransferFailed(h, e)))) => {
-                if ctx.avatar_upload.as_ref().is_some_and(|st| st.handle.0 == h.0) {
+                if ctx
+                    .avatar_state
+                    .avatar_upload
+                    .as_ref()
+                    .is_some_and(|st| st.handle.0 == h.0)
+                {
                     emit_log(ctx.events_tx, 3, format!("avatar filetransfer failed: {e}"));
-                    *ctx.avatar_upload = None;
+                    ctx.avatar_state.avatar_upload = None;
+                    ctx.avatar_state.avatar_set_done = true;
+                    ctx.avatar_state.last_avatar_upload_at = Some(Instant::now());
                 }
             }
 
@@ -1415,6 +1673,7 @@ async fn ts3_actor(
     mut audio_rx: mpsc::Receiver<OutPacket>,
     mut notice_rx: mpsc::Receiver<(i32, String)>,
     mut cmd_rx: mpsc::Receiver<OutCommand>,
+    mut avatar_rx: watch::Receiver<AvatarUpdate>,
     status: Arc<Mutex<SharedStatus>>,
     playback: Arc<Mutex<Option<PlaybackControl>>>,
     ducking: Arc<std::sync::Mutex<VoiceDuckingState>>,
@@ -1433,7 +1692,7 @@ async fn ts3_actor(
     let channel_id = get_env("TSBOT_TS3_CHANNEL_ID", "");
     let identity_str = get_env("TSBOT_TS3_IDENTITY", "");
     let identity_file = resolve_repo_relative(&get_env("TSBOT_TS3_IDENTITY_FILE", "./logs/identity.json"));
-    let avatar_path = resolve_avatar_path_from_env();
+    let static_avatar_path = resolve_avatar_path_from_env();
 
     let address = format!("{}:{}", host, port);
 
@@ -1502,7 +1761,7 @@ async fn ts3_actor(
     }
 
     let mut out_buf: VecDeque<OutPacket> = VecDeque::with_capacity(400);
-    let mut avatar_set_done = false;
+    let mut avatar_state = AvatarRuntimeState::new(static_avatar_path);
     let mut backoff = Duration::from_secs(1);
     let max_backoff = Duration::from_secs(60);
 
@@ -1558,8 +1817,15 @@ async fn ts3_actor(
 
         let mut logged_connected = false;
         let mut last_muted_warn = Instant::now() - Duration::from_secs(60);
-        let mut avatar_upload: Option<AvatarUploadState> = None;
-        let mut avatar_epoch: u64 = 0;
+        avatar_state.cancel_in_flight();
+        if avatar_rx.has_changed().unwrap_or(false) {
+            let update = avatar_rx.borrow_and_update().clone();
+            match update {
+                AvatarUpdate::Initial => {}
+                AvatarUpdate::RestoreStatic => avatar_state.apply_update(None, Instant::now()),
+                AvatarUpdate::Custom(path) => avatar_state.apply_update(Some(path), Instant::now()),
+            }
+        }
         let (avatar_done_tx, mut avatar_done_rx) =
             mpsc::channel::<(u64, std::result::Result<String, String>)>(4);
         let mut occupancy_debouncer = OccupancyDebouncer::default();
@@ -1595,10 +1861,7 @@ async fn ts3_actor(
                 _ = event_tick.tick() => {
                     let mut ctx = Ts3EventLoopContext {
                         logged_connected: &mut logged_connected,
-                        avatar_set_done: &avatar_set_done,
-                        avatar_path: &avatar_path,
-                        avatar_upload: &mut avatar_upload,
-                        avatar_epoch: &mut avatar_epoch,
+                        avatar_state: &mut avatar_state,
                         avatar_done_tx: &avatar_done_tx,
                         out_buf: &mut out_buf,
                         audio_rx: &mut audio_rx,
@@ -1613,10 +1876,23 @@ async fn ts3_actor(
                     if let Some(err) = drain_ts3_events(&mut con, &mut ctx).await {
                         break 'inner Some(err);
                     }
+                    maybe_start_avatar_upload(
+                        &mut con,
+                        logged_connected,
+                        &mut avatar_state,
+                        &events_tx,
+                    );
                 }
 
                 Some((epoch, outcome)) = avatar_done_rx.recv() => {
-                    if should_apply_avatar_upload_result(epoch, avatar_epoch, avatar_set_done) {
+                    if epoch == avatar_state.avatar_epoch {
+                        avatar_state.avatar_upload_task = None;
+                    }
+                    if should_apply_avatar_upload_result(
+                        epoch,
+                        avatar_state.avatar_epoch,
+                        avatar_state.avatar_set_done,
+                    ) {
                         match outcome {
                             Ok(md5_hex) => {
                                 let mut cmd = OutCommand::new(
@@ -1629,18 +1905,48 @@ async fn ts3_actor(
                                 if let Ok(client) = con.get_tsproto_client_mut() {
                                     if let Err(e) = client.send_packet(cmd.into_packet()) {
                                         emit_log(&events_tx, 3, format!("set avatar flag failed: {e}"));
+                                        avatar_state.avatar_set_done = true;
+                                        avatar_state.last_avatar_upload_at = Some(Instant::now());
                                     } else {
                                         emit_log(&events_tx, 2, format!("avatar updated: {}", md5_hex));
-                                        avatar_set_done = true;
+                                        avatar_state.avatar_set_done = true;
+                                        avatar_state.last_uploaded_md5 = Some(md5_hex);
+                                        avatar_state.last_avatar_upload_at = Some(Instant::now());
                                     }
                                 } else {
                                     emit_log(&events_tx, 3, "set avatar flag skipped: ts3 not connected");
+                                    avatar_state.last_avatar_upload_at = Some(Instant::now());
                                 }
                             }
                             Err(err_msg) => {
                                 emit_log(&events_tx, 3, err_msg);
+                                avatar_state.avatar_set_done = true;
+                                avatar_state.last_avatar_upload_at = Some(Instant::now());
                             }
                         }
+                    }
+                }
+
+                res = avatar_rx.changed() => {
+                    if res.is_ok() {
+                        let update = avatar_rx.borrow_and_update().clone();
+                        match update {
+                            AvatarUpdate::Initial => {}
+                            AvatarUpdate::RestoreStatic => {
+                                avatar_state.apply_update(None, Instant::now());
+                            }
+                            AvatarUpdate::Custom(path) => {
+                                avatar_state.apply_update(Some(path), Instant::now());
+                            }
+                        }
+                        maybe_start_avatar_upload(
+                            &mut con,
+                            logged_connected,
+                            &mut avatar_state,
+                            &events_tx,
+                        );
+                    } else {
+                        break 'outer;
                     }
                 }
 
@@ -1678,10 +1984,7 @@ async fn ts3_actor(
                             // Flush queued outgoing Opus UDP packet immediately without waiting for event_tick.
                             let mut ctx = Ts3EventLoopContext {
                                 logged_connected: &mut logged_connected,
-                                avatar_set_done: &avatar_set_done,
-                                avatar_path: &avatar_path,
-                                avatar_upload: &mut avatar_upload,
-                                avatar_epoch: &mut avatar_epoch,
+                                avatar_state: &mut avatar_state,
                                 avatar_done_tx: &avatar_done_tx,
                                 out_buf: &mut out_buf,
                                 audio_rx: &mut audio_rx,
@@ -1754,6 +2057,8 @@ async fn ts3_actor(
                 }
             }
         };
+
+        avatar_state.cancel_in_flight();
 
         if send_audio_errs > 0 {
             emit_log(
@@ -2251,6 +2556,7 @@ async fn main() -> Result<()> {
     let (ts3_audio_tx, ts3_audio_rx) = mpsc::channel::<OutPacket>(200);
     let (ts3_notice_tx, ts3_notice_rx) = mpsc::channel::<(i32, String)>(50);
     let (ts3_cmd_tx, ts3_cmd_rx) = mpsc::channel::<OutCommand>(50);
+    let (ts3_avatar_tx, ts3_avatar_rx) = watch::channel::<AvatarUpdate>(AvatarUpdate::Initial);
 
     let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(512);
 
@@ -2309,6 +2615,8 @@ async fn main() -> Result<()> {
         ducking_volume_percent = ducking_cfg.volume_percent,
         auto_pause_empty_channel = env_flag("TSBOT_VOICE_AUTO_PAUSE_EMPTY_CHANNEL"),
         loudnorm_enabled = loudnorm_enabled,
+        avatar_enabled = env_flag_default("TSBOT_TS3_AVATAR_ENABLED", true),
+        dynamic_cover_avatar = env_flag("TSBOT_TS3_DYNAMIC_COVER_AVATAR"),
         "voice behavior flags loaded"
     );
 
@@ -2323,6 +2631,7 @@ async fn main() -> Result<()> {
                 ts3_audio_rx,
                 ts3_notice_rx,
                 ts3_cmd_rx,
+                ts3_avatar_rx,
                 status_clone,
                 playback_clone,
                 ducking_clone,
@@ -2396,6 +2705,7 @@ async fn main() -> Result<()> {
         ts3_audio_tx,
         ts3_notice_tx,
         ts3_cmd_tx,
+        ts3_avatar_tx,
         events_tx,
         persist_tx,
     };
@@ -2687,6 +2997,7 @@ mod main_tests {
         let (ts3_audio_tx, _ts3_audio_rx) = mpsc::channel::<OutPacket>(4);
         let (ts3_notice_tx, _ts3_notice_rx) = mpsc::channel::<(i32, String)>(4);
         let (ts3_cmd_tx, _ts3_cmd_rx) = mpsc::channel::<OutCommand>(4);
+        let (ts3_avatar_tx, _ts3_avatar_rx) = watch::channel(AvatarUpdate::Initial);
         let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
         let (persist_tx, mut persist_rx) = mpsc::channel::<PersistedVoiceState>(4);
 
@@ -2698,6 +3009,7 @@ mod main_tests {
             ts3_audio_tx,
             ts3_notice_tx,
             ts3_cmd_tx,
+            ts3_avatar_tx,
             events_tx,
             persist_tx,
         };
@@ -2776,6 +3088,7 @@ mod main_tests {
         let (ts3_audio_tx, _ts3_audio_rx) = mpsc::channel::<OutPacket>(4);
         let (ts3_notice_tx, _ts3_notice_rx) = mpsc::channel::<(i32, String)>(4);
         let (ts3_cmd_tx, _ts3_cmd_rx) = mpsc::channel::<OutCommand>(4);
+        let (ts3_avatar_tx, _ts3_avatar_rx) = watch::channel(AvatarUpdate::Initial);
         let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
         let (persist_tx, mut persist_rx) = mpsc::channel::<PersistedVoiceState>(4);
 
@@ -2787,6 +3100,7 @@ mod main_tests {
             ts3_audio_tx,
             ts3_notice_tx,
             ts3_cmd_tx,
+            ts3_avatar_tx,
             events_tx,
             persist_tx,
         };
@@ -2862,5 +3176,338 @@ mod main_tests {
         assert!(!should_apply_avatar_upload_result(1, 2, false));
         assert!(!should_apply_avatar_upload_result(2, 1, false));
         assert!(!should_apply_avatar_upload_result(1, 1, true));
+    }
+
+    static AVATAR_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    struct EnvRestoreGuard {
+        saved: Vec<(String, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvRestoreGuard {
+        fn new() -> Self {
+            Self { saved: Vec::new() }
+        }
+
+        fn set(&mut self, key: &str, value: Option<&str>) {
+            if !self.saved.iter().any(|(k, _)| k == key) {
+                self.saved.push((key.to_string(), env::var_os(key)));
+            }
+            match value {
+                Some(v) => env::set_var(key, v),
+                None => env::remove_var(key),
+            }
+        }
+    }
+
+    impl Drop for EnvRestoreGuard {
+        fn drop(&mut self) {
+            for (k, v) in self.saved.iter().rev() {
+                match v {
+                    Some(prev) => env::set_var(k, prev),
+                    None => env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            use std::sync::atomic::AtomicU64;
+            static COUNTER: AtomicU64 = AtomicU64::new(1);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = env::temp_dir().join(format!(
+                "tsbot-voice-avatar-{label}-{}-{n}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("create temp test dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn env_flag_default_respects_defaults_and_boolean_strings() {
+        let _lock = AVATAR_ENV_LOCK.blocking_lock();
+        let mut env_guard = EnvRestoreGuard::new();
+        let key = "TSBOT_TEST_AVATAR_FLAG_DEFAULT";
+
+        env_guard.set(key, None);
+        assert!(env_flag_default(key, true));
+        assert!(!env_flag_default(key, false));
+
+        env_guard.set(key, Some(""));
+        assert!(env_flag_default(key, true));
+        assert!(!env_flag_default(key, false));
+
+        env_guard.set(key, Some("   "));
+        assert!(env_flag_default(key, true));
+        assert!(!env_flag_default(key, false));
+
+        for falsy in ["0", "false", "FALSE", "off", "no", "  No "] {
+            env_guard.set(key, Some(falsy));
+            assert!(!env_flag_default(key, true), "expected false for {falsy:?}");
+            assert!(!env_flag_default(key, false), "expected false for {falsy:?}");
+        }
+
+        for truthy in ["1", "true", "TRUE", "on", "yes", "  Yes "] {
+            env_guard.set(key, Some(truthy));
+            assert!(env_flag_default(key, true), "expected true for {truthy:?}");
+            assert!(env_flag_default(key, false), "expected true for {truthy:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_avatar_path_from_env_respects_avatar_enabled_flag() {
+        let _lock = AVATAR_ENV_LOCK.blocking_lock();
+        let mut env_guard = EnvRestoreGuard::new();
+        env_guard.set("TSBOT_TS3_AVATAR_FILE", Some("./data/uploads/teamspeak-avatar"));
+        env_guard.set("TSBOT_TS3_AVATAR_DIR", Some("./avatars"));
+
+        // Absent or empty defaults to enabled.
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", None);
+        assert!(resolve_avatar_path_from_env().is_some());
+
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", Some(""));
+        assert!(resolve_avatar_path_from_env().is_some());
+
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", Some("true"));
+        assert!(resolve_avatar_path_from_env().is_some());
+
+        // Disabled returns None even when file/dir are configured.
+        for disabled in ["0", "false", "off", "no"] {
+            env_guard.set("TSBOT_TS3_AVATAR_ENABLED", Some(disabled));
+            assert!(
+                resolve_avatar_path_from_env().is_none(),
+                "expected None when TSBOT_TS3_AVATAR_ENABLED={disabled}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_dynamic_avatar_path_allows_shared_dir_and_blocks_traversal_and_missing() {
+        let _lock = AVATAR_ENV_LOCK.blocking_lock();
+        let mut env_guard = EnvRestoreGuard::new();
+        let root = TempDirGuard::new("validate");
+        let logs_dir = root.0.join("logs");
+        let uploads_dir = root.0.join("uploads");
+        let outside_dir = root.0.join("outside");
+        fs::create_dir_all(&logs_dir).unwrap();
+        fs::create_dir_all(&uploads_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let cfg_file = logs_dir.join("voice-service.json");
+        let cover_file = logs_dir.join("ts3-cover-avatar.jpg");
+        let static_file = uploads_dir.join("teamspeak-avatar");
+        let outside_file = outside_dir.join("secret.jpg");
+        fs::write(&cover_file, b"\xff\xd8\xff\xe0test-cover").unwrap();
+        fs::write(&static_file, b"\x89PNG\r\n\x1a\ntest-static").unwrap();
+        fs::write(&outside_file, b"\xff\xd8\xff\xe0outside").unwrap();
+
+        env_guard.set("TSBOT_VOICE_CONFIG_FILE", Some(cfg_file.to_str().unwrap()));
+        env_guard.set("TSBOT_TS3_AVATAR_FILE", Some(static_file.to_str().unwrap()));
+        env_guard.set("TSBOT_TS3_AVATAR_DIR", None);
+
+        // Valid image inside allowed logs/ dir is accepted.
+        let validated = validate_dynamic_avatar_path(cover_file.to_str().unwrap())
+            .expect("valid image inside logs dir must be accepted");
+        assert_eq!(validated, fs::canonicalize(&cover_file).unwrap());
+
+        // Valid image inside configured TSBOT_TS3_AVATAR_FILE parent dir is also accepted.
+        let validated_static = validate_dynamic_avatar_path(static_file.to_str().unwrap())
+            .expect("valid image inside static avatar parent dir must be accepted");
+        assert_eq!(validated_static, fs::canonicalize(&static_file).unwrap());
+
+        // Non-existent file is rejected.
+        let missing = logs_dir.join("does-not-exist.jpg");
+        assert!(validate_dynamic_avatar_path(missing.to_str().unwrap()).is_err());
+
+        // Directory itself is rejected.
+        assert!(validate_dynamic_avatar_path(logs_dir.to_str().unwrap()).is_err());
+
+        // Direct path outside allowed dirs is rejected.
+        assert!(validate_dynamic_avatar_path(outside_file.to_str().unwrap()).is_err());
+
+        // Path traversal escaping logs/ into outside/ is rejected.
+        let traversal = logs_dir.join("..").join("outside").join("secret.jpg");
+        assert!(validate_dynamic_avatar_path(traversal.to_str().unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn set_avatar_rpc_handles_disabled_invalid_valid_and_restore_paths() {
+        let _lock = AVATAR_ENV_LOCK.lock().await;
+        let mut env_guard = EnvRestoreGuard::new();
+        let root = TempDirGuard::new("rpc");
+        let logs_dir = root.0.join("logs");
+        let outside_dir = root.0.join("outside");
+        fs::create_dir_all(&logs_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let cfg_file = logs_dir.join("voice-service.json");
+        let cover_file = logs_dir.join("ts3-cover-avatar.jpg");
+        let outside_file = outside_dir.join("secret.jpg");
+        fs::write(&cover_file, b"\xff\xd8\xff\xe0cover").unwrap();
+        fs::write(&outside_file, b"\xff\xd8\xff\xe0outside").unwrap();
+
+        env_guard.set("TSBOT_VOICE_CONFIG_FILE", Some(cfg_file.to_str().unwrap()));
+        env_guard.set("TSBOT_TS3_AVATAR_FILE", None);
+        env_guard.set("TSBOT_TS3_AVATAR_DIR", None);
+
+        let status = Arc::new(Mutex::new(SharedStatus::idle()));
+        let playback = Arc::new(Mutex::new(None));
+        let ducking = Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(
+            VoiceDuckingConfig::default(),
+        )));
+        let (ts3_audio_tx, _ts3_audio_rx) = mpsc::channel::<OutPacket>(4);
+        let (ts3_notice_tx, _ts3_notice_rx) = mpsc::channel::<(i32, String)>(4);
+        let (ts3_cmd_tx, _ts3_cmd_rx) = mpsc::channel::<OutCommand>(4);
+        let (ts3_avatar_tx, mut ts3_avatar_rx) = watch::channel(AvatarUpdate::Initial);
+        let (events_tx, _events_rx) = broadcast::channel::<voicev1::Event>(16);
+        let (persist_tx, _persist_rx) = mpsc::channel::<PersistedVoiceState>(4);
+
+        let svc = VoiceServiceImpl {
+            status,
+            playback,
+            ducking,
+            loudnorm_enabled: false,
+            ts3_audio_tx,
+            ts3_notice_tx,
+            ts3_cmd_tx,
+            ts3_avatar_tx,
+            events_tx,
+            persist_tx,
+        };
+
+        // 1. Disabled by default (TSBOT_TS3_DYNAMIC_COVER_AVATAR unset) -> ok: true, no signal sent.
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", None);
+        env_guard.set("TSBOT_TS3_DYNAMIC_COVER_AVATAR", None);
+        let resp = svc
+            .set_avatar(Request::new(voicev1::SetAvatarRequest {
+                file_path: outside_file.to_string_lossy().into_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.ok);
+        assert_eq!(resp.message, "dynamic avatar disabled");
+        assert!(!ts3_avatar_rx.has_changed().unwrap());
+
+        // 2. Dynamic enabled, but master TSBOT_TS3_AVATAR_ENABLED=0 -> ok: true, no signal sent.
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", Some("0"));
+        env_guard.set("TSBOT_TS3_DYNAMIC_COVER_AVATAR", Some("1"));
+        let resp = svc
+            .set_avatar(Request::new(voicev1::SetAvatarRequest {
+                file_path: cover_file.to_string_lossy().into_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.ok);
+        assert_eq!(resp.message, "dynamic avatar disabled");
+        assert!(!ts3_avatar_rx.has_changed().unwrap());
+
+        // 3. Enabled (master unset defaults to true, dynamic=true) -> outside path rejected.
+        env_guard.set("TSBOT_TS3_AVATAR_ENABLED", None);
+        env_guard.set("TSBOT_TS3_DYNAMIC_COVER_AVATAR", Some("true"));
+        let resp = svc
+            .set_avatar(Request::new(voicev1::SetAvatarRequest {
+                file_path: outside_file.to_string_lossy().into_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(!resp.ok);
+        assert!(!ts3_avatar_rx.has_changed().unwrap());
+
+        // 4. Valid file inside allowed dir is canonicalized and queued.
+        let resp = svc
+            .set_avatar(Request::new(voicev1::SetAvatarRequest {
+                file_path: cover_file.to_string_lossy().into_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.ok);
+        assert!(ts3_avatar_rx.has_changed().unwrap());
+        assert_eq!(
+            *ts3_avatar_rx.borrow_and_update(),
+            AvatarUpdate::Custom(fs::canonicalize(&cover_file).unwrap())
+        );
+
+        // 5. Empty path queues static avatar restoration.
+        let resp = svc
+            .set_avatar(Request::new(voicev1::SetAvatarRequest {
+                file_path: "   ".to_string(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.ok);
+        assert!(ts3_avatar_rx.has_changed().unwrap());
+        assert_eq!(*ts3_avatar_rx.borrow_and_update(), AvatarUpdate::RestoreStatic);
+    }
+
+    #[test]
+    fn avatar_runtime_state_rate_limits_dedupes_md5_and_restores_static() {
+        let root = TempDirGuard::new("runtime");
+        let static_file = root.0.join("static.png");
+        let cover_file = root.0.join("cover.jpg");
+        fs::write(&static_file, b"static-avatar-v1").unwrap();
+        fs::write(&cover_file, b"cover-avatar-v1").unwrap();
+
+        let static_md5 = md5_hex_of_file(&static_file).unwrap();
+        let cover_v1_md5 = md5_hex_of_file(&cover_file).unwrap();
+
+        let t0 = Instant::now();
+        let mut state = AvatarRuntimeState::new(Some(static_file.clone()));
+
+        // Initial startup upload is immediately ready once connected (no rate-limit delay).
+        assert!(!state.is_ready_to_upload(false, t0));
+        assert!(state.is_ready_to_upload(true, t0));
+
+        // Simulate startup upload completion.
+        state.avatar_set_done = true;
+        state.last_uploaded_md5 = Some(static_md5.clone());
+        state.last_avatar_upload_at = Some(t0);
+        assert!(!state.is_ready_to_upload(true, t0));
+
+        // Same MD5 restore does not trigger re-upload.
+        let epoch_before = state.avatar_epoch;
+        state.apply_update(None, t0 + Duration::from_millis(100));
+        assert!(state.avatar_set_done);
+        assert_eq!(state.avatar_epoch, epoch_before);
+
+        // Different cover triggers re-upload, rate-limited until >= 2s after last upload.
+        state.apply_update(Some(cover_file.clone()), t0 + Duration::from_millis(500));
+        assert!(!state.avatar_set_done);
+        assert_eq!(state.active_avatar_path.as_ref(), Some(&cover_file));
+        assert_eq!(state.avatar_epoch, epoch_before.wrapping_add(1));
+        assert!(!state.is_ready_to_upload(true, t0 + Duration::from_millis(1500)));
+        assert!(state.is_ready_to_upload(true, t0 + Duration::from_secs(2)));
+
+        // Mark cover v1 uploaded, then overwrite the SAME path with new bytes -> MD5 differs -> re-uploads.
+        state.avatar_set_done = true;
+        state.last_uploaded_md5 = Some(cover_v1_md5);
+        state.last_avatar_upload_at = Some(t0 + Duration::from_secs(2));
+        fs::write(&cover_file, b"cover-avatar-v2-different").unwrap();
+        state.apply_update(Some(cover_file.clone()), t0 + Duration::from_secs(5));
+        assert!(!state.avatar_set_done);
+        assert!(state.is_ready_to_upload(true, t0 + Duration::from_secs(5)));
+
+        // Without a static avatar, None clears active_avatar_path and marks done.
+        let mut no_static = AvatarRuntimeState::new(None);
+        assert!(no_static.avatar_set_done);
+        no_static.apply_update(Some(cover_file.clone()), t0);
+        assert!(!no_static.avatar_set_done);
+        no_static.apply_update(None, t0 + Duration::from_millis(10));
+        assert!(no_static.active_avatar_path.is_none());
+        assert!(no_static.avatar_set_done);
     }
 }

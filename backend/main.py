@@ -129,6 +129,7 @@ from .song_ref import (
     resolve_share_text,
     split_chat_chunks,
 )
+from .ts_avatar import prepare_dynamic_cover_avatar
 from .jellyfin import (
     ALLOWED_IMAGE_CONTENT_TYPES,
     JellyfinClient,
@@ -185,6 +186,7 @@ kugou = KugouClient()
 upload_media = UploadMediaManager()
 qq_oauth_client = QQOAuthRefreshClient()
 _startup_resume_task: asyncio.Task | None = None
+_dynamic_avatar_task: asyncio.Task | None = None
 _TS_SEARCH_RESULTS_TTL_S = 600.0
 _ts_search_results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
@@ -713,6 +715,85 @@ def _record_login_failure(request: Request) -> None:
     _login_attempts[key] = (failures, time.monotonic() + delay if delay else 0.0)
 
 
+def _require_source_enabled(enabled: bool, label: str) -> None:
+    if not enabled:
+        raise HTTPException(status_code=403, detail=f"{label}音源未启用（可在 Web 设置中开启）")
+
+
+async def _reconcile_levels_service() -> None:
+    global _levels_task
+    prev = _levels_task
+    _levels_task = None
+    if prev is not None and not prev.done():
+        prev.cancel()
+        try:
+            await prev
+        except (asyncio.CancelledError, Exception):
+            pass
+    if settings.levels_enabled:
+        from .levels import LevelService
+        try:
+            _levels_task = asyncio.create_task(LevelService(settings).run())
+        except Exception as exc:
+            logger.error("Level service configuration failed: %s", type(exc).__name__)
+
+
+def _schedule_dynamic_cover_avatar(
+    *,
+    track_id: str,
+    cover_url: str,
+    request_generation: int | None,
+) -> None:
+    global _dynamic_avatar_task
+    if not (settings.ts3_avatar_enabled and settings.ts3_dynamic_cover_avatar):
+        return
+    if _dynamic_avatar_task is not None and not _dynamic_avatar_task.done():
+        _dynamic_avatar_task.cancel()
+
+    async def _worker() -> None:
+        try:
+            path = await prepare_dynamic_cover_avatar(
+                track_id=track_id,
+                cover_url=cover_url,
+                voice_config_file=str(settings.voice_config_file or "./logs/voice-service.json"),
+                repo_root=REPO_ROOT,
+                jellyfin_client=jellyfin,
+            )
+            if request_generation is not None and not await _is_play_request_current(request_generation):
+                return
+            await voice.set_avatar(str(path) if path is not None else "")
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            logger.debug("dynamic cover avatar update skipped: %s", type(exc).__name__)
+
+    try:
+        _dynamic_avatar_task = asyncio.create_task(_worker())
+    except RuntimeError:
+        pass
+
+
+def _schedule_restore_static_avatar() -> None:
+    global _dynamic_avatar_task
+    if not settings.ts3_dynamic_cover_avatar:
+        return
+    if _dynamic_avatar_task is not None and not _dynamic_avatar_task.done():
+        _dynamic_avatar_task.cancel()
+
+    async def _worker() -> None:
+        try:
+            await voice.set_avatar("")
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            pass
+
+    try:
+        _dynamic_avatar_task = asyncio.create_task(_worker())
+    except RuntimeError:
+        pass
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     global _levels_task
@@ -720,12 +801,6 @@ async def _startup() -> None:
     global _main_loop
     create_db_and_tables()
     _load_bilibili_playwright_fallback_flag()
-    if settings.levels_enabled and (_levels_task is None or _levels_task.done()):
-        from .levels import LevelService
-        try:
-            _levels_task = asyncio.create_task(LevelService(settings).run())
-        except Exception as exc:
-            logger.error("Level service configuration failed: %s", type(exc).__name__)
 
     bootstrap_session = new_session()
     try:
@@ -733,6 +808,8 @@ async def _startup() -> None:
         initialize_runtime_settings(bootstrap_session)
     finally:
         bootstrap_session.close()
+
+    await _reconcile_levels_service()
 
     netease._base = settings.netease_api_base.rstrip("/")
     _sync_provider_runtime_configs()
@@ -763,8 +840,11 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
-    global _levels_task, _startup_resume_task
+    global _levels_task, _startup_resume_task, _dynamic_avatar_task
     qq_managed_session.stop()
+    if _dynamic_avatar_task is not None:
+        _dynamic_avatar_task.cancel()
+        _dynamic_avatar_task = None
     if _startup_resume_task is not None:
         _startup_resume_task.cancel()
         _startup_resume_task = None
@@ -924,6 +1004,8 @@ async def _build_ts_description(*, queue_preview: int = 5) -> str:
 
 def _schedule_ts_description_update() -> None:
     global _ts_desc_task, _ts_desc_requested
+    if not settings.ts_description_sync_enabled:
+        return
 
     _ts_desc_requested = True
 
@@ -1384,11 +1466,12 @@ async def _start_resolved_queue_item(
     try:
         source_tag = str(item.track_id or "").split(":", 1)[0] if ":" in str(item.track_id or "") else "netease"
         duration_s = float(item.duration) / 1000.0 if (item.duration and int(item.duration) > 0) else 0.0
+        effective_notice = notice if settings.chat_announce_enabled else ""
         await voice.play(
             source_url=source_url,
             title=item.title,
             requested_by=requested_by,
-            notice=notice,
+            notice=effective_notice,
             artist=str(item.artist or ""),
             album=str(item.album or ""),
             artwork_url=str(item.cover_url or ""),
@@ -1401,6 +1484,11 @@ async def _start_resolved_queue_item(
         raise
     if not await _is_play_request_current(request_generation):
         return
+    _schedule_dynamic_cover_avatar(
+        track_id=str(item.track_id or ""),
+        cover_url=str(item.cover_url or ""),
+        request_generation=request_generation,
+    )
     if item.track_id.startswith("jellyfin:"):
         _fire_jellyfin_report(jellyfin.report_track_start(item.track_id.split(":", 1)[1], prev_position_s=prev_pos_s))
     else:
@@ -1594,10 +1682,11 @@ async def _auto_play_next_from_queue(
             removed_rank = await _delete_queue_item(item_id)
             if removed_rank is not None:
                 recovery.removed_cursor = (item_id, removed_rank)
-            try:
-                await voice.send_notice(f"歌曲不可播放，已跳过并删除: #{item_id}", target_mode=2)
-            except Exception:
-                pass
+            if settings.chat_announce_enabled:
+                try:
+                    await voice.send_notice(f"歌曲不可播放，已跳过并删除: #{item_id}", target_mode=2)
+                except Exception:
+                    pass
             if _play_request_generation != generation_before_play + 1:
                 if recovery is not None:
                     recovery.superseded = True
@@ -3614,6 +3703,7 @@ async def voice_stop() -> dict:
     await _set_now_playing_queue_item(None)
     _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
     await voice.stop()
+    _schedule_restore_static_avatar()
     _cleanup_unreferenced_uploads()
     return {"ok": True}
 
@@ -3828,6 +3918,7 @@ async def voice_repeat(req: RepeatRequest) -> dict:
 
 @app.get("/search", response_model=SearchResponse)
 async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchResponse:
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
     data = await netease.search(keywords=keywords, limit=limit, offset=offset)
     try:
         songs = (((data or {}).get("result") or {}).get("songs") or [])
@@ -4988,6 +5079,8 @@ async def _bridge_spotify_track(
     for prov in providers:
         try:
             if prov == "ytdlp":
+                if not settings.ytdlp_enabled:
+                    continue
                 found = await asyncio.to_thread(
                     search_ytdlp,
                     query,
@@ -5014,6 +5107,8 @@ async def _bridge_spotify_track(
                 return ids[0], str(chosen.get("title") or track.title), str(chosen.get("artist") or track.artist), "ytdlp"
 
             if prov == "netease":
+                if not settings.netease_enabled:
+                    continue
                 raw = await netease.search(keywords=query, limit=1)
                 meta = _extract_song_meta_from_search_first(raw)
                 if meta is None:
@@ -5031,6 +5126,8 @@ async def _bridge_spotify_track(
                 return qid, title or track.title, artist or track.artist, "netease"
 
             if prov == "qqmusic":
+                if not settings.qqmusic_enabled:
+                    continue
                 res = await qqmusic.search_songs(query, limit=1, page=1)
                 songs = res.get("songs") or []
                 if not songs:
@@ -5372,10 +5469,12 @@ async def _handle_chat_command(
             return
 
         if cmd in {"bilibili_season", "bilibili_fav"}:
+            _require_source_enabled(settings.bilibili_enabled, "B站")
             await _handle_bilibili_collection_chat(cmd, arg, reply)
             return
 
         if cmd in {"ytdlp_play", "ytdlp_add"}:
+            _require_source_enabled(settings.ytdlp_enabled, "yt-dlp")
             query_or_url = strip_chat_url(arg)
             if not query_or_url:
                 await reply("用法: yt <关键词或链接>（立即播放）；ytadd <关键词或链接>（加入队列）。")
@@ -5425,6 +5524,7 @@ async def _handle_chat_command(
             return
 
         if cmd in {"url_play", "url_add"}:
+            _require_source_enabled(settings.direct_url_enabled, "直链/电台")
             raw_url = strip_chat_url(arg)
             if not raw_url:
                 await reply("用法: 直链|url <http(s)音频链接>（立即播放）；urladd <链接>（加入队列）。")
@@ -5453,6 +5553,7 @@ async def _handle_chat_command(
             return
 
         if cmd in {"local_play", "local_add"}:
+            _require_source_enabled(settings.local_music_enabled, "本地音频")
             if not arg:
                 await reply("用法: 本地|local <文件名关键词>（立即播放）；localadd <关键词>（加入队列）。")
                 return
@@ -5484,6 +5585,7 @@ async def _handle_chat_command(
             return
 
         if cmd in {"bilibili_play", "bilibili_add"}:
+            _require_source_enabled(settings.bilibili_enabled, "B站")
             video_id = _parse_bilibili_chat_video_id(arg)
             if not video_id:
                 await reply("用法: b站 <BV号或完整B站视频链接>（立即播放）；点播b站 <BV号或链接>（加入队列）。BV号应为 BV 加 10 位字母或数字。")
@@ -5579,8 +5681,10 @@ async def _handle_chat_command(
             resolved_pl = await resolve_share_text(arg)
             if resolved_pl and resolved_pl.kind == "playlist":
                 if resolved_pl.platform == "netease":
+                    _require_source_enabled(settings.netease_enabled, "网易云音乐")
                     selected_playlist = {"id": resolved_pl.item_id, "name": ""}
                 elif resolved_pl.platform == "qqmusic":
+                    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
                     qq_tracks = await _enqueue_qq_playlist_by_id(resolved_pl.item_id, requested_by=invoker_name or "chat")
                     await reply(_qq_playlist_import_notice(qq_tracks))
                     return
@@ -5595,6 +5699,7 @@ async def _handle_chat_command(
                     await reply(f"已桥接 Spotify 歌单《{sp_res['title']}》，加入 {sp_res['added']} 首{suffix}")
                     return
                 elif resolved_pl.platform == "youtube":
+                    _require_source_enabled(settings.ytdlp_enabled, "yt-dlp")
                     resolved_yt = await asyncio.to_thread(
                         resolve_ytdlp_url,
                         resolved_pl.resolved_url,
@@ -5861,6 +5966,7 @@ async def _handle_chat_command(
             remembered: list[dict[str, Any]] = []
             lines: list[str] = []
             if search_platform == "qqmusic":
+                _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
                 res = await qqmusic.search_songs(search_query, limit=5, page=1)
                 for i, s in enumerate((res.get("songs") or [])[:5], start=1):
                     mid = str(s.get("mid") or s.get("songmid") or "")
@@ -5887,6 +5993,7 @@ async def _handle_chat_command(
                     remembered.append({"platform": "jellyfin", "id": s["id"], "title": s["name"], "artist": s["artist"], "album": s["album"], "duration_ms": s.get("duration_ms"), "cover_url": s.get("cover_url") or ""})
                     lines.append(f"#{i} [Jellyfin] {s['name']} - {s['artist']}".strip())
             else:
+                _require_source_enabled(settings.netease_enabled, "网易云音乐")
                 raw = await netease.search(keywords=search_query, limit=5)
                 songs = (((raw or {}).get("result") or {}).get("songs") or [])
                 for i, s in enumerate(songs[:5], start=1):
@@ -5986,6 +6093,18 @@ async def _handle_chat_command(
             else:
                 resolved_share = await resolve_share_text(arg)
                 if resolved_share is not None:
+                    _share_checks = {
+                        None: (settings.netease_enabled, "网易云音乐"),
+                        "netease": (settings.netease_enabled, "网易云音乐"),
+                        "qqmusic": (settings.qqmusic_enabled, "QQ 音乐"),
+                        "bilibili": (settings.bilibili_enabled, "B站"),
+                        "kugou": (settings.kugou_enabled, "酷狗音乐"),
+                        "youtube": (settings.ytdlp_enabled, "yt-dlp"),
+                        "spotify": (settings.spotify_bridge_enabled, "Spotify 桥接"),
+                    }
+                    if resolved_share.platform in _share_checks:
+                        _enabled_flag, _plat_label = _share_checks[resolved_share.platform]
+                        _require_source_enabled(_enabled_flag, _plat_label)
                     if resolved_share.kind == "playlist":
                         if resolved_share.platform == "netease":
                             cookie = _get_admin_cookie_or_none()
@@ -6134,6 +6253,7 @@ async def _handle_chat_command(
                 song_id = _try_parse_song_id(arg)
                 title = ""
                 artist = ""
+                _require_source_enabled(settings.netease_enabled, "网易云音乐")
 
                 if song_id is None:
                     raw = await netease.search(keywords=arg, limit=1)
@@ -6202,7 +6322,10 @@ async def _handle_chat_command(
             await reply("加载失败：需要 VIP/付费账号（已尝试试听/降码率，如仍失败请换歌）")
             return
         if e.status_code == 403:
-            await reply("加载失败：无版权/地区限制/不可播放")
+            if detail and "未启用" in detail:
+                await reply(detail)
+            else:
+                await reply("加载失败：无版权/地区限制/不可播放")
             return
         if detail:
             await reply(f"error: {e.status_code}: {detail}")
@@ -6229,6 +6352,10 @@ async def _handle_playback_finished(source_url: str) -> None:
         _cleanup_unreferenced_uploads()
         return
     await _continue_auto_play(item_id, repeat_finished=True)
+    async with _playback_lock:
+        still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
+    if still_idle:
+        _schedule_restore_static_avatar()
     _cleanup_unreferenced_uploads()
 
 
@@ -6442,10 +6569,11 @@ async def _handle_playback_error(source_url: str) -> None:
     _fire_jellyfin_report(jellyfin.report_track_stop(position_s=elapsed_s))
     request_generation = _play_request_generation
     removed_rank = await _delete_queue_item(item_id)
-    try:
-        await voice.send_notice(f"播放失败，已跳过并删除: #{item_id}\n将播放下一首", target_mode=2)
-    except Exception:
-        pass
+    if settings.chat_announce_enabled:
+        try:
+            await voice.send_notice(f"播放失败，已跳过并删除: #{item_id}\n将播放下一首", target_mode=2)
+        except Exception:
+            pass
     async with _playback_lock:
         has_pending_request = _pending_play_request_generation is not None
         has_current_track = _current_queue_item_id is not None
@@ -6552,12 +6680,23 @@ def _public_features_payload() -> dict[str, Any]:
         "auto_resume_queue_on_startup": bool(settings.auto_resume_queue_on_startup),
         "upload_media_enabled": bool(settings.upload_media_enabled),
         "upload_media_max_mb": int(settings.upload_media_max_mb or 200),
+        "netease_enabled": bool(settings.netease_enabled),
+        "qqmusic_enabled": bool(settings.qqmusic_enabled),
+        "bilibili_enabled": bool(settings.bilibili_enabled),
+        "ytdlp_enabled": bool(settings.ytdlp_enabled),
+        "direct_url_enabled": bool(settings.direct_url_enabled),
+        "local_music_enabled": bool(settings.local_music_enabled),
         "jellyfin_enabled": bool(jellyfin.enabled),
         "kugou_enabled": bool(settings.kugou_enabled),
         "qqmusic_configured": bool(qqmusic.get_cookie()),
         "qqmusic_auto_renew_enabled": bool(settings.qqmusic_auto_renew_enabled),
         "spotify_bridge_enabled": bool(settings.spotify_bridge_enabled),
         "ytdlp_sponsorblock_enabled": bool(settings.ytdlp_sponsorblock_enabled),
+        "levels_enabled": bool(settings.levels_enabled),
+        "chat_announce_enabled": bool(settings.chat_announce_enabled),
+        "ts_description_sync_enabled": bool(settings.ts_description_sync_enabled),
+        "ts3_avatar_enabled": bool(settings.ts3_avatar_enabled),
+        "ts3_dynamic_cover_avatar": bool(settings.ts3_dynamic_cover_avatar),
     }
 
 
@@ -6720,6 +6859,13 @@ async def admin_update_settings(
             await voice.close()
         if "voice" in effects and any(key.startswith("voice.description_") for key in req.values):
             _schedule_ts_description_update()
+        if any(key.startswith("backend.levels_") for key in req.values):
+            await _reconcile_levels_service()
+        if "voice.ts3_dynamic_cover_avatar" in req.values and not settings.ts3_dynamic_cover_avatar:
+            try:
+                await voice.set_avatar("")
+            except Exception:
+                pass
     return {
         "ok": True,
         "voice_restart_requested": req.apply and "voice" in effects,
@@ -7056,6 +7202,7 @@ async def netease_playlists(request: Request) -> dict:
 
 @app.post("/queue/netease")
 async def add_queue_netease(req: AddNeteaseQueueRequest) -> dict:
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
     try:
         item_id, trial = await _enqueue_netease_song(
             song_id=req.song_id,
@@ -7078,6 +7225,7 @@ async def add_queue_netease(req: AddNeteaseQueueRequest) -> dict:
 
 @app.post("/queue/qqmusic")
 async def add_queue_qqmusic(req: AddQQMusicQueueRequest) -> dict:
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
     try:
         item_id, trial = await _enqueue_qqmusic_song(
             song_mid=req.song_mid,
@@ -7202,6 +7350,7 @@ def _bilibili_collection_payload(preview) -> dict:
 
 @app.get("/bilibili/video/pages")
 async def bilibili_video_pages(video_id: str) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
     normalized = _extract_bilibili_video_id(video_id)
     if not normalized:
         raise HTTPException(status_code=400, detail="invalid bilibili video_id")
@@ -7223,6 +7372,7 @@ async def bilibili_video_pages(video_id: str) -> dict:
 
 @app.get("/bilibili/collections/resolve")
 async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
     limit = max(1, min(int(limit or 12), 200))
     req = AddBilibiliCollectionRequest(url=url, limit=limit)
     preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
@@ -7264,6 +7414,7 @@ def _insert_bilibili_collection_rows(preview) -> tuple[list[int], int]:
 
 @app.post("/queue/bilibili/collection")
 async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
     limit = max(1, min(int(req.limit or 100), 200))
     preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
     if not preview.items:
@@ -7289,6 +7440,7 @@ async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> di
 
 @app.post("/queue/bilibili")
 async def add_queue_bilibili(req: AddBilibiliQueueRequest) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
     try:
         if req.include_all_pages:
             result = await _enqueue_bilibili_pages(req)
@@ -7385,6 +7537,7 @@ def _insert_universal_queue_rows(items: list[dict]) -> list[int]:
 
 @app.get("/sources/ytdlp/search")
 async def sources_ytdlp_search(keywords: str, limit: int = 15) -> dict:
+    _require_source_enabled(settings.ytdlp_enabled, "yt-dlp")
     try:
         items = await asyncio.to_thread(
             search_ytdlp,
@@ -7400,6 +7553,7 @@ async def sources_ytdlp_search(keywords: str, limit: int = 15) -> dict:
 
 @app.post("/sources/ytdlp/resolve")
 async def sources_ytdlp_resolve(req: ResolveYtdlpRequest) -> dict:
+    _require_source_enabled(settings.ytdlp_enabled, "yt-dlp")
     try:
         cap = int(req.limit or settings.ytdlp_max_playlist_items or 50)
         result = await asyncio.to_thread(
@@ -7419,6 +7573,7 @@ async def sources_ytdlp_resolve(req: ResolveYtdlpRequest) -> dict:
 
 @app.post("/queue/ytdlp")
 async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
+    _require_source_enabled(settings.ytdlp_enabled, "yt-dlp")
     try:
         clean_url = await asyncio.to_thread(
             validate_http_url,
@@ -7481,6 +7636,7 @@ async def add_queue_ytdlp(req: AddYtdlpQueueRequest) -> dict:
 
 @app.post("/queue/url")
 async def add_queue_direct_url(req: AddDirectUrlQueueRequest) -> dict:
+    _require_source_enabled(settings.direct_url_enabled, "直链/电台")
     try:
         track = await asyncio.to_thread(
             build_direct_url_track,
@@ -7507,6 +7663,7 @@ async def add_queue_direct_url(req: AddDirectUrlQueueRequest) -> dict:
 
 @app.get("/sources/local")
 async def sources_local_list(dir: str = "", q: str = "", limit: int = 100, offset: int = 0) -> dict:
+    _require_source_enabled(settings.local_music_enabled, "本地音频")
     try:
         local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
         result = await asyncio.to_thread(list_local_audio, local_root, subdir=dir, query=q, limit=limit, offset=offset)
@@ -7520,6 +7677,7 @@ async def sources_local_list(dir: str = "", q: str = "", limit: int = 100, offse
 
 @app.post("/queue/local")
 async def add_queue_local(req: AddLocalQueueRequest) -> dict:
+    _require_source_enabled(settings.local_music_enabled, "本地音频")
     try:
         local_root = resolve_local_root(settings.local_music_dir, REPO_ROOT)
         items = await asyncio.to_thread(
@@ -8448,6 +8606,7 @@ def _set_bilibili_playwright_fallback_flag(session: Session, enabled: bool) -> N
 
 @app.get("/bilibili/search/videos")
 async def bilibili_search_videos(keywords: str, limit: int = 20, page: int = 1) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
     try:
         return await _bilibili_search_videos(keywords=keywords, limit=limit, page=page)
     except HTTPException:
@@ -8459,6 +8618,7 @@ async def bilibili_search_videos(keywords: str, limit: int = 20, page: int = 1) 
 @app.get("/qqmusic/search")
 async def qqmusic_search(keywords: str, search_type: int = 0, limit: int = 50, page: int = 1) -> dict:
     """QQ音乐搜索"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
     try:
         result = await qqmusic.search_with_keyword(keywords, search_type, limit, page)
         return result
@@ -8469,6 +8629,7 @@ async def qqmusic_search(keywords: str, search_type: int = 0, limit: int = 50, p
 @app.get("/qqmusic/search/songs")
 async def qqmusic_search_songs(keywords: str, limit: int = 50, page: int = 1) -> dict:
     """QQ音乐搜索歌曲（简化版）"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
     try:
         songs = await qqmusic.search_songs_simple(keywords, limit, page)
         return {"songs": songs}
@@ -9400,10 +9561,21 @@ async def api_resolve_share(req: ShareResolveRequest) -> dict:
         return {"matched": False}
     if resolved.kind == "song" and resolved.platform is None and not resolved.item_id.isdigit():
         return {"matched": False}
-    if resolved.platform == "spotify" and not settings.spotify_bridge_enabled:
-        if req.enqueue:
-            raise HTTPException(status_code=403, detail="Spotify 链接桥接功能未启用（可在 Web 设置 → 通用音源 中开启）")
-        return {"matched": False}
+    _share_platform_gates = {
+        None: (settings.netease_enabled, "网易云音乐"),
+        "netease": (settings.netease_enabled, "网易云音乐"),
+        "qqmusic": (settings.qqmusic_enabled, "QQ 音乐"),
+        "bilibili": (settings.bilibili_enabled, "B站"),
+        "kugou": (settings.kugou_enabled, "酷狗音乐"),
+        "youtube": (settings.ytdlp_enabled, "yt-dlp"),
+        "spotify": (settings.spotify_bridge_enabled, "Spotify 链接桥接"),
+    }
+    if resolved.platform in _share_platform_gates:
+        _plat_enabled, _plat_name = _share_platform_gates[resolved.platform]
+        if not _plat_enabled:
+            if req.enqueue:
+                raise HTTPException(status_code=403, detail=f"{_plat_name}功能未启用（可在 Web 设置中开启）")
+            return {"matched": False}
     payload: dict[str, Any] = {
         "matched": True,
         "kind": resolved.kind,

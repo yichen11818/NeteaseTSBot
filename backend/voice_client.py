@@ -136,6 +136,16 @@ class VoiceClient:
         assert self._pb2 is not None
         await stub.SetClientDescription(self._pb2.SetClientDescriptionRequest(description=description))
 
+    async def set_avatar(self, file_path: str) -> None:
+        stub = self._get_stub()
+        assert self._pb2 is not None
+        try:
+            await stub.SetAvatar(self._pb2.SetAvatarRequest(file_path=str(file_path or "")))
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() == grpc.StatusCode.UNIMPLEMENTED:
+                return
+            raise
+
     async def set_volume(self, volume_percent: int) -> None:
         stub = self._get_stub()
         assert self._pb2 is not None

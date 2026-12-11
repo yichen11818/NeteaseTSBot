@@ -55,6 +55,8 @@ class DiscordVoiceConfig:
     auto_leave_seconds: int = 0
     slash_commands_enabled: bool = True
     embed_player_enabled: bool = True
+    auto_join_enabled: bool = True
+    voice_status_enabled: bool = True
 
     @property
     def is_configured(self) -> bool:
@@ -116,6 +118,8 @@ def load_discord_config(
         ),
         slash_commands_enabled=_parse_bool(pick("TSBOT_DISCORD_SLASH_COMMANDS_ENABLED", ""), default=True),
         embed_player_enabled=_parse_bool(pick("TSBOT_DISCORD_EMBED_PLAYER_ENABLED", ""), default=True),
+        auto_join_enabled=_parse_bool(pick("TSBOT_DISCORD_AUTO_JOIN_ENABLED", ""), default=True),
+        voice_status_enabled=_parse_bool(pick("TSBOT_DISCORD_VOICE_STATUS_ENABLED", ""), default=True),
     )
 
 

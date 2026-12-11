@@ -2,6 +2,14 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [Unreleased]
+
+- **Web 设置开关全面补齐**：
+  - **TeamSpeak 机器人头像开关与动态专辑封面头像**：新增 `voice.ts3_avatar_enabled`（可一键停用上传而不删除已传静态图）与可选 `voice.ts3_dynamic_cover_avatar`（切歌自动下载校验封面并经 `VoiceService.SetAvatar` 更新为 TS 机器人头像，2s 节流 + MD5 去重，停播恢复静态头像）
+  - **TS6 在线等级系统接入 Web 高级设置**：将全部 10 项 `backend.levels_*` 参数纳入「高级设置 → TS6 等级系统」，支持密钥加密存储、阈值 JSON 校验与保存应用后热启停（免重启后端）
+  - **频道播报、简介同步与 Discord 行为开关**：新增 `backend.chat_announce_enabled`（频道自动文字播报）、`backend.ts_description_sync_enabled`（TS 客户端简介自动同步）、`voice.discord_auto_join_enabled`（Discord 点歌自动跟进语音频道）与 `voice.discord_voice_status_enabled`（Discord 语音频道状态栏同步）
+  - **全部音乐源独立总开关与搜索页联动**：补齐 `netease_enabled`、`qqmusic_enabled`、`bilibili_enabled`、`ytdlp_enabled`、`direct_url_enabled`、`local_music_enabled` 并透出到 `/features`，关闭后后端接口返回 403、搜索页与通用音源面板自动隐藏对应标签并切换至首个可用音源
+
 ## [v1.4.0](docs/releases/v1.4.0.md) - 2026-12-10
 
 - **Web 可视化聊天指令配置与 Discord 原生斜杠指令**：新增 `backend/chat_commands.py`、`GET/PUT /admin/commands` 与设置页「聊天指令」可视化编辑器，支持自定义全局与 Discord 多前缀（如 `!,.,/`）、按需开启前缀强制校验、逐条开关命令与自定义别名（自动检测冲突）；Discord 新增原生 Slash Commands（`/play` `/add` `/search` `/skip` `/pause` `/resume` `/stop` `/queue` `/now` `/volume` `/mode` `/fx` `/save` `/load` `/join` `/leave` `/help`）与自动跟进点歌者所在语音频道
