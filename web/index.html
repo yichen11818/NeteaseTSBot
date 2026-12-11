@@ -4,7 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#2563eb" />
+    <meta name="theme-color" content="#3b82f6" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="description" content="TSBot (NeteaseTSBot) — 现代化 TeamSpeak 3 / 6 多平台音乐机器人，支持网易云音乐、QQ 音乐与 Bilibili 音频点播、16 套主题与黑胶/磁带/AMLL 全景 Web 播放页。" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="TSBot" />
@@ -18,10 +20,24 @@
     <meta name="twitter:description" content="Self-hosted TeamSpeak 3/6 music bot for Netease, QQ Music &amp; Bilibili with 16 themes, panoramic Web player &amp; Docker support." />
     <meta name="twitter:image" content="https://yichen11818.github.io/NeteaseTSBot/social-preview.jpg" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <title>TSBot · TeamSpeak 3 / 6 多平台音乐机器人</title>
   </head>
   <body>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
+    <script type="module">
+      if (
+        import.meta.env.VITE_DEMO_MODE !== 'true' &&
+        'serviceWorker' in navigator &&
+        (location.protocol === 'https:' ||
+          location.hostname === 'localhost' ||
+          location.hostname === '127.0.0.1')
+      ) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {})
+        })
+      }
+    </script>
   </body>
 </html>

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Globe, LockKeyhole, LogIn } from 'lucide-vue-next'
+import { LockKeyhole, LogIn } from 'lucide-vue-next'
 import BrandLogo from '../components/BrandLogo.vue'
+import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { login } from '../auth'
 import { appConfig } from '../appConfig'
 import { useI18n } from '../i18n'
 
-const { t, bi, toggleLocale } = useI18n()
+const { bi } = useI18n()
 
 const route = useRoute()
 const router = useRouter()
@@ -36,16 +37,9 @@ async function submit() {
 
 <template>
   <main class="theme-auth-shell min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4 py-10">
-    <button
-      type="button"
-      @click="toggleLocale"
-      class="theme-toolbar-btn fixed right-4 top-3 z-50 inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white/90 px-2.5 py-1.5 text-xs font-semibold text-gray-600 shadow-sm backdrop-blur-sm hover:bg-gray-100 hover:text-gray-900 transition-colors"
-      :title="t('lang.switchTo')"
-      :aria-label="t('lang.switchTo')"
-    >
-      <Globe :size="15" />
-      <span>{{ t('lang.shortSwitch') }}</span>
-    </button>
+    <div class="fixed right-4 top-3 z-50">
+      <LocaleSwitcher variant="compact" align="right" />
+    </div>
     <section class="theme-auth-panel w-full max-w-sm bg-white border border-gray-200 rounded-lg shadow-sm p-7">
       <div class="flex items-center gap-3 mb-7">
         <BrandLogo :size="42" />

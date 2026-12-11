@@ -9,6 +9,7 @@ import FloatingToast from '../components/FloatingToast.vue'
 import CookieView from './CookieView.vue'
 import AudioPreferencesPanel from '../components/AudioPreferencesPanel.vue'
 import ChatCommandsEditor from '../components/ChatCommandsEditor.vue'
+import CacheStatusCard from '../components/CacheStatusCard.vue'
 import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN, formatSettingOption } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
@@ -116,6 +117,7 @@ const FIELD_HELP: Record<string, string> = {
   'voice.serverquery_use_port': '通过语音端口定位需要管理的 TeamSpeak 虚拟服务器。',
   'voice.loudnorm_enabled': '自动统一不同歌曲与音源的播放响度（EBU R128），避免切歌时声音忽大忽小。',
   'backend.chat_announce_enabled': '开启后自动在频道文字聊天播报切歌提示、无法播放或跳过通知；关闭后不影响对用户聊天指令的直接回复。',
+  'backend.bot_locale': '指定机器人在频道自动播报与默认帮助文案中优先使用的语言。',
   'voice.discord_auto_join_enabled': '机器人尚未加入语音频道时，收到点歌或入队指令自动加入发起者所在频道（手动 !join / /join 始终可用）。',
   'voice.discord_voice_status_enabled': '在 Discord 语音频道状态栏实时展示当前播放曲目（🎵 ...）。',
   'voice.discord_slash_commands_enabled': '在 Discord 服务器中注册原生 /slash 斜杠指令（如 /play、/skip、/queue），支持命令自动补全。',
@@ -490,6 +492,8 @@ onBeforeUnmount(() => {
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
             <ChatCommandsEditor v-else-if="activeGroup === 'commands'" @saved="refreshSettingsSilently" />
             <AudioPreferencesPanel v-else-if="activeGroup === 'audio'" />
+
+            <CacheStatusCard v-if="activeGroup === 'backend' || activeGroup === 'music'" class="mb-6" />
 
             <section v-if="activeAssets.length" class="theme-settings-panel bg-white border border-gray-200 rounded-lg divide-y divide-gray-100 mb-6">
               <div v-for="asset in activeAssets" :key="asset.key" class="p-4 md:p-5 grid md:grid-cols-[240px_minmax(0,1fr)] gap-3 md:gap-6 items-center">

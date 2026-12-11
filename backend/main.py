@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import hashlib
 from html import unescape
 import json
@@ -21,7 +22,7 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -55,7 +56,7 @@ from .playwright_setup import (
 from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
-from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, SavedQueue, Secret
+from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, SavedQueue, Secret, beijing_now
 from .queue_order import QueueOrderRequest, item_rank, move_item_next, ordered_queue_items, persist_queue_order, queue_rank
 from .auth import (
     clear_session_cookie,
@@ -187,6 +188,13 @@ upload_media = UploadMediaManager()
 qq_oauth_client = QQOAuthRefreshClient()
 _startup_resume_task: asyncio.Task | None = None
 _dynamic_avatar_task: asyncio.Task | None = None
+_backend_started_at: float = time.monotonic()
+_sse_subscribers: set[asyncio.Queue[tuple[str, str]]] = set()
+_MAX_SSE_SUBSCRIBERS = 64
+_sleep_timer_mode: str = "off"  # "off" | "after_track" | "minutes"
+_sleep_timer_ends_at_mono: float | None = None
+_sleep_timer_ends_at_iso: str | None = None
+_sleep_timer_task: asyncio.Task | None = None
 _TS_SEARCH_RESULTS_TTL_S = 600.0
 _ts_search_results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
@@ -715,6 +723,77 @@ def _record_login_failure(request: Request) -> None:
     _login_attempts[key] = (failures, time.monotonic() + delay if delay else 0.0)
 
 
+def _broadcast_sse(event_type: str, data: dict[str, Any] | None = None) -> None:
+    """Broadcast a lightweight SSE event to connected Web consoles (thread-safe)."""
+    if not _sse_subscribers:
+        return
+    payload = json.dumps({"ts": int(time.time() * 1000), **(data or {})}, ensure_ascii=False)
+
+    def _enqueue_all() -> None:
+        dead: list[asyncio.Queue[tuple[str, str]]] = []
+        for q in list(_sse_subscribers):
+            try:
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                q.put_nowait((event_type, payload))
+            except Exception:
+                dead.append(q)
+        for q in dead:
+            _sse_subscribers.discard(q)
+
+    try:
+        asyncio.get_running_loop()
+        _enqueue_all()
+    except RuntimeError:
+        if _main_loop is not None and not _main_loop.is_closed():
+            try:
+                _main_loop.call_soon_threadsafe(_enqueue_all)
+            except RuntimeError:
+                pass
+
+
+def _sleep_timer_payload() -> dict[str, Any]:
+    global _sleep_timer_mode, _sleep_timer_ends_at_mono, _sleep_timer_ends_at_iso
+    if _sleep_timer_mode == "after_track":
+        return {
+            "active": True,
+            "mode": "after_track",
+            "remaining_seconds": 0,
+            "ends_at": None,
+        }
+    if _sleep_timer_mode == "minutes" and _sleep_timer_ends_at_mono is not None:
+        rem = max(0, int(round(_sleep_timer_ends_at_mono - time.monotonic())))
+        return {
+            "active": True,
+            "mode": "minutes",
+            "remaining_seconds": rem,
+            "ends_at": _sleep_timer_ends_at_iso,
+        }
+    return {
+        "active": False,
+        "mode": "off",
+        "remaining_seconds": 0,
+        "ends_at": None,
+    }
+
+
+def _cancel_sleep_timer(*, broadcast: bool = True) -> None:
+    global _sleep_timer_mode, _sleep_timer_ends_at_mono, _sleep_timer_ends_at_iso, _sleep_timer_task
+    task = _sleep_timer_task
+    _sleep_timer_task = None
+    if task is not None and not task.done() and task is not asyncio.current_task():
+        task.cancel()
+    was_active = _sleep_timer_mode != "off"
+    _sleep_timer_mode = "off"
+    _sleep_timer_ends_at_mono = None
+    _sleep_timer_ends_at_iso = None
+    if broadcast and was_active:
+        _broadcast_sse("status", {"reason": "sleep_timer_cleared"})
+
+
 def _require_source_enabled(enabled: bool, label: str) -> None:
     if not enabled:
         raise HTTPException(status_code=403, detail=f"{label}音源未启用（可在 Web 设置中开启）")
@@ -842,6 +921,7 @@ async def _startup() -> None:
 async def _shutdown() -> None:
     global _levels_task, _startup_resume_task, _dynamic_avatar_task
     qq_managed_session.stop()
+    _cancel_sleep_timer(broadcast=False)
     if _dynamic_avatar_task is not None:
         _dynamic_avatar_task.cancel()
         _dynamic_avatar_task = None
@@ -1004,6 +1084,7 @@ async def _build_ts_description(*, queue_preview: int = 5) -> str:
 
 def _schedule_ts_description_update() -> None:
     global _ts_desc_task, _ts_desc_requested
+    _broadcast_sse("queue")
     if not settings.ts_description_sync_enabled:
         return
 
@@ -1489,6 +1570,7 @@ async def _start_resolved_queue_item(
         cover_url=str(item.cover_url or ""),
         request_generation=request_generation,
     )
+    _broadcast_sse("status", {"reason": "play", "track_id": int(item.id)})
     if item.track_id.startswith("jellyfin:"):
         _fire_jellyfin_report(jellyfin.report_track_start(item.track_id.split(":", 1)[1], prev_position_s=prev_pos_s))
     else:
@@ -3577,7 +3659,100 @@ async def voice_status() -> dict:
         "recovery": _recovery_status_payload(),
         "voice_config_revision": st.config_revision,
         "teamspeak_connected": getattr(st, "teamspeak_connected", None),
+        "sleep_timer": _sleep_timer_payload(),
     }
+
+
+@app.get("/events")
+async def sse_events(request: Request) -> StreamingResponse:
+    if len(_sse_subscribers) >= _MAX_SSE_SUBSCRIBERS:
+        raise HTTPException(status_code=503, detail="too many realtime event listeners")
+    queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=32)
+    _sse_subscribers.add(queue)
+
+    async def event_generator():
+        try:
+            yield f"event: hello\ndata: {json.dumps({'ok': True})}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev_type, payload = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    yield f"event: {ev_type}\ndata: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        except asyncio.CancelledError:
+            return
+        finally:
+            _sse_subscribers.discard(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+class SleepTimerUpdateRequest(BaseModel):
+    mode: str  # "off" | "after_track" | "minutes"
+    minutes: int | None = None
+
+
+@app.get("/voice/sleep-timer")
+async def get_sleep_timer() -> dict:
+    return {"ok": True, **_sleep_timer_payload()}
+
+
+@app.put("/voice/sleep-timer")
+async def put_sleep_timer(req: SleepTimerUpdateRequest) -> dict:
+    global _sleep_timer_mode, _sleep_timer_ends_at_mono, _sleep_timer_ends_at_iso, _sleep_timer_task
+    mode = str(req.mode or "").strip().lower()
+    if mode not in {"off", "after_track", "minutes"}:
+        raise HTTPException(status_code=400, detail="invalid sleep timer mode (use off, after_track, or minutes)")
+
+    _cancel_sleep_timer(broadcast=False)
+
+    if mode == "after_track":
+        _sleep_timer_mode = "after_track"
+        _broadcast_sse("status", {"reason": "sleep_timer_set", "mode": "after_track"})
+        return {"ok": True, **_sleep_timer_payload()}
+
+    if mode == "minutes":
+        if req.minutes is None or int(req.minutes) < 1 or int(req.minutes) > 720:
+            raise HTTPException(status_code=400, detail="minutes must be between 1 and 720")
+        mins = int(req.minutes)
+        delay_s = mins * 60
+        _sleep_timer_mode = "minutes"
+        _sleep_timer_ends_at_mono = time.monotonic() + delay_s
+        _sleep_timer_ends_at_iso = (datetime.now(timezone.utc) + timedelta(seconds=delay_s)).isoformat()
+
+        async def _sleep_worker(seconds: int) -> None:
+            try:
+                await asyncio.sleep(seconds)
+                _cancel_sleep_timer(broadcast=False)
+                await voice_stop()
+                _broadcast_sse("status", {"reason": "sleep_timer_triggered"})
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                logger.warning("sleep timer stop failed: %s", exc)
+
+        _sleep_timer_task = asyncio.create_task(_sleep_worker(delay_s))
+        _broadcast_sse("status", {"reason": "sleep_timer_set", "mode": "minutes", "minutes": mins})
+        return {"ok": True, **_sleep_timer_payload()}
+
+    _broadcast_sse("status", {"reason": "sleep_timer_cleared"})
+    return {"ok": True, **_sleep_timer_payload()}
+
+
+@app.delete("/voice/sleep-timer")
+async def delete_sleep_timer() -> dict:
+    _cancel_sleep_timer(broadcast=True)
+    return {"ok": True, **_sleep_timer_payload()}
 
 
 @app.put("/voice/volume")
@@ -3600,6 +3775,7 @@ async def set_voice_volume(
     else:
         row.value = str(v)
     session.commit()
+    _broadcast_sse("status", {"reason": "volume", "volume_percent": v})
     return {"ok": True, "volume_percent": v}
 
 
@@ -3637,6 +3813,7 @@ async def set_voice_fx(req: AudioFxUpdateRequest, request: Request) -> dict:
         preset=preset_norm,
     )
     fx = await voice.get_audio_fx()
+    _broadcast_sse("fx", {"preset": str(getattr(fx, "preset", "") or "none")})
     return {
         "ok": True,
         "pan": fx.pan,
@@ -3666,6 +3843,7 @@ async def voice_play() -> dict:
     if cur == "STATE_PAUSED":
         await voice.resume()
         await _mark_playback_resumed()
+        _broadcast_sse("status", {"reason": "resume"})
         return {"ok": True, "action": "resume"}
     return {"ok": True, "action": "noop"}
 
@@ -3688,6 +3866,7 @@ async def voice_pause() -> dict:
                 _paused_at = previous_paused_at
                 _auto_paused_by_voice = previous_auto_paused
         raise
+    _broadcast_sse("status", {"reason": "pause"})
     return {"ok": True}
 
 
@@ -3705,6 +3884,7 @@ async def voice_stop() -> dict:
     await voice.stop()
     _schedule_restore_static_avatar()
     _cleanup_unreferenced_uploads()
+    _broadcast_sse("status", {"reason": "stop"})
     return {"ok": True}
 
 
@@ -6351,11 +6531,20 @@ async def _handle_playback_finished(source_url: str) -> None:
             await _delete_queue_item(item_id)
         _cleanup_unreferenced_uploads()
         return
+    if _sleep_timer_mode == "after_track":
+        _cancel_sleep_timer(broadcast=False)
+        if _repeat_mode == "none":
+            await _delete_queue_item(item_id)
+        _schedule_restore_static_avatar()
+        _cleanup_unreferenced_uploads()
+        _broadcast_sse("status", {"reason": "sleep_timer_after_track"})
+        return
     await _continue_auto_play(item_id, repeat_finished=True)
     async with _playback_lock:
         still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
     if still_idle:
         _schedule_restore_static_avatar()
+    _broadcast_sse("status", {"reason": "finished"})
     _cleanup_unreferenced_uploads()
 
 
@@ -6697,6 +6886,7 @@ def _public_features_payload() -> dict[str, Any]:
         "ts_description_sync_enabled": bool(settings.ts_description_sync_enabled),
         "ts3_avatar_enabled": bool(settings.ts3_avatar_enabled),
         "ts3_dynamic_cover_avatar": bool(settings.ts3_dynamic_cover_avatar),
+        "bot_locale": str(settings.bot_locale or "zh-CN"),
     }
 
 
@@ -6866,6 +7056,7 @@ async def admin_update_settings(
                 await voice.set_avatar("")
             except Exception:
                 pass
+        _broadcast_sse("features")
     return {
         "ok": True,
         "voice_restart_requested": req.apply and "voice" in effects,
@@ -7716,6 +7907,62 @@ def reorder_queue(req: QueueOrderRequest, session: Session = Depends(get_session
     return {"ok": True}
 
 
+@app.post("/queue/deduplicate")
+def deduplicate_queue(session: Session = Depends(get_session)) -> dict:
+    rows = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
+    if not rows:
+        return {"ok": True, "removed": 0, "remaining": 0}
+    keep_current_id = _current_queue_item_id
+    # If currently playing track is in the queue, mark its track_id as owned by that row first.
+    seen_track_ids: set[str] = set()
+    to_delete: list[QueueItem] = []
+    if keep_current_id is not None:
+        for r in rows:
+            if int(r.id) == int(keep_current_id):
+                tid = str(r.track_id or "").strip()
+                if tid:
+                    seen_track_ids.add(tid)
+                break
+    for r in rows:
+        if keep_current_id is not None and int(r.id) == int(keep_current_id):
+            continue
+        tid = str(r.track_id or "").strip()
+        key = tid or f"title:{(r.title or '').strip().lower()}|{(r.artist or '').strip().lower()}"
+        if key in seen_track_ids:
+            to_delete.append(r)
+        else:
+            seen_track_ids.add(key)
+    for r in to_delete:
+        session.delete(r)
+    if to_delete:
+        session.commit()
+        _cleanup_unreferenced_uploads()
+        _schedule_ts_description_update()
+    remaining = len(rows) - len(to_delete)
+    return {"ok": True, "removed": len(to_delete), "remaining": remaining}
+
+
+@app.post("/queue/shuffle-order")
+def shuffle_queue_order(session: Session = Depends(get_session)) -> dict:
+    rows = session.execute(select(QueueItem).order_by(queue_rank)).scalars().all()
+    if len(rows) <= 1:
+        return {"ok": True, "count": len(rows)}
+    keep_current_id = _current_queue_item_id
+    head_ids: list[int] = []
+    rest_ids: list[int] = []
+    for r in rows:
+        rid = int(r.id)
+        if keep_current_id is not None and rid == int(keep_current_id):
+            head_ids.append(rid)
+        else:
+            rest_ids.append(rid)
+    random.shuffle(rest_ids)
+    new_order = head_ids + rest_ids
+    persist_queue_order(session, new_order)
+    _schedule_ts_description_update()
+    return {"ok": True, "count": len(new_order)}
+
+
 @app.delete("/queue")
 async def clear_queue(session: Session = Depends(get_session)) -> dict:
     return await _clear_queue_internal(session)
@@ -7784,6 +8031,225 @@ async def play_queue_item(item_id: int, session: Session = Depends(get_session))
 def history(session: Session = Depends(get_session)) -> list[dict]:
     rows = session.execute(select(HistoryItem).order_by(HistoryItem.id.desc()).limit(200)).scalars().all()
     return [_serialize_history_item(row) for row in rows]
+
+
+@app.get("/history/stats")
+def history_stats(days: int = 30, session: Session = Depends(get_session)) -> dict:
+    clamped_days = max(0, min(int(days or 0), 3650))
+    stmt = select(HistoryItem)
+    if clamped_days > 0:
+        cutoff = beijing_now() - timedelta(days=clamped_days)
+        stmt = stmt.where(HistoryItem.played_at >= cutoff)
+    rows = session.execute(stmt.order_by(HistoryItem.id.desc()).limit(5000)).scalars().all()
+
+    total_plays = len(rows)
+    total_duration_ms = 0
+    track_counts: Counter[str] = Counter()
+    track_meta: dict[str, dict[str, Any]] = {}
+    requester_counts: Counter[str] = Counter()
+    source_counts: Counter[str] = Counter()
+    hourly: Counter[int] = Counter()
+    daily: Counter[str] = Counter()
+
+    for r in rows:
+        tid = str(r.track_id or "").strip()
+        src = tid.split(":", 1)[0] if ":" in tid else "netease"
+        key = tid or f"{r.title}|{r.artist}"
+        track_counts[key] += 1
+        if key not in track_meta:
+            cover = str(r.cover_url or "")
+            if tid.startswith("jellyfin:"):
+                jf_id = tid.split(":", 1)[1].strip()
+                cover = f"/jellyfin/image/{jf_id}" if jf_id else ""
+            track_meta[key] = {
+                "track_id": tid,
+                "title": str(r.title or ""),
+                "artist": str(r.artist or ""),
+                "cover_url": cover,
+                "source": src,
+            }
+        if r.duration and int(r.duration) > 0:
+            total_duration_ms += int(r.duration)
+        req_by = str(r.requested_by or "").strip() or "web"
+        requester_counts[req_by] += 1
+        source_counts[src] += 1
+        if r.played_at is not None:
+            hourly[int(r.played_at.hour)] += 1
+            daily[r.played_at.strftime("%Y-%m-%d")] += 1
+
+    top_tracks = [
+        {**track_meta[k], "plays": cnt}
+        for k, cnt in track_counts.most_common(10)
+    ]
+    top_requesters = [
+        {"name": name, "plays": cnt}
+        for name, cnt in requester_counts.most_common(10)
+    ]
+    source_breakdown = [
+        {"source": src, "plays": cnt}
+        for src, cnt in source_counts.most_common()
+    ]
+    hourly_activity = [{"hour": h, "plays": hourly.get(h, 0)} for h in range(24)]
+
+    today = beijing_now().date()
+    trend_days = min(clamped_days, 14) if clamped_days > 0 else 14
+    daily_trend = []
+    for offset in range(trend_days - 1, -1, -1):
+        d_str = (today - timedelta(days=offset)).strftime("%Y-%m-%d")
+        daily_trend.append({"date": d_str, "plays": daily.get(d_str, 0)})
+
+    return {
+        "days": clamped_days,
+        "total_plays": total_plays,
+        "unique_tracks": len(track_counts),
+        "total_duration_seconds": total_duration_ms // 1000,
+        "top_tracks": top_tracks,
+        "top_requesters": top_requesters,
+        "source_breakdown": source_breakdown,
+        "hourly_activity": hourly_activity,
+        "daily_trend": daily_trend,
+    }
+
+
+def _scan_dir_usage(directory: Path) -> tuple[int, int]:
+    total_bytes = 0
+    file_count = 0
+    if not directory.is_dir():
+        return 0, 0
+    for entry in directory.iterdir():
+        try:
+            if entry.is_file():
+                total_bytes += int(entry.stat().st_size)
+                file_count += 1
+        except OSError:
+            continue
+    return total_bytes, file_count
+
+
+async def _admin_cache_payload(session: Session) -> dict[str, Any]:
+    bili_bytes, bili_files = await asyncio.to_thread(_scan_dir_usage, BILIBILI_AUDIO_DIR)
+    yt_bytes, yt_files = await asyncio.to_thread(_scan_dir_usage, YTDLP_AUDIO_DIR)
+    up_bytes, up_files = await asyncio.to_thread(_scan_dir_usage, upload_media.root_dir)
+    q_count = int(session.execute(select(func.count(QueueItem.id))).scalar() or 0)
+    voice_driver = str(get_runtime_setting_value(session, DEFINITION_BY_KEY["voice.driver"]) or "teamspeak")
+    voice_connected = False
+    voice_state = "offline"
+    try:
+        st = await voice.get_status()
+        voice_connected = True
+        voice_state = str(getattr(st, "state", "") or "STATE_IDLE")
+    except Exception:
+        pass
+    return {
+        "caches": {
+            "bilibili": {
+                "bytes": bili_bytes,
+                "files": bili_files,
+                "max_mb": _int_setting(settings.bilibili_audio_cache_max_mb, 2048),
+                "ttl_hours": _int_setting(settings.bilibili_audio_cache_ttl_hours, 72),
+            },
+            "ytdlp": {
+                "bytes": yt_bytes,
+                "files": yt_files,
+                "max_mb": _int_setting(settings.ytdlp_audio_cache_max_mb, 2048),
+                "ttl_hours": _int_setting(settings.ytdlp_audio_cache_ttl_hours, 72),
+            },
+            "uploads": {
+                "bytes": up_bytes,
+                "files": up_files,
+                "max_mb": _int_setting(settings.upload_media_max_mb, 200),
+            },
+        },
+        "total_bytes": bili_bytes + yt_bytes + up_bytes,
+        "total_files": bili_files + yt_files + up_files,
+        "runtime": {
+            "uptime_seconds": max(0, int(time.monotonic() - _backend_started_at)),
+            "voice_driver": voice_driver,
+            "voice_connected": voice_connected,
+            "voice_state": voice_state,
+            "queue_count": q_count,
+            "sse_clients": len(_sse_subscribers),
+        },
+    }
+
+
+class ClearCacheRequest(BaseModel):
+    target: str = "all"  # "bilibili" | "ytdlp" | "uploads" | "all"
+
+
+@app.get("/admin/cache")
+async def admin_get_cache(request: Request, session: Session = Depends(get_session)) -> dict:
+    require_admin(request, session)
+    return await _admin_cache_payload(session)
+
+
+@app.post("/admin/cache/clear")
+async def admin_clear_cache(
+    req: ClearCacheRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    target = str(req.target or "all").strip().lower()
+    if target not in {"bilibili", "ytdlp", "uploads", "all"}:
+        raise HTTPException(status_code=400, detail="invalid cache target")
+
+    protected_paths: set[Path] = set()
+    if _current_source_url:
+        try:
+            protected_paths.add(Path(_current_source_url).resolve(strict=False))
+        except (TypeError, ValueError, OSError):
+            pass
+
+    def _clear_dir(directory: Path, *, active_upload_ids: set[str] | None = None) -> tuple[int, int]:
+        cleared_files = 0
+        cleared_bytes = 0
+        if not directory.is_dir():
+            return 0, 0
+        for entry in list(directory.iterdir()):
+            try:
+                if not entry.is_file():
+                    continue
+                resolved = entry.resolve(strict=False)
+                if resolved in protected_paths:
+                    continue
+                if active_upload_ids is not None:
+                    if any(uid and entry.name.startswith(uid) for uid in active_upload_ids):
+                        continue
+                sz = int(entry.stat().st_size)
+                entry.unlink(missing_ok=True)
+                cleared_files += 1
+                cleared_bytes += sz
+            except OSError:
+                continue
+        return cleared_files, cleared_bytes
+
+    total_cleared_files = 0
+    total_cleared_bytes = 0
+    if target in {"bilibili", "all"}:
+        f, b = await asyncio.to_thread(_clear_dir, BILIBILI_AUDIO_DIR)
+        total_cleared_files += f
+        total_cleared_bytes += b
+    if target in {"ytdlp", "all"}:
+        f, b = await asyncio.to_thread(_clear_dir, YTDLP_AUDIO_DIR)
+        total_cleared_files += f
+        total_cleared_bytes += b
+    if target in {"uploads", "all"}:
+        active_tids = _active_queue_track_ids(session)
+        active_upload_ids = {
+            extract_upload_id(tid) for tid in active_tids if tid.startswith("upload:") and extract_upload_id(tid)
+        }
+        f, b = await asyncio.to_thread(_clear_dir, upload_media.root_dir, active_upload_ids=active_upload_ids)
+        total_cleared_files += f
+        total_cleared_bytes += b
+
+    return {
+        "ok": True,
+        "cleared_files": total_cleared_files,
+        "cleared_bytes": total_cleared_bytes,
+        **(await _admin_cache_payload(session)),
+    }
 
 
 async def _replay_history_item(

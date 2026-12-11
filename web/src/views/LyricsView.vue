@@ -8,6 +8,7 @@ import GradientCanvas from '../components/GradientCanvas.vue'
 import CanvasTransport from '../components/CanvasTransport.vue'
 import CanvasStudioPanel from '../components/CanvasStudioPanel.vue'
 import AudioEffectsCard from '../components/AudioEffectsCard.vue'
+import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import VinylTurntable from '../components/VinylTurntable.vue'
 import CassetteDeck from '../components/CassetteDeck.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
@@ -55,7 +56,7 @@ import {
 } from 'lucide-vue-next'
 
 const router = useRouter()
-const { t, bi, toggleLocale } = useI18n()
+const { t, bi } = useI18n()
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
 const isDemoMode = import.meta.env.MODE === 'demo'
@@ -213,6 +214,101 @@ const syncedTime = ref<number>(0)
 const syncedAt = ref<number>(Date.now())
 const displayTime = ref<number>(0)
 
+// Per-track lyric timing offset (-15.0s .. +15.0s, step 0.5s), persisted in localStorage.
+const LYRIC_OFFSET_STORAGE_KEY = 'tsbot-lyric-offsets'
+const LYRIC_OFFSET_MIN = -15
+const LYRIC_OFFSET_MAX = 15
+const LYRIC_OFFSET_STEP = 0.5
+const LYRIC_OFFSET_MAX_TRACKS = 200
+const lyricOffsetSec = ref<number>(0)
+
+function clampLyricOffset(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  const snapped = Math.round(value / LYRIC_OFFSET_STEP) * LYRIC_OFFSET_STEP
+  const clamped = Math.max(LYRIC_OFFSET_MIN, Math.min(LYRIC_OFFSET_MAX, snapped))
+  return Object.is(clamped, -0) ? 0 : clamped
+}
+
+function readLyricOffsetMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, number> = {}
+    for (const [key, val] of Object.entries(parsed)) {
+      const cleanKey = String(key || '').trim()
+      const num = Number(val)
+      if (cleanKey && Number.isFinite(num)) {
+        out[cleanKey] = clampLyricOffset(num)
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeLyricOffsetMap(map: Record<string, number>) {
+  try {
+    const entries = Object.entries(map)
+    const trimmed = entries.length > LYRIC_OFFSET_MAX_TRACKS
+      ? entries.slice(entries.length - LYRIC_OFFSET_MAX_TRACKS)
+      : entries
+    window.localStorage.setItem(LYRIC_OFFSET_STORAGE_KEY, JSON.stringify(Object.fromEntries(trimmed)))
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+const lyricOffsetTrackKey = computed(() => {
+  const canonical = String(trackMeta.value?.track_id || '').trim()
+  if (canonical) return canonical
+  return trackId.value ? String(trackId.value) : ''
+})
+
+watch(
+  lyricOffsetTrackKey,
+  (key) => {
+    if (!key) {
+      lyricOffsetSec.value = 0
+      return
+    }
+    const map = readLyricOffsetMap()
+    lyricOffsetSec.value = clampLyricOffset(map[key] ?? 0)
+  },
+  { immediate: true },
+)
+
+function setLyricOffset(next: number) {
+  const clamped = clampLyricOffset(next)
+  lyricOffsetSec.value = clamped
+  const key = lyricOffsetTrackKey.value
+  if (!key) return
+  const map = readLyricOffsetMap()
+  delete map[key]
+  if (clamped !== 0) {
+    map[key] = clamped
+  }
+  writeLyricOffsetMap(map)
+}
+
+function nudgeLyricOffset(delta: number) {
+  setLyricOffset(lyricOffsetSec.value + delta)
+}
+
+function resetLyricOffset() {
+  setLyricOffset(0)
+}
+
+const formattedLyricOffset = computed(() => {
+  const val = lyricOffsetSec.value
+  if (val === 0) return '0.0s'
+  return `${val > 0 ? '+' : ''}${val.toFixed(1)}s`
+})
+
+const lyricDisplayTime = computed(() => Math.max(0, displayTime.value + lyricOffsetSec.value))
+
 let timer: number | null = null
 let clockRaf = 0
 
@@ -364,6 +460,10 @@ async function seekToTime(targetSeconds: number) {
   }
 }
 
+async function seekFromLyric(lineSeconds: number) {
+  await seekToTime(Math.max(0, lineSeconds - lyricOffsetSec.value))
+}
+
 async function seekTo(event: MouseEvent) {
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
@@ -457,6 +557,7 @@ async function cyclePlaybackMode() {
 }
 
 const fxOpen = ref(false)
+const audioEffectsRef = ref<InstanceType<typeof AudioEffectsCard> | null>(null)
 const effectsAdminOnly = ref(false)
 const isAdmin = ref(false)
 const canUseEffects = computed(() => !effectsAdminOnly.value || isAdmin.value)
@@ -664,6 +765,17 @@ function handleKeydown(e: KeyboardEvent) {
   }
 }
 
+function handleSseEvent(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string } | string | null>).detail
+  const type = typeof detail === 'string' ? detail : String(detail?.type || '')
+  if (type === 'status') {
+    void loadState()
+  } else if (type === 'fx') {
+    void loadState()
+    if (fxOpen.value) void audioEffectsRef.value?.reload()
+  }
+}
+
 let stopSkinWatch: (() => void) | null = null
 let stopLayoutWatch: (() => void) | null = null
 let stopOverrideWatch: (() => void) | null = null
@@ -690,6 +802,7 @@ onMounted(() => {
   })
 
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('tsbot:sse', handleSseEvent)
 })
 
 onBeforeUnmount(() => {
@@ -706,6 +819,7 @@ onBeforeUnmount(() => {
   stopOverrideWatch?.()
   stopCoverSyncWatch?.()
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('tsbot:sse', handleSseEvent)
 })
 </script>
 
@@ -751,15 +865,47 @@ onBeforeUnmount(() => {
           </button>
 
           <div class="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              class="canvas-pill inline-flex h-9 min-w-[2.25rem] shrink-0 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold tracking-wide backdrop-blur transition-transform hover:scale-105 active:scale-95"
-              :aria-label="t('lang.switchTo')"
-              :title="t('lang.switchTo')"
-              @click="toggleLocale"
+            <div
+              v-if="trackId"
+              class="canvas-pill inline-flex h-9 shrink-0 items-center rounded-full px-1 backdrop-blur"
+              role="group"
+              :aria-label="bi('歌词时间偏移调节', 'Lyric timing offset controls')"
             >
-              {{ t('lang.shortSwitch') }}
-            </button>
+              <button
+                type="button"
+                class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
+                :disabled="lyricOffsetSec <= LYRIC_OFFSET_MIN"
+                :title="bi('歌词延后 0.5 秒 (-0.5s)', 'Shift lyrics -0.5s')"
+                :aria-label="bi('歌词偏移减 0.5 秒', 'Shift lyrics -0.5s')"
+                @click="nudgeLyricOffset(-LYRIC_OFFSET_STEP)"
+              >
+                <span class="hidden sm:inline">-0.5s</span>
+                <span class="sm:hidden">-</span>
+              </button>
+              <button
+                type="button"
+                class="lyric-offset-btn inline-flex h-7 min-w-[2.85rem] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-semibold tabular-nums leading-none transition-all"
+                :class="lyricOffsetSec !== 0 ? 'underline decoration-current/60 underline-offset-2' : 'opacity-80'"
+                :title="bi('歌词时间偏移（点击重置为 0.0s）', 'Lyric timing offset (click to reset to 0.0s)')"
+                :aria-label="bi(`当前歌词偏移 ${formattedLyricOffset}，点击重置为 0`, `Lyric offset ${formattedLyricOffset}, click to reset`)"
+                @click="resetLyricOffset"
+              >
+                {{ formattedLyricOffset }}
+              </button>
+              <button
+                type="button"
+                class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
+                :disabled="lyricOffsetSec >= LYRIC_OFFSET_MAX"
+                :title="bi('歌词提前 0.5 秒 (+0.5s)', 'Shift lyrics +0.5s')"
+                :aria-label="bi('歌词偏移加 0.5 秒', 'Shift lyrics +0.5s')"
+                @click="nudgeLyricOffset(LYRIC_OFFSET_STEP)"
+              >
+                <span class="hidden sm:inline">+0.5s</span>
+                <span class="sm:hidden">+</span>
+              </button>
+            </div>
+
+            <LocaleSwitcher variant="glass" align="right" />
 
             <button
               type="button"
@@ -859,13 +1005,13 @@ onBeforeUnmount(() => {
             v-if="trackId"
             :key="`split-${trackId}`"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             align="left"
             :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
             class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
         </section>
       </div>
@@ -906,13 +1052,13 @@ onBeforeUnmount(() => {
             v-if="trackId"
             :key="`stage-${trackId}`"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             align="center"
             :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
             class="lyrics-canvas-lyrics mask-gradient h-full"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
         </div>
 
@@ -1017,13 +1163,13 @@ onBeforeUnmount(() => {
             v-if="trackId"
             :key="`amll-${trackId}`"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             align="left"
             :theme="activeSkin.lightText ? 'amll-dark' : 'amll-light'"
             class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
         </section>
       </div>
@@ -1104,13 +1250,13 @@ onBeforeUnmount(() => {
             v-if="trackId"
             :key="`vinyl-${trackId}`"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             align="left"
             :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
             class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
         </section>
       </div>
@@ -1177,13 +1323,13 @@ onBeforeUnmount(() => {
             v-if="trackId"
             :key="`deck-${trackId}`"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             align="left"
             :theme="activeSkin.lightText ? 'apple-music' : 'canvas-light'"
             class="lyrics-canvas-lyrics mask-gradient min-h-0 flex-1"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
         </section>
       </div>
@@ -1230,15 +1376,47 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="lyrics-canvas flex shrink-0 items-center gap-1.5" data-skin-tone="dark">
-          <button
-            type="button"
-            class="canvas-pill inline-flex h-9 min-w-[2.25rem] shrink-0 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold tracking-wide backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
-            :aria-label="t('lang.switchTo')"
-            :title="t('lang.switchTo')"
-            @click="toggleLocale"
+          <div
+            v-if="trackId"
+            class="canvas-pill inline-flex h-9 shrink-0 items-center rounded-full px-1 backdrop-blur-md"
+            role="group"
+            :aria-label="bi('歌词时间偏移调节', 'Lyric timing offset controls')"
           >
-            {{ t('lang.shortSwitch') }}
-          </button>
+            <button
+              type="button"
+              class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
+              :disabled="lyricOffsetSec <= LYRIC_OFFSET_MIN"
+              :title="bi('歌词延后 0.5 秒 (-0.5s)', 'Shift lyrics -0.5s')"
+              :aria-label="bi('歌词偏移减 0.5 秒', 'Shift lyrics -0.5s')"
+              @click="nudgeLyricOffset(-LYRIC_OFFSET_STEP)"
+            >
+              <span class="hidden sm:inline">-0.5s</span>
+              <span class="sm:hidden">-</span>
+            </button>
+            <button
+              type="button"
+              class="lyric-offset-btn inline-flex h-7 min-w-[2.85rem] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-semibold tabular-nums leading-none transition-all"
+              :class="lyricOffsetSec !== 0 ? 'underline decoration-current/60 underline-offset-2' : 'opacity-80'"
+              :title="bi('歌词时间偏移（点击重置为 0.0s）', 'Lyric timing offset (click to reset to 0.0s)')"
+              :aria-label="bi(`当前歌词偏移 ${formattedLyricOffset}，点击重置为 0`, `Lyric offset ${formattedLyricOffset}, click to reset`)"
+              @click="resetLyricOffset"
+            >
+              {{ formattedLyricOffset }}
+            </button>
+            <button
+              type="button"
+              class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
+              :disabled="lyricOffsetSec >= LYRIC_OFFSET_MAX"
+              :title="bi('歌词提前 0.5 秒 (+0.5s)', 'Shift lyrics +0.5s')"
+              :aria-label="bi('歌词偏移加 0.5 秒', 'Shift lyrics +0.5s')"
+              @click="nudgeLyricOffset(LYRIC_OFFSET_STEP)"
+            >
+              <span class="hidden sm:inline">+0.5s</span>
+              <span class="sm:hidden">+</span>
+            </button>
+          </div>
+
+          <LocaleSwitcher variant="glass" align="right" />
 
           <button
             type="button"
@@ -1362,12 +1540,12 @@ onBeforeUnmount(() => {
           <LyricsDisplay
             :key="trackId"
             :track-id="trackId"
-            :current-time="displayTime"
+            :current-time="lyricDisplayTime"
             :is-visible="true"
             :show-header="false"
             theme="apple-music"
             class="mask-gradient selectable flex-1 pb-32 md:pb-0"
-            @seek="seekToTime"
+            @seek="seekFromLyric"
           />
 
           <!-- Mobile Player Controls (Fixed Bottom) -->
@@ -1491,6 +1669,7 @@ onBeforeUnmount(() => {
             :data-skin-tone="skinTone"
           >
             <AudioEffectsCard
+              ref="audioEffectsRef"
               compact
               closable
               surface="canvas"
@@ -1503,3 +1682,13 @@ onBeforeUnmount(() => {
     <FloatingErrorToast :message="actionError" />
   </div>
 </template>
+
+<style scoped>
+.lyric-offset-btn:hover:not(:disabled) {
+  background-color: rgb(0 0 0 / 0.08);
+}
+
+.lyrics-canvas[data-skin-tone="dark"] .lyric-offset-btn:hover:not(:disabled) {
+  background-color: rgb(255 255 255 / 0.16);
+}
+</style>

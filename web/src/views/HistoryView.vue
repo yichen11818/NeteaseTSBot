@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '../api'
 import { neteaseQualityPayload } from '../utils/neteaseQuality'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import { 
+  BarChart3,
   Clock, 
   Play, 
   Plus, 
@@ -15,21 +16,28 @@ import {
   ExternalLink,
 } from 'lucide-vue-next'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
+import FloatingToast from '../components/FloatingToast.vue'
+import HistoryStatsPanel, { type HistoryStatsTopTrack } from '../components/HistoryStatsPanel.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import {
   buildTrackFavoritePayload,
   getFavoriteSongKey,
   getFavoriteSongs,
   isFavoriteSong,
+  parseTrackRef,
   toggleFavoriteSong,
 } from '../utils/favorites'
 import { useI18n } from '../i18n'
 
 const { bi, isEn, locale } = useI18n()
+const activeTab = ref<'timeline' | 'insights'>('timeline')
+const statsPanelRef = ref<InstanceType<typeof HistoryStatsPanel> | null>(null)
+const replayingTrackId = ref('')
 const error = ref('')
 const history = ref<any[]>([])
 const loading = ref(false)
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
+const { message: actionToast, showMessage: showActionToast, clearMessage: clearActionToast } = useTransientMessage()
 const favoriteSongKeys = ref<Set<string>>(new Set())
 
 function refreshFavoriteSongIds() {
@@ -71,6 +79,93 @@ async function addToQueue(track: any) {
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+  }
+}
+
+async function replayTopTrack(track: HistoryStatsTopTrack, playNow: boolean) {
+  const tid = String(track?.track_id || '').trim()
+  if (!tid) return
+  replayingTrackId.value = tid
+  try {
+    const matchedHistory = history.value.find((row) => String(row?.track_id || '').trim() === tid)
+    if (matchedHistory?.id) {
+      await apiPost(`/history/${matchedHistory.id}/replay?${replayQuery(matchedHistory, playNow)}`, {})
+    } else {
+      const parsed = parseTrackRef(tid)
+      const source = String(track.source || parsed.source || '').trim().toLowerCase()
+      if (source === 'netease' && parsed.song_id) {
+        await apiPost('/queue/netease', {
+          track_id: parsed.song_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+          ...neteaseQualityPayload(),
+        })
+      } else if (source === 'qqmusic' && parsed.song_mid) {
+        await apiPost('/queue/qqmusic', {
+          song_mid: parsed.song_mid,
+          title: track.title,
+          artist: track.artist,
+          play_now: playNow,
+          ...qqmusicQualityPayload(),
+        })
+      } else if (source === 'bilibili' && parsed.video_id) {
+        await apiPost('/queue/bilibili', {
+          video_id: parsed.video_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'kugou' && parsed.song_id) {
+        await apiPost('/queue/kugou', {
+          song_id: parsed.song_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'jellyfin' && parsed.item_id) {
+        await apiPost('/queue/jellyfin', {
+          item_id: parsed.item_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'local') {
+        const pathSuffix = tid.slice('local:'.length).trim()
+        if (!pathSuffix) {
+          throw new Error(bi('该本地曲目缺少路径信息，请从最近播放列表重播', 'Missing local file path'))
+        }
+        await apiPost('/queue/local', { path: pathSuffix, play_now: playNow })
+      } else {
+        throw new Error(bi('该曲目不在最近播放记录中，暂不支持直接重播', 'Track is no longer in recent history and cannot be replayed directly'))
+      }
+    }
+    showActionToast(
+      playNow
+        ? bi(`正在重播：${track.title}`, `Replaying: ${track.title}`)
+        : bi(`已加入队列：${track.title}`, `Added to queue: ${track.title}`),
+    )
+  } catch (e: any) {
+    const msg = String(e?.message ?? e)
+    showActionError(
+      playNow
+        ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`)
+        : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`),
+    )
+  } finally {
+    replayingTrackId.value = ''
+  }
+}
+
+function refreshCurrentTab() {
+  if (activeTab.value === 'insights') {
+    void statsPanelRef.value?.reload()
+  } else {
+    void load()
   }
 }
 
@@ -153,33 +248,81 @@ onMounted(() => {
   <div class="h-full flex flex-col bg-gray-50">
     <!-- Header -->
     <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 transition-colors">
-      <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+      <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
-            <Clock :size="18" />
+            <Clock v-if="activeTab === 'timeline'" :size="18" />
+            <BarChart3 v-else :size="18" />
           </div>
           <div class="flex items-center gap-3 min-w-0">
             <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ bi('最近播放', 'Recently Played') }}</h1>
-            <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              {{ bi('记录您最近收听的 200 首歌曲', 'Your 200 most recently played tracks') }}
+            <span class="hidden lg:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
+              {{
+                activeTab === 'timeline'
+                  ? bi('记录您最近收听的 200 首歌曲', 'Your 200 most recently played tracks')
+                  : bi('查看热门曲目、点歌排行与活跃时段', 'Top tracks, requester leaderboard & peak hours')
+              }}
             </span>
           </div>
         </div>
-        <button
-          @click="load"
-          :disabled="loading"
-          class="btn-secondary text-sm py-1.5 px-3 shrink-0"
-        >
-          <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-          <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
-        </button>
+
+        <div class="flex items-center gap-2 shrink-0 ml-auto">
+          <div
+            class="theme-filter-group inline-flex items-center rounded-xl p-1 gap-0.5"
+            role="tablist"
+            :aria-label="bi('历史视图切换', 'History view tabs')"
+          >
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'timeline'"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap',
+                activeTab === 'timeline' ? 'theme-filter-tab-active' : 'theme-filter-tab',
+              ]"
+              @click="activeTab = 'timeline'"
+            >
+              <Clock :size="14" />
+              <span>{{ bi('播放记录', 'Timeline') }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'insights'"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap',
+                activeTab === 'insights' ? 'theme-filter-tab-active' : 'theme-filter-tab',
+              ]"
+              @click="activeTab = 'insights'"
+            >
+              <BarChart3 :size="14" />
+              <span>{{ bi('听歌统计', 'Insights') }}</span>
+            </button>
+          </div>
+
+          <button
+            @click="refreshCurrentTab"
+            :disabled="activeTab === 'timeline' && loading"
+            class="btn-secondary text-sm py-1.5 px-3 shrink-0"
+          >
+            <RefreshCw :size="16" :class="{ 'animate-spin': activeTab === 'timeline' && loading }" />
+            <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
+      <HistoryStatsPanel
+        v-if="activeTab === 'insights'"
+        ref="statsPanelRef"
+        :replaying-track-id="replayingTrackId"
+        @replay="replayTopTrack"
+      />
+
       <!-- Loading state -->
-      <div v-if="loading && !history.length" class="h-64 flex items-center justify-center">
+      <div v-else-if="loading && !history.length" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-600 border-t-transparent"></div>
           <div class="text-sm text-gray-500 font-medium">{{ bi('加载记录中...', 'Loading history...') }}</div>
@@ -315,5 +458,6 @@ onMounted(() => {
       </div>
     </div>
   </div>
+  <FloatingToast :message="actionToast" type="success" @close="clearActionToast" />
   <FloatingErrorToast :message="actionError" />
 </template>

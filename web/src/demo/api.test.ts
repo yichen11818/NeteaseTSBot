@@ -305,4 +305,149 @@ describe('offline demo behavior', () => {
       }),
     ).toEqual({ matched: false })
   })
+
+  it('supports queue deduplicate and shuffle-order in demo mode', () => {
+    const initialQueue = get('/queue')
+    expect(initialQueue.length).toBeGreaterThanOrEqual(2)
+
+    const firstSongId = String(initialQueue[0].track_id).replace(/^netease:/, '')
+    send('/queue/netease', { track_id: firstSongId, play_now: false })
+    send('/queue/netease', { track_id: firstSongId, play_now: false })
+    expect(get('/queue').length).toBe(initialQueue.length + 2)
+
+    const dedup = send('/queue/deduplicate')
+    expect(dedup).toEqual({
+      ok: true,
+      removed: 2,
+      remaining: initialQueue.length,
+    })
+    expect(get('/queue')).toHaveLength(initialQueue.length)
+    expect(send('/queue/deduplicate')).toEqual({
+      ok: true,
+      removed: 0,
+      remaining: initialQueue.length,
+    })
+
+    const beforeIds = get('/queue').map((item: any) => item.id) as number[]
+    const shuffled = send('/queue/shuffle-order')
+    expect(shuffled).toEqual({ ok: true, count: beforeIds.length })
+    const afterIds = get('/queue').map((item: any) => item.id) as number[]
+    expect(afterIds).toHaveLength(beforeIds.length)
+    expect([...afterIds].sort((a, b) => a - b)).toEqual([...beforeIds].sort((a, b) => a - b))
+    expect(afterIds).not.toEqual(beforeIds)
+  })
+
+  it('supports sleep timer endpoints, status exposure, and automatic pause on expiry', () => {
+    vi.useFakeTimers()
+    expect(get('/voice/sleep-timer')).toEqual({
+      ok: true,
+      active: false,
+      mode: 'off',
+      remaining_seconds: 0,
+      ends_at: null,
+    })
+    expect(get('/voice/status').sleep_timer).toEqual({
+      active: false,
+      mode: 'off',
+      remaining_seconds: 0,
+      ends_at: null,
+    })
+
+    send('/voice/play')
+    const timerMinutes = send('/voice/sleep-timer', { mode: 'minutes', minutes: 10 }, 'PUT')
+    expect(timerMinutes.ok).toBe(true)
+    expect(timerMinutes.active).toBe(true)
+    expect(timerMinutes.mode).toBe('minutes')
+    expect(timerMinutes.remaining_seconds).toBe(600)
+    expect(timerMinutes.ends_at).toBeTruthy()
+    expect(get('/voice/status').sleep_timer.mode).toBe('minutes')
+
+    vi.advanceTimersByTime(10 * 60_000 + 1000)
+    const afterExpiryStatus = get('/voice/status')
+    expect(afterExpiryStatus.state).toBe('paused')
+    expect(afterExpiryStatus.sleep_timer.active).toBe(false)
+
+    const afterTrack = send('/voice/sleep-timer', { mode: 'after_track' }, 'PUT')
+    expect(afterTrack).toMatchObject({ ok: true, active: true, mode: 'after_track', ends_at: null })
+    const cleared = send('/voice/sleep-timer', {}, 'DELETE')
+    expect(cleared).toEqual({
+      ok: true,
+      active: false,
+      mode: 'off',
+      remaining_seconds: 0,
+      ends_at: null,
+    })
+  })
+
+  it('computes live history stats across date ranges and after new plays', () => {
+    const stats7 = get('/history/stats?days=7')
+    const stats30 = get('/history/stats?days=30')
+    const statsAll = get('/history/stats?days=0')
+
+    expect(stats7.days).toBe(7)
+    expect(stats30.days).toBe(30)
+    expect(statsAll.days).toBe(0)
+    expect(statsAll.total_plays).toBeGreaterThanOrEqual(stats30.total_plays)
+    expect(stats30.total_plays).toBeGreaterThanOrEqual(stats7.total_plays)
+    expect(stats30.unique_tracks).toBeGreaterThan(0)
+    expect(stats30.total_duration_seconds).toBeGreaterThan(0)
+    expect(stats30.top_tracks.length).toBeGreaterThan(0)
+    expect(stats30.top_tracks[0]).toMatchObject({
+      track_id: expect.any(String),
+      title: expect.any(String),
+      artist: expect.any(String),
+      source: expect.any(String),
+      plays: expect.any(Number),
+    })
+    expect(stats30.top_requesters.length).toBeGreaterThan(0)
+    expect(stats30.source_breakdown.length).toBeGreaterThan(0)
+    expect(stats30.hourly_activity).toHaveLength(24)
+    expect(stats30.daily_trend.length).toBeGreaterThan(0)
+
+    const prevPlays = stats30.total_plays
+    send('/queue/2/play')
+    const updatedStats = get('/history/stats?days=30')
+    expect(updatedStats.total_plays).toBe(prevPlays + 1)
+  })
+
+  it('supports admin cache status, selective clear, clear all, and bot_locale setting', () => {
+    const cache = get('/admin/cache')
+    expect(cache.total_files).toBe(7)
+    expect(cache.total_bytes).toBe(10_485_760 + 5_242_880 + 2_097_152)
+    expect(cache.caches.bilibili.files).toBe(4)
+    expect(cache.caches.ytdlp.files).toBe(2)
+    expect(cache.caches.uploads.files).toBe(1)
+    expect(cache.runtime).toMatchObject({
+      voice_driver: 'teamspeak',
+      voice_connected: true,
+      queue_count: get('/queue').length,
+      sse_clients: expect.any(Number),
+    })
+
+    const clearedBili = send('/admin/cache/clear', { target: 'bilibili' })
+    expect(clearedBili.ok).toBe(true)
+    expect(clearedBili.cleared_files).toBe(4)
+    expect(clearedBili.cleared_bytes).toBe(10_485_760)
+    expect(clearedBili.caches.bilibili.files).toBe(0)
+    expect(clearedBili.total_files).toBe(3)
+
+    const clearedAll = send('/admin/cache/clear', { target: 'all' })
+    expect(clearedAll.ok).toBe(true)
+    expect(clearedAll.cleared_files).toBe(3)
+    expect(clearedAll.total_files).toBe(0)
+    expect(clearedAll.total_bytes).toBe(0)
+
+    const settingsRes = get('/admin/settings')
+    const botLocaleField = settingsRes.fields.find((f: any) => f.key === 'backend.bot_locale')
+    expect(botLocaleField).toBeDefined()
+    expect(botLocaleField.group).toBe('voice_behavior')
+    expect(botLocaleField.type).toBe('select')
+    expect(botLocaleField.value).toBe('zh-CN')
+    expect(botLocaleField.options).toContain('en-US')
+    expect(get('/features').bot_locale).toBe('zh-CN')
+
+    send('/admin/settings', { values: { 'backend.bot_locale': 'en-US' }, apply: true }, 'PUT')
+    expect(get('/features').bot_locale).toBe('en-US')
+    expect(get('/config/public').features.bot_locale).toBe('en-US')
+  })
 })

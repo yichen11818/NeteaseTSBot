@@ -105,8 +105,8 @@
       <!-- Playlist card -->
       <div v-else class="music-list-card max-w-6xl mx-auto bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden fade-in">
         <!-- Controls bar -->
-        <div class="border-b border-gray-100 px-4 py-2.5 flex items-center justify-between text-xs text-gray-500">
-          <div class="flex items-center gap-3">
+        <div class="border-b border-gray-100 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+          <div class="flex flex-wrap items-center gap-y-1.5 gap-x-3">
             <button
               type="button"
               @click="selectAll"
@@ -117,17 +117,49 @@
             <span class="border-l border-gray-200 pl-3">
               {{ bi(`共 ${filteredTracks.length} 首歌曲`, filteredTracks.length === 1 ? '1 track' : `${filteredTracks.length} tracks`) }}
             </span>
+            <span
+              v-if="formattedTotalDuration"
+              class="inline-flex items-center gap-1 border-l border-gray-200 pl-3 font-mono tabular-nums text-gray-500"
+              :title="bi('当前列表曲目总时长', 'Total duration of listed tracks')"
+            >
+              <Clock :size="13" class="shrink-0 opacity-75" />
+              <span>{{ bi(`剩余总时长 ${formattedTotalDuration}`, `Total: ${formattedTotalDuration}`) }}</span>
+            </span>
           </div>
 
-          <div v-if="selectedTracks.size > 0" class="flex items-center gap-3 animate-fade-in">
-            <span class="font-medium text-gray-700">{{ bi(`已选择 ${selectedTracks.size} 首`, `${selectedTracks.size} selected`) }}</span>
+          <div class="flex flex-wrap items-center gap-2 ml-auto">
+            <div v-if="selectedTracks.size > 0" class="flex items-center gap-2 pr-2 border-r border-gray-200 animate-fade-in">
+              <span class="font-medium text-gray-700">{{ bi(`已选择 ${selectedTracks.size} 首`, `${selectedTracks.size} selected`) }}</span>
+              <button
+                type="button"
+                @click.stop="deleteSelected"
+                class="text-red-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition-colors flex items-center gap-1"
+              >
+                <Trash2 :size="14" />
+                {{ t('common.delete') }}
+              </button>
+            </div>
+
             <button
               type="button"
-              @click.stop="deleteSelected"
-              class="text-red-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition-colors flex items-center gap-1"
+              @click="deduplicateQueue"
+              :disabled="tracks.length < 2 || loading || savingOrder || deduplicating || shuffling"
+              class="btn-secondary !py-1 !px-2.5 text-xs shadow-none disabled:opacity-45 disabled:cursor-not-allowed"
+              :title="bi('移除队列中重复的曲目', 'Remove duplicate tracks from the queue')"
             >
-              <Trash2 :size="14" />
-              {{ t('common.delete') }}
+              <Filter :size="13" :class="{ 'animate-pulse': deduplicating }" />
+              <span>{{ deduplicating ? bi('去重中...', 'Deduplicating...') : bi('一键去重', 'Deduplicate') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="shuffleQueueOrder"
+              :disabled="tracks.length < 2 || loading || savingOrder || deduplicating || shuffling"
+              class="btn-secondary !py-1 !px-2.5 text-xs shadow-none disabled:opacity-45 disabled:cursor-not-allowed"
+              :title="bi('随机打乱当前队列的播放顺序', 'Physically randomize queue order')"
+            >
+              <Shuffle :size="13" :class="{ 'animate-spin': shuffling }" />
+              <span>{{ shuffling ? bi('打乱中...', 'Shuffling...') : bi('打乱队列', 'Shuffle Order') }}</span>
             </button>
           </div>
         </div>
@@ -278,6 +310,7 @@
     @loaded="onSavedQueueLoaded"
     @error="showActionError"
   />
+  <FloatingToast :message="toastMessage" :type="toastType" @close="closeToast" />
   <FloatingErrorToast :message="actionError" />
 </template>
 
@@ -289,7 +322,6 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { replaceVisibleOrder } from '../utils/queueOrder'
 import { 
   Play, 
-  Pause, 
   Heart, 
   Music,
   Plus,
@@ -299,12 +331,16 @@ import {
   GripVertical,
   Trash2,
   ListMusic,
-  Bookmark
+  Bookmark,
+  Clock,
+  Filter,
+  Shuffle,
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiDelete } from '../api'
 import LoadingSpinner from './LoadingSpinner.vue'
 import EmptyState from './EmptyState.vue'
 import FloatingErrorToast from './FloatingErrorToast.vue'
+import FloatingToast from './FloatingToast.vue'
 import SavedQueuesModal from './SavedQueuesModal.vue'
 import { buildTrackFavoritePayload, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
@@ -336,6 +372,9 @@ const loading = ref(false)
 const error = ref('')
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionStatus, showMessage: showActionStatus } = useTransientMessage()
+const toastMessage = ref('')
+const toastType = ref<'success' | 'error' | 'info'>('info')
+let toastTimer: number | null = null
 const savedQueuesEnabled = ref(false)
 const showSavedQueues = ref(false)
 const searchQuery = ref('')
@@ -343,8 +382,30 @@ const selectedTracks = ref<Set<number>>(new Set())
 const currentPlayingId = ref<number | null>(null)
 const isDragging = ref(false)
 const savingOrder = ref(false)
+const deduplicating = ref(false)
+const shuffling = ref(false)
 let orderRevision = 0
 let refreshTimer: number | null = null
+
+function showToast(message: string, type: 'success' | 'error' | 'info' = 'info', duration = 3500) {
+  if (toastTimer !== null) window.clearTimeout(toastTimer)
+  toastMessage.value = message
+  toastType.value = type
+  if (duration > 0) {
+    toastTimer = window.setTimeout(() => {
+      toastMessage.value = ''
+      toastTimer = null
+    }, duration)
+  }
+}
+
+function closeToast() {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer)
+    toastTimer = null
+  }
+  toastMessage.value = ''
+}
 
 // Filter tracks based on search
 const filteredTracks = computed(() => {
@@ -364,6 +425,88 @@ const displayOrder = computed({
     tracks.value = replaceVisibleOrder(tracks.value, ordered)
   },
 })
+
+const totalDurationSeconds = computed(() =>
+  filteredTracks.value.reduce((sum, track) => {
+    const dur = Number(track.duration)
+    return Number.isFinite(dur) && dur > 0 ? sum + dur : sum
+  }, 0),
+)
+
+const formattedTotalDuration = computed(() => {
+  const total = Math.floor(totalDurationSeconds.value)
+  if (total <= 0) return ''
+  if (total >= 3600) {
+    const hours = Math.floor(total / 3600)
+    const minutes = Math.floor((total % 3600) / 60)
+    return `${hours}h ${minutes}m`
+  }
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return `${mins}:${secs.toString().padStart(2, '0')}`
+})
+
+function pruneSelectedTracks() {
+  const existing = new Set(tracks.value.map((t) => t.id))
+  for (const id of Array.from(selectedTracks.value)) {
+    if (!existing.has(id)) selectedTracks.value.delete(id)
+  }
+}
+
+async function deduplicateQueue() {
+  if (tracks.value.length < 2 || deduplicating.value || shuffling.value) return
+  orderRevision++
+  deduplicating.value = true
+  try {
+    const res = await apiPost<{ ok?: boolean; removed?: number; remaining?: number }>('/queue/deduplicate', {})
+    const removed = Math.max(0, Number(res?.removed ?? 0))
+    await loadTracks()
+    pruneSelectedTracks()
+    if (removed > 0) {
+      showToast(
+        bi(`已移除 ${removed} 首重复歌曲`, `Removed ${removed} duplicate ${removed === 1 ? 'track' : 'tracks'}`),
+        'success',
+      )
+    } else {
+      showToast(bi('队列中没有发现重复歌曲', 'No duplicates found'), 'info')
+    }
+  } catch (e: any) {
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`队列去重失败: ${msg}`, `Failed to deduplicate queue: ${msg}`))
+  } finally {
+    deduplicating.value = false
+  }
+}
+
+async function shuffleQueueOrder() {
+  if (tracks.value.length < 2 || shuffling.value || deduplicating.value) return
+  orderRevision++
+  shuffling.value = true
+  try {
+    const res = await apiPost<{ ok?: boolean; count?: number }>('/queue/shuffle-order', {})
+    const count = Math.max(0, Number(res?.count ?? tracks.value.length))
+    await loadTracks()
+    pruneSelectedTracks()
+    showToast(
+      bi(`已打乱队列顺序（共 ${count} 首）`, `Shuffled queue order (${count} tracks)`),
+      'success',
+    )
+  } catch (e: any) {
+    const msg = String(e?.message ?? e)
+    showActionError(bi(`打乱队列失败: ${msg}`, `Failed to shuffle queue: ${msg}`))
+  } finally {
+    shuffling.value = false
+  }
+}
+
+function handleSseEvent(event: Event) {
+  if (isDragging.value || savingOrder.value) return
+  const detail = (event as CustomEvent<{ type?: string } | string | null>).detail
+  const type = typeof detail === 'string' ? detail : String(detail?.type || '')
+  if (type === 'queue' || type === 'status') {
+    void refreshTracksSilently()
+  }
+}
 
 async function loadTracks() {
   const revision = orderRevision
@@ -560,6 +703,7 @@ function onSavedQueueLoaded(msg: string) {
 onMounted(() => {
     void loadFeatureFlags()
     void loadTracks()
+    window.addEventListener('tsbot:sse', handleSseEvent)
     refreshTimer = window.setInterval(() => {
         if (isDragging.value || savingOrder.value) return
         void refreshTracksSilently()
@@ -567,9 +711,14 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('tsbot:sse', handleSseEvent)
   if (refreshTimer !== null) {
     window.clearInterval(refreshTimer)
     refreshTimer = null
+  }
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer)
+    toastTimer = null
   }
 })
 </script>

@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     chat_command_prefix: str = ""
     chat_command_require_prefix: bool = False
     chat_command_overrides: str = "{}"
+    bot_locale: str = "zh-CN"
     playback_recovery_enabled: bool = True
     audio_fx_admin_only: bool = False
     playback_retry_count: int = 3

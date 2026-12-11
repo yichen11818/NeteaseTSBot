@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-vue-next'
+import { useI18n } from '../i18n'
+
+const { t } = useI18n()
 
 withDefaults(defineProps<{
   message: string
@@ -31,7 +34,7 @@ defineEmits<{
               <div v-if="title" class="text-sm font-semibold text-gray-900">{{ title }}</div>
               <div :class="['break-words text-sm', title ? 'mt-0.5 text-gray-600' : 'font-medium text-gray-800']">{{ message }}</div>
             </div>
-            <button type="button" class="-mr-1 -mt-1 p-1 text-gray-400 hover:text-gray-700" title="关闭" @click="$emit('close')">
+            <button type="button" class="-mr-1 -mt-1 p-1 text-gray-400 hover:text-gray-700" :title="t('common.close')" :aria-label="t('common.close')" @click="$emit('close')">
               <X :size="16" />
             </button>
           </div>

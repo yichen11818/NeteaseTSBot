@@ -2,6 +2,7 @@ import type { MessageKey } from './zh-CN'
 
 export const enUS: Record<MessageKey, string> = {
   'lang.code': 'English',
+  'lang.select': 'Switch language',
   'lang.switchTo': 'Switch to 中文',
   'lang.shortSwitch': '中',
 
@@ -18,6 +19,9 @@ export const enUS: Record<MessageKey, string> = {
   'nav.github': 'GitHub / Star',
   'nav.openNav': 'Open navigation',
   'nav.closeNav': 'Close navigation',
+  'nav.commandPalette': 'Command Palette',
+  'nav.queueDrawer': 'Quick Queue',
+  'nav.shortcuts': 'Keyboard Shortcuts',
 
   'demo.pill': 'Live Demo · Simulated Playback',
   'demo.bannerTitle': 'Interactive Demo',
@@ -100,6 +104,10 @@ export const enUS: Record<MessageKey, string> = {
   'player.modeShuffle': 'Shuffle',
   'player.modeRepeatAll': 'Repeat all',
   'player.modeRepeatOne': 'Repeat one',
+  'player.sleepTimer': 'Sleep Timer',
+  'player.sleepOff': 'Timer Off',
+  'player.sleepAfterTrack': 'Stop after this track',
+  'player.lyricOffset': 'Lyrics Offset',
 
   'lyrics.back': 'Back to Console',
   'lyrics.theme': 'Theme',
@@ -138,6 +146,12 @@ export const enUS: Record<MessageKey, string> = {
   'queue.emptyDesc': 'Add tracks from Search or send chat commands in your voice channel.',
   'queue.count': '{count} tracks',
   'queue.dragHint': 'Drag to reorder',
+  'queue.deduplicate': 'Remove Duplicates',
+  'queue.shuffleOrder': 'Shuffle Queue',
+  'queue.totalDuration': 'Total Duration',
+
+  'history.timeline': 'Timeline',
+  'history.insights': 'Listening Insights',
 
   'settings.title': 'System Settings',
   'settings.save': 'Save Draft',
@@ -148,6 +162,8 @@ export const enUS: Record<MessageKey, string> = {
   'settings.pendingBanner': 'Saved changes are pending apply.',
   'settings.logout': 'Sign Out',
   'settings.diagnostics': 'Diagnostics',
+  'settings.cachePanel': 'Audio Cache',
+  'settings.clearCache': 'Clear Cache',
 
   'common.loading': 'Loading...',
   'common.cancel': 'Cancel',

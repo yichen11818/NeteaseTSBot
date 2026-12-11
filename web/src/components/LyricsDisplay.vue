@@ -40,12 +40,17 @@ const isUserScrolling = ref(false)
 let scrollTimeout: number | null = null
 let programmaticScrollUntil = 0
 
+const safeCurrentTime = computed(() => {
+  const val = Number(props.currentTime)
+  return Number.isFinite(val) ? Math.max(0, val) : 0
+})
+
 // Find current lyric line (props.currentTime is in seconds).
 const currentLineIndex = computed(() => {
   if (!lyrics.value.length) return -1
   let index = -1
   for (let i = 0; i < lyrics.value.length; i++) {
-    if (lyrics.value[i].time <= props.currentTime) {
+    if (lyrics.value[i].time <= safeCurrentTime.value) {
       index = i
     } else {
       break
@@ -61,7 +66,7 @@ function lineSweepProgress(index: number): number {
   if (!line) return 0
   const nextLine = lyrics.value[index + 1]
   const span = nextLine ? Math.max(0.8, nextLine.time - line.time) : 6
-  return Math.max(0, Math.min(1, (props.currentTime - line.time) / span))
+  return Math.max(0, Math.min(1, (safeCurrentTime.value - line.time) / span))
 }
 
 function parseTimeToSeconds(timeStr: string): number {
@@ -113,8 +118,13 @@ async function loadLyrics(trackId: number | string) {
 }
 
 function scrollToCurrentLine(behavior: ScrollBehavior = 'smooth') {
-  if (currentLineIndex.value < 0 || !lyricsContainer.value || isUserScrolling.value) return
+  if (!lyricsContainer.value || isUserScrolling.value) return
   const container = lyricsContainer.value
+  if (currentLineIndex.value < 0) {
+    programmaticScrollUntil = Date.now() + (behavior === 'auto' ? 120 : 950)
+    container.scrollTo({ top: 0, behavior })
+    return
+  }
   const linesWrapper = container.children[0]
   if (!linesWrapper) return
   const currentLine = linesWrapper.children[currentLineIndex.value] as HTMLElement | undefined

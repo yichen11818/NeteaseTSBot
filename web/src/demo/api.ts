@@ -125,11 +125,120 @@ function initialQueue(): Track[] {
   return list.map((song, idx) => toQueueTrack(song, idx + 1))
 }
 
-function initialHistory(): Track[] {
+type DemoHistoryEntry = Track & {
+  played_at: string
+  requested_by: string
+}
+
+type SleepTimerMode = 'off' | 'after_track' | 'minutes'
+
+type DemoCacheBucket = {
+  bytes: number
+  files: number
+  max_mb: number
+  ttl_hours?: number
+}
+
+type DemoCacheState = {
+  bilibili: DemoCacheBucket
+  ytdlp: DemoCacheBucket
+  uploads: DemoCacheBucket
+}
+
+function initialHistory(): DemoHistoryEntry[] {
+  const now = Date.now()
   const queued = new Set(data.initialQueueSongIds)
-  const extra = data.songs.filter((s) => !queued.has(s.id)).slice(0, 3)
-  const source = extra.length ? extra : data.songs.slice(1, 4)
-  return source.map((song, idx) => toQueueTrack(song, idx + 1))
+  const extra = data.songs.filter((s) => !queued.has(s.id))
+  const pool = [...extra, ...data.songs]
+  const pickSong = (idx: number): SnapshotSong => pool[idx % pool.length]
+
+  const specs: Array<{
+    track: Track
+    hoursAgo: number
+    requestedBy: string
+  }> = []
+
+  const s0 = pickSong(0)
+  const s1 = pickSong(1)
+  const s2 = pickSong(2)
+  const s3 = pickSong(3)
+  const s4 = pickSong(4)
+
+  const addSpec = (track: Track, hoursAgo: number, requestedBy: string) => {
+    specs.push({ track, hoursAgo, requestedBy })
+  }
+
+  let hid = 1
+  addSpec(toQueueTrack(s0, hid++, 'netease'), 1, 'Alice')
+  addSpec(toQueueTrack(s1, hid++, 'netease'), 3, 'Bob')
+  addSpec(toQueueTrack(s0, hid++, 'netease'), 6, 'Alice')
+  addSpec(toQueueTrack(s2, hid++, 'netease'), 14, 'Carol')
+
+  if (data.qqSongs.length) {
+    const q0 = data.qqSongs[0]
+    addSpec(
+      {
+        id: hid++,
+        title: q0.name,
+        artist: q0.artists.join(' / '),
+        album: q0.album,
+        artwork: q0.cover || fallbackCover,
+        duration: q0.durationSec,
+        track_id: `qqmusic:${q0.mid}`,
+      },
+      26,
+      'Alice',
+    )
+    addSpec(
+      {
+        id: hid++,
+        title: q0.name,
+        artist: q0.artists.join(' / '),
+        album: q0.album,
+        artwork: q0.cover || fallbackCover,
+        duration: q0.durationSec,
+        track_id: `qqmusic:${q0.mid}`,
+      },
+      52,
+      'Bob',
+    )
+  }
+
+  if (data.bilibiliVideos.length) {
+    const b0 = data.bilibiliVideos[0]
+    addSpec(
+      {
+        id: hid++,
+        title: b0.title,
+        artist: b0.artist,
+        album: b0.album,
+        artwork: b0.cover || fallbackCover,
+        duration: Math.max(1, Math.round(b0.duration_ms / 1000)),
+        track_id: `bilibili:${b0.video_id}`,
+      },
+      75,
+      'Demo',
+    )
+  }
+
+  addSpec(toQueueTrack(s0, hid++, 'netease'), 120, 'Carol')
+  addSpec(toQueueTrack(s3, hid++, 'netease'), 210, 'Alice')
+  addSpec(toQueueTrack(s1, hid++, 'netease'), 340, 'Bob')
+  addSpec(toQueueTrack(s4, hid++, 'netease'), 1080, 'Demo')
+
+  return specs.map(({ track, hoursAgo, requestedBy }) => ({
+    ...track,
+    played_at: new Date(now - hoursAgo * 3_600_000).toISOString(),
+    requested_by: requestedBy,
+  }))
+}
+
+function initialDemoCaches(): DemoCacheState {
+  return {
+    bilibili: { bytes: 10_485_760, files: 4, max_mb: 2048, ttl_hours: 72 },
+    ytdlp: { bytes: 5_242_880, files: 2, max_mb: 2048, ttl_hours: 72 },
+    uploads: { bytes: 2_097_152, files: 1, max_mb: 200 },
+  }
 }
 
 type SavedQueueDemo = {
@@ -385,8 +494,13 @@ let updatedAt = Date.now()
 let volume = 65
 let shuffled = false
 let repeat = 'all'
-let history = initialHistory()
+let history: DemoHistoryEntry[] = initialHistory()
+let nextHistoryId = history.length + 1
 let fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0, preset: 'none' }
+let sleepTimerMode: SleepTimerMode = 'off'
+let sleepTimerEndsAtMs: number | null = null
+let demoStartedAt = Date.now()
+let demoCaches: DemoCacheState = initialDemoCaches()
 let commandPrefix = ''
 let commandRequirePrefix = false
 let commandOverrides: Record<string, { enabled: boolean; aliases: string[] }> = {}
@@ -428,6 +542,7 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.ytdlp_max_playlist_items': 50,
   'voice.loudnorm_enabled': true,
   'backend.chat_announce_enabled': true,
+  'backend.bot_locale': 'zh-CN',
   'voice.driver': 'teamspeak',
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
@@ -480,6 +595,7 @@ const labels: Record<string, string> = {
   'backend.ytdlp_max_playlist_items': 'yt-dlp 单次歌单导入上限',
   'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
   'backend.chat_announce_enabled': '启用频道自动播报',
+  'backend.bot_locale': '机器人回复语言',
   'voice.driver': '语音驱动类型',
   'voice.ts3_host': 'TeamSpeak 服务器',
   'voice.ts3_port': 'TeamSpeak 端口',
@@ -526,6 +642,7 @@ const qualityOptions: Record<string, string[]> = {
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
   'backend.spotify_bridge_target': ['auto', 'ytdlp', 'netease', 'qqmusic', 'kugou'],
+  'backend.bot_locale': ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'ru-RU'],
   'voice.driver': ['teamspeak', 'discord'],
 }
 
@@ -584,7 +701,12 @@ export function resetDemo() {
   shuffled = false
   repeat = 'all'
   history = initialHistory()
+  nextHistoryId = history.length + 1
   fx = { pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0, preset: 'none' }
+  sleepTimerMode = 'off'
+  sleepTimerEndsAtMs = null
+  demoStartedAt = Date.now()
+  demoCaches = initialDemoCaches()
   commandPrefix = ''
   commandRequirePrefix = false
   commandOverrides = {}
@@ -611,16 +733,179 @@ function choose(id: number | null) {
   playing = id !== null
   const selected = queue.find((item) => item.id === id)
   if (selected) {
-    history = [{ ...selected, id: Date.now() }, ...history].slice(0, 30)
+    history = [
+      {
+        ...selected,
+        id: nextHistoryId++,
+        played_at: new Date().toISOString(),
+        requested_by: 'Demo',
+      },
+      ...history,
+    ].slice(0, 200)
+  }
+}
+
+function resolveSleepTimerState() {
+  if (sleepTimerMode === 'minutes' && sleepTimerEndsAtMs !== null) {
+    const remainingMs = sleepTimerEndsAtMs - Date.now()
+    if (remainingMs <= 0) {
+      playing = false
+      sleepTimerMode = 'off'
+      sleepTimerEndsAtMs = null
+    } else {
+      return {
+        ok: true,
+        active: true,
+        mode: 'minutes' as SleepTimerMode,
+        remaining_seconds: Math.ceil(remainingMs / 1000),
+        ends_at: new Date(sleepTimerEndsAtMs).toISOString(),
+      }
+    }
+  }
+  if (sleepTimerMode === 'after_track') {
+    const selected = queue.find((item) => item.id === currentId)
+    const remaining = selected && selected.duration > 0 ? Math.max(0, Math.ceil(selected.duration - position)) : 0
+    return {
+      ok: true,
+      active: true,
+      mode: 'after_track' as SleepTimerMode,
+      remaining_seconds: remaining,
+      ends_at: null,
+    }
+  }
+  return {
+    ok: true,
+    active: false,
+    mode: 'off' as SleepTimerMode,
+    remaining_seconds: 0,
+    ends_at: null,
+  }
+}
+
+function buildDemoHistoryStats(days: number) {
+  const now = Date.now()
+  const cutoff = days > 0 ? now - days * 86_400_000 : 0
+  const filtered = days > 0
+    ? history.filter((entry) => {
+        const ts = Date.parse(entry.played_at)
+        return Number.isFinite(ts) && ts >= cutoff
+      })
+    : history
+
+  const trackMap = new Map<
+    string,
+    { track_id: string; title: string; artist: string; cover_url: string; source: string; plays: number }
+  >()
+  const requesterMap = new Map<string, number>()
+  const sourceMap = new Map<string, number>()
+  const hourlyCounts = new Array<number>(24).fill(0)
+  const dailyMap = new Map<string, number>()
+
+  let totalDuration = 0
+  for (const entry of filtered) {
+    totalDuration += Math.max(0, Number(entry.duration) || 0)
+    const source = (entry.track_id || '').includes(':') ? entry.track_id.split(':')[0].toLowerCase() : 'netease'
+    const key = entry.track_id || `${source}:${entry.title}`
+    const existing = trackMap.get(key)
+    if (existing) {
+      existing.plays += 1
+    } else {
+      trackMap.set(key, {
+        track_id: key,
+        title: entry.title,
+        artist: entry.artist,
+        cover_url: entry.artwork || fallbackCover,
+        source,
+        plays: 1,
+      })
+    }
+
+    const reqName = entry.requested_by || 'Demo'
+    requesterMap.set(reqName, (requesterMap.get(reqName) || 0) + 1)
+    sourceMap.set(source, (sourceMap.get(source) || 0) + 1)
+
+    const dt = new Date(entry.played_at)
+    if (!Number.isNaN(dt.getTime())) {
+      hourlyCounts[dt.getHours()] += 1
+      const dateKey = dt.toISOString().slice(0, 10)
+      dailyMap.set(dateKey, (dailyMap.get(dateKey) || 0) + 1)
+    }
+  }
+
+  return {
+    days,
+    total_plays: filtered.length,
+    unique_tracks: trackMap.size,
+    total_duration_seconds: Math.round(totalDuration),
+    top_tracks: Array.from(trackMap.values())
+      .sort((a, b) => b.plays - a.plays || a.title.localeCompare(b.title))
+      .slice(0, 10),
+    top_requesters: Array.from(requesterMap.entries())
+      .map(([name, plays]) => ({ name, plays }))
+      .sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name))
+      .slice(0, 10),
+    source_breakdown: Array.from(sourceMap.entries())
+      .map(([source, plays]) => ({ source, plays }))
+      .sort((a, b) => b.plays - a.plays),
+    hourly_activity: hourlyCounts.map((plays, hour) => ({ hour, plays })),
+    daily_trend: Array.from(dailyMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, plays]) => ({ date, plays })),
+  }
+}
+
+function buildDemoCachePayload() {
+  const selected = queue.find((item) => item.id === currentId)
+  const total_bytes =
+    demoCaches.bilibili.bytes + demoCaches.ytdlp.bytes + demoCaches.uploads.bytes
+  const total_files =
+    demoCaches.bilibili.files + demoCaches.ytdlp.files + demoCaches.uploads.files
+  return {
+    caches: {
+      bilibili: { ...demoCaches.bilibili },
+      ytdlp: { ...demoCaches.ytdlp },
+      uploads: { ...demoCaches.uploads },
+    },
+    total_bytes,
+    total_files,
+    runtime: {
+      uptime_seconds: Math.max(1, Math.floor((Date.now() - demoStartedAt) / 1000) + 3600),
+      voice_driver: String(settings['voice.driver'] || 'teamspeak'),
+      voice_connected: true,
+      voice_state: selected ? (playing ? 'STATE_PLAYING' : 'STATE_PAUSED') : 'STATE_IDLE',
+      queue_count: queue.length,
+      sse_clients: 2,
+    },
   }
 }
 
 function updateClock() {
-  if (playing) position += (Date.now() - updatedAt) / 1000
-  updatedAt = Date.now()
+  const now = Date.now()
+  if (sleepTimerMode === 'minutes' && sleepTimerEndsAtMs !== null && now >= sleepTimerEndsAtMs) {
+    if (playing) {
+      const elapsedUntilExpiry = Math.max(0, (sleepTimerEndsAtMs - updatedAt) / 1000)
+      position += elapsedUntilExpiry
+    }
+    updatedAt = now
+    playing = false
+    sleepTimerMode = 'off'
+    sleepTimerEndsAtMs = null
+    const selected = queue.find((item) => item.id === currentId)
+    if (selected && selected.duration > 0) {
+      position = Math.min(position, selected.duration)
+    }
+    return
+  }
+  if (playing) position += (now - updatedAt) / 1000
+  updatedAt = now
   const selected = queue.find((item) => item.id === currentId)
   if (selected && selected.duration > 0 && position >= selected.duration) {
-    if (repeat === 'one') position %= selected.duration
+    if (sleepTimerMode === 'after_track') {
+      playing = false
+      position = 0
+      sleepTimerMode = 'off'
+      sleepTimerEndsAtMs = null
+    } else if (repeat === 'one') position %= selected.duration
     else advance(1)
   }
 }
@@ -651,7 +936,7 @@ function demoSettingGroup(key: string): string {
   ) {
     return 'music_universal'
   }
-  if (key === 'voice.loudnorm_enabled' || key === 'backend.chat_announce_enabled') {
+  if (key === 'voice.loudnorm_enabled' || key === 'backend.chat_announce_enabled' || key === 'backend.bot_locale') {
     return 'voice_behavior'
   }
   if (key === 'backend.ts_description_sync_enabled') {
@@ -788,6 +1073,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     spotify_bridge_enabled: Boolean(settings['backend.spotify_bridge_enabled']),
     qqmusic_auto_renew_enabled: true,
     qqmusic_configured: true,
+    bot_locale: String(settings['backend.bot_locale'] || 'zh-CN'),
   }
 
   if (method === 'GET' && route === '/auth/status') result = auth
@@ -813,6 +1099,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     }
   } else if (method === 'GET' && route === '/voice/status') {
     const selected = queue.find((item) => item.id === currentId)
+    const { ok: _ok, ...sleepTimer } = resolveSleepTimerState()
     result = {
       state: selected ? (playing ? 'playing' : 'paused') : 'idle',
       track_id: selected?.id,
@@ -830,12 +1117,72 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       voice_connected: true,
       teamspeak_connected: true,
       voice_config_revision: 'demo',
+      sleep_timer: sleepTimer,
     }
+  } else if (route === '/voice/sleep-timer' && method === 'GET') {
+    result = resolveSleepTimerState()
+  } else if (route === '/voice/sleep-timer' && method === 'PUT') {
+    const mode = String(body.mode || '').trim().toLowerCase()
+    if (mode === 'off') {
+      sleepTimerMode = 'off'
+      sleepTimerEndsAtMs = null
+    } else if (mode === 'after_track') {
+      sleepTimerMode = 'after_track'
+      sleepTimerEndsAtMs = null
+    } else if (mode === 'minutes') {
+      const minutes = Number(body.minutes)
+      if (!Number.isFinite(minutes) || minutes <= 0) {
+        throw new Error('定时分钟数必须大于 0')
+      }
+      const clamped = Math.min(1440, minutes)
+      sleepTimerMode = 'minutes'
+      sleepTimerEndsAtMs = Date.now() + Math.round(clamped * 60_000)
+    } else {
+      throw new Error('不支持的睡眠定时模式')
+    }
+    result = resolveSleepTimerState()
+  } else if (route === '/voice/sleep-timer' && method === 'DELETE') {
+    sleepTimerMode = 'off'
+    sleepTimerEndsAtMs = null
+    result = resolveSleepTimerState()
   } else if (route === '/queue' && method === 'GET') result = queue
   else if (route === '/queue' && method === 'DELETE') {
     queue = []
     choose(null)
     result = { ok: true }
+  } else if (route === '/queue/deduplicate' && method === 'POST') {
+    const seen = new Map<string, number>()
+    const nextQueue: Track[] = []
+    let removed = 0
+    for (const item of queue) {
+      const key = String(item.track_id || `${item.title}\0${item.artist}`)
+      const existingId = seen.get(key)
+      if (existingId !== undefined) {
+        removed += 1
+        if (currentId === item.id) {
+          currentId = existingId
+        }
+      } else {
+        seen.set(key, item.id)
+        nextQueue.push(item)
+      }
+    }
+    queue = nextQueue
+    result = { ok: true, removed, remaining: queue.length }
+  } else if (route === '/queue/shuffle-order' && method === 'POST') {
+    const originalIds = queue.map((item) => item.id)
+    for (let i = queue.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const tmp = queue[i]
+      queue[i] = queue[j]
+      queue[j] = tmp
+    }
+    if (queue.length > 1 && queue.every((item, idx) => item.id === originalIds[idx])) {
+      const first = queue[0]
+      queue[0] = queue[1]
+      queue[1] = first
+    }
+    result = { ok: true, count: queue.length }
   } else if (route === '/queue/reorder' && method === 'POST') {
     const ids = body.track_ids as number[]
     if (
@@ -1164,18 +1511,43 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         lyric: lines.map((ln) => ({ time: formatLrcTag(ln.time), lyric: ln.text })),
       },
     }
+  } else if (route === '/history/stats' && method === 'GET') {
+    const rawDays = url.searchParams.get('days')
+    const days = rawDays === null || rawDays === '' ? 30 : Math.max(0, Math.floor(Number(rawDays) || 0))
+    result = buildDemoHistoryStats(days)
   } else if (route === '/history' && method === 'GET') {
-    result = history.map((item, idx) => ({
-      ...item,
-      played_at: new Date(Date.now() - (idx + 1) * 3600_000).toISOString(),
-    }))
+    result = history.map((item) => ({ ...item }))
   } else if (/^\/history\/\d+\/replay$/.test(route) && method === 'POST') {
     const source = history.find((item) => item.id === Number(route.split('/')[2]))
     if (!source) throw new Error('历史记录不存在')
-    const item = { ...source, id: nextId++ }
+    const { played_at: _playedAt, requested_by: _requestedBy, ...trackBase } = source
+    const item: Track = { ...trackBase, id: nextId++ }
     queue.push(item)
     if (url.searchParams.get('play_now') === 'true') choose(item.id)
     result = { ok: true, id: item.id }
+  } else if (route === '/admin/cache' && method === 'GET') {
+    result = buildDemoCachePayload()
+  } else if (route === '/admin/cache/clear' && method === 'POST') {
+    const target = String(body.target || '').trim().toLowerCase()
+    if (!['bilibili', 'ytdlp', 'uploads', 'all'].includes(target)) {
+      throw new Error('无效的缓存清理目标')
+    }
+    const keys: Array<keyof DemoCacheState> =
+      target === 'all' ? ['bilibili', 'ytdlp', 'uploads'] : [target as keyof DemoCacheState]
+    let cleared_files = 0
+    let cleared_bytes = 0
+    for (const key of keys) {
+      cleared_files += demoCaches[key].files
+      cleared_bytes += demoCaches[key].bytes
+      demoCaches[key].files = 0
+      demoCaches[key].bytes = 0
+    }
+    result = {
+      ok: true,
+      cleared_files,
+      cleared_bytes,
+      ...buildDemoCachePayload(),
+    }
   } else if (route === '/admin/commands' && method === 'GET') {
     result = buildDemoCommandsPayload()
   } else if (route === '/admin/commands' && method === 'PUT') {

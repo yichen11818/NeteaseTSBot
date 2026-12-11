@@ -26,7 +26,11 @@
       </div>
 
       <!-- Main player content -->
-      <div class="ts-player-row flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
+      <div
+        class="ts-player-row flex items-center justify-between gap-2 sm:gap-4 h-[79px]"
+        @touchstart.passive="onPlayerTouchStart"
+        @touchend.passive="onPlayerTouchEnd"
+      >
         <!-- Track info -->
         <div class="flex items-center gap-3 min-w-0 flex-1 sm:basis-0">
           <button
@@ -171,6 +175,20 @@
             </div>
           </div>
           
+          <SleepTimerPopover class="hidden sm:inline-flex shrink-0" />
+
+          <button
+            type="button"
+            class="p-2 text-gray-500 hover:text-gray-900 transition-colors rounded-lg shrink-0"
+            :class="props.queueDrawerOpen ? 'text-blue-600 bg-blue-50/70' : ''"
+            :title="t('nav.queueDrawer')"
+            :aria-label="t('nav.queueDrawer')"
+            :aria-expanded="props.queueDrawerOpen ? 'true' : 'false'"
+            @click="emit('open-queue-drawer')"
+          >
+            <ListMusic :size="19" />
+          </button>
+
           <button
             v-if="canUseEffects"
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-3 ml-0.5 shrink-0"
@@ -234,11 +252,19 @@ import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import AudioEffectsCard from './AudioEffectsCard.vue'
+import SleepTimerPopover from './SleepTimerPopover.vue'
+import { onRealtimeEvent, useRealtimeEvents } from '../composables/useRealtimeEvents'
 import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
 import { useI18n } from '../i18n'
 
+const props = withDefaults(defineProps<{ queueDrawerOpen?: boolean }>(), {
+  queueDrawerOpen: false,
+})
+const emit = defineEmits<{ (e: 'open-queue-drawer'): void }>()
+
 const router = useRouter()
 const { t, bi, isEn } = useI18n()
+const { sseConnected } = useRealtimeEvents()
 
 interface Track {
   id: number
@@ -852,17 +878,17 @@ function updatePollInterval(wasPlaying: boolean, previousTrackId: number | undef
   const isPlaying = state.state === 'playing'
   const trackChanged = state.track_id !== previousTrackId
   
-  // Fast polling when playing or track just changed
+  // Fast polling when playing or track just changed (relaxed to 3s heartbeat while SSE is live)
   if (state.recovery?.pending || isPlaying || trackChanged || (wasPlaying !== isPlaying)) {
-    pollInterval = 1000
+    pollInterval = sseConnected.value ? 3000 : 1000
   }
   // Slower polling when paused/idle for more than 30 seconds
   else if (!isPlaying && (now - lastUpdateTime > 30000)) {
-    pollInterval = 3000
+    pollInterval = sseConnected.value ? 6000 : 3000
   }
   // Medium polling when recently paused
   else if (!isPlaying) {
-    pollInterval = 2000
+    pollInterval = sseConnected.value ? 4000 : 2000
   }
   
   lastUpdateTime = now
@@ -884,15 +910,60 @@ function handleProgressClick(event: MouseEvent) {
   seekTo(percent)
 }
 
+// Mobile touch gestures: swipe up to expand fullscreen player, swipe left/right to skip
+let touchStartX = 0
+let touchStartY = 0
+let touchStartTargetInteractive = false
+
+function onPlayerTouchStart(e: TouchEvent) {
+  const touch = e.touches[0]
+  if (!touch) return
+  touchStartX = touch.clientX
+  touchStartY = touch.clientY
+  const el = e.target as HTMLElement | null
+  touchStartTargetInteractive = Boolean(el && el.closest('input[type="range"]'))
+}
+
+function onPlayerTouchEnd(e: TouchEvent) {
+  if (touchStartTargetInteractive) return
+  const touch = e.changedTouches[0]
+  if (!touch) return
+  const dx = touch.clientX - touchStartX
+  const dy = touch.clientY - touchStartY
+  if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+    openLyrics()
+    return
+  }
+  if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    if (dx < 0) void skipForward()
+    else void skipBackward()
+  }
+}
+
+function handleGlobalPlayerCmd(e: Event) {
+  const cmd = (e as CustomEvent<{ command?: string }>).detail?.command
+  if (cmd === 'toggle-play') void togglePlayPause()
+  else if (cmd === 'next') void skipForward()
+  else if (cmd === 'toggle-mute') void toggleMute()
+  else if (cmd === 'vol-up') setVolume(Math.min(100, volumePercent.value + 5))
+  else if (cmd === 'vol-down') setVolume(Math.max(0, volumePercent.value - 5))
+}
+
+onRealtimeEvent(['status', 'queue', 'fx'], () => {
+  void loadPlayerState()
+})
+
 onMounted(() => {
   void loadPlayerState()
   void loadEffectsAccess()
+  window.addEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
   if (timer) {
     clearInterval(timer)
     timer = null

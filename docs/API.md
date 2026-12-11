@@ -1022,6 +1022,13 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | `GET` | `/upload/media` | 否 | 列出当前有效的临时上传音视频 |
 | `POST` | `/upload/media` | 否 | 原始二进制流上传本地音视频（查询参数 `filename`、`action=play\|next\|queue`，视频自动通过 FFmpeg 抽取音轨） |
 | `DELETE` | `/upload/media/{upload_id}` | 否 | 删除临时上传文件 |
+| `GET` | `/events` | 否 | Server-Sent Events（SSE）实时状态流（推送 `status`/`queue`/`fx`/`features` 变更） |
+| `GET` / `PUT` / `DELETE` | `/voice/sleep-timer` | 否 | 查询/设置/取消睡眠定时器（`{"mode":"after_track"}` 或 `{"mode":"minutes","minutes":30}`） |
+| `POST` | `/queue/deduplicate` | 否 | 一键去除队列重复曲目（优先保留当前播放项） |
+| `POST` | `/queue/shuffle-order` | 否 | 随机打乱当前队列排序（保持当前播放项在队首） |
+| `GET` | `/history/stats` | 否 | 听歌统计看板数据（查询参数 `days=30`，`0` 为全部：Top 10 曲目、点歌榜、音源占比、24 小时分布） |
+| `GET` | `/admin/cache` | 是 | 查询 B 站 / yt-dlp / 临时上传缓存占用与运行状态（驱动、连接态、SSE 客户端数） |
+| `POST` | `/admin/cache/clear` | 是 | 清理指定缓存（`{"target":"bilibili"\|"ytdlp"\|"uploads"\|"all"}`，自动保护当前播放与队列引用文件） |
 | `GET` | `/features` | 否 | 查询后端各音源（`netease_enabled`/`qqmusic_enabled`/`bilibili_enabled`/`kugou_enabled`/`jellyfin_enabled`/`ytdlp_enabled`/`direct_url_enabled`/`local_music_enabled`/`spotify_bridge_enabled`）与扩展开关（队列清单、拖拽上传、等级系统、自动播报、头像/简介同步等）状态 |
 | `POST` | `/resolve/share` | 否 | 解析 App 分享文案或短链（`{"text":"...","enqueue":true,"play_now":true}`），支持网易云/QQ/B站/酷狗/YouTube/Spotify |
 | `GET` | `/admin/commands` | 是 | 获取全部聊天指令目录、前缀策略与自定义启用/别名覆盖 |
