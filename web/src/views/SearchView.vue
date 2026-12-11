@@ -1546,149 +1546,141 @@ onMounted(async () => {
         />
 
         <div v-else class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <table class="w-full text-left border-collapse">
-            <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
-              <tr>
-                <th class="px-3 md:px-5 py-3.5 font-medium w-12">#</th>
-                <th class="px-3 md:px-5 py-3.5 font-medium">{{ bi('标题与来源', 'Title & Source') }}</th>
-                <th class="px-3 md:px-5 py-3.5 font-medium hidden md:table-cell">{{ bi('歌手 / 作者', 'Artist') }}</th>
-                <th class="px-3 md:px-5 py-3.5 font-medium hidden lg:table-cell">{{ bi('专辑 / 分区', 'Album') }}</th>
-                <th class="px-3 md:px-5 py-3.5 font-medium w-20 text-right">{{ bi('时长', 'Duration') }}</th>
-                <th class="px-3 md:px-5 py-3.5 font-medium w-36"></th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50">
-              <tr
-                v-for="(track, index) in filteredAggregatedResults"
-                :key="track.uid"
-                class="group hover:bg-blue-50/30 transition-colors duration-200"
-              >
-                <td class="px-3 md:px-5 py-3 text-sm text-gray-400 text-center font-medium group-hover:text-blue-600 w-10 md:w-12">
-                  {{ index + 1 }}
-                </td>
-                <td class="px-3 md:px-5 py-3">
-                  <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm bg-gray-100">
-                      <img
-                        v-if="track.artworkUrl"
-                        referrerpolicy="no-referrer"
-                        :src="artworkUrl(track.artworkUrl)"
-                        :alt="track.title"
-                        class="w-full h-full object-cover"
-                      />
-                      <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                        <Music :size="16" />
-                      </div>
-                      <button
-                        type="button"
-                        class="absolute inset-0 bg-black/20 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
-                        :title="bi('立即播放', 'Play Now')"
-                        @click="enqueueAggregated(track, true)"
-                      >
-                        <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="16" class="text-white animate-spin" />
-                        <Play v-else :size="16" class="text-white drop-shadow-md" fill="currentColor" />
-                      </button>
-                    </div>
+          <div class="hidden sm:flex items-center gap-3 px-3 md:px-4 py-2.5 bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100">
+            <div class="w-7 shrink-0 text-center">#</div>
+            <div class="min-w-0 flex-1">{{ bi('标题与来源', 'Title & Source') }}</div>
+            <div class="hidden lg:block w-36 xl:w-44 shrink-0">{{ bi('歌手 / 作者', 'Artist') }}</div>
+            <div class="hidden xl:block w-36 2xl:w-44 shrink-0">{{ bi('专辑 / 分区', 'Album') }}</div>
+            <div class="w-12 shrink-0 text-right">{{ bi('时长', 'Time') }}</div>
+            <div class="w-[6.75rem] shrink-0 text-right">{{ bi('操作', 'Actions') }}</div>
+          </div>
 
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          class="font-semibold text-gray-900 line-clamp-1 text-sm group-hover:text-blue-600 transition-colors"
-                          :title="track.title"
-                        >
-                          {{ track.title }}
-                        </span>
-                      </div>
-                      <div class="mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span
-                          :class="[
-                            'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none',
-                            SOURCE_BADGE_CLASS[track.source],
-                          ]"
-                        >
-                          <span :class="['h-1.5 w-1.5 rounded-full', SOURCE_DOT_CLASS[track.source]]" />
-                          {{ sourceLabel(track.source) }}
-                        </span>
-                        <span
-                          v-if="track.badgeExtra"
-                          class="inline-flex items-center rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-mono font-medium text-gray-600 leading-none"
-                        >
-                          {{ track.badgeExtra }}
-                        </span>
-                        <span class="text-xs text-gray-500 md:hidden line-clamp-1">
-                          {{ track.artist }}
-                        </span>
-                      </div>
-                    </div>
+          <div class="divide-y divide-gray-50">
+            <div
+              v-for="(track, index) in filteredAggregatedResults"
+              :key="track.uid"
+              class="group flex items-center gap-3 px-3 md:px-4 py-2.5 hover:bg-blue-50/30 transition-colors duration-200"
+            >
+              <div class="hidden sm:block w-7 shrink-0 text-xs text-gray-400 text-center font-medium tabular-nums group-hover:text-blue-600">
+                {{ index + 1 }}
+              </div>
+
+              <div class="flex items-center gap-3 min-w-0 flex-1">
+                <div class="w-10 h-10 rounded-lg overflow-hidden shrink-0 relative group/cover shadow-sm bg-gray-100">
+                  <img
+                    v-if="track.artworkUrl"
+                    referrerpolicy="no-referrer"
+                    :src="artworkUrl(track.artworkUrl)"
+                    :alt="track.title"
+                    class="w-full h-full object-cover"
+                  />
+                  <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                    <Music :size="16" />
                   </div>
-                </td>
-                <td class="px-3 md:px-5 py-3 text-sm text-gray-600 hidden md:table-cell">
-                  <div class="truncate max-w-[160px]" :title="track.artist">
-                    {{ track.artist || '-' }}
+                  <button
+                    type="button"
+                    class="absolute inset-0 bg-black/25 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                    :title="bi('立即播放', 'Play Now')"
+                    @click="enqueueAggregated(track, true)"
+                  >
+                    <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="16" class="text-white animate-spin" />
+                    <Play v-else :size="16" class="text-white drop-shadow-md" fill="currentColor" />
+                  </button>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div
+                    class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
+                    :title="track.title"
+                  >
+                    {{ track.title }}
                   </div>
-                </td>
-                <td class="px-3 md:px-5 py-3 text-sm text-gray-500 hidden lg:table-cell">
-                  <div class="truncate max-w-[160px]" :title="track.album">
-                    {{ track.album || '-' }}
-                  </div>
-                </td>
-                <td class="px-3 md:px-5 py-3 text-right text-sm text-gray-400 font-mono tabular-nums">
-                  {{ track.durationMs ? formatDuration(track.durationMs) : (track.badgeExtra === 'LIVE' ? 'LIVE' : '--:--') }}
-                </td>
-                <td class="px-3 md:px-5 py-3 text-right">
-                  <div class="flex items-center justify-end gap-1.5 md:opacity-0 group-hover:opacity-100 transition-all duration-200">
-                    <button
-                      type="button"
-                      :disabled="Boolean(aggregatedBusyKey)"
-                      @click="enqueueAggregated(track, true)"
-                      class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
-                      :title="bi('立即播放', 'Play Now')"
-                    >
-                      <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="16" class="animate-spin" />
-                      <Play v-else :size="16" fill="currentColor" />
-                    </button>
-
-                    <button
-                      type="button"
-                      :disabled="Boolean(aggregatedBusyKey)"
-                      @click="enqueueAggregated(track, false)"
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
-                      :title="bi('添加到队列', 'Add to queue')"
-                    >
-                      <Loader2 v-if="aggregatedBusyKey === `${track.uid}:q`" :size="16" class="animate-spin" />
-                      <Plus v-else :size="18" />
-                    </button>
-
-                    <a
-                      v-if="track.webpageUrl"
-                      :href="track.webpageUrl"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      @click.stop
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      :title="bi('打开原页', 'Open original page')"
-                    >
-                      <ExternalLink :size="16" />
-                    </a>
-
-                    <button
-                      type="button"
-                      @click.stop="toggleLocalFav(track.favoritePayload)"
+                  <div class="mt-1 flex items-center gap-1.5 min-w-0">
+                    <span
                       :class="[
-                        'p-2 rounded-lg transition-colors',
-                        isLocalFav(track.favoritePayload)
-                          ? 'text-pink-600 bg-pink-50 hover:bg-pink-100'
-                          : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'
+                        'inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none',
+                        SOURCE_BADGE_CLASS[track.source],
                       ]"
-                      :title="isLocalFav(track.favoritePayload) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                     >
-                      <Heart :size="17" :fill="isLocalFav(track.favoritePayload) ? 'currentColor' : 'none'" />
-                    </button>
+                      <span :class="['h-1.5 w-1.5 rounded-full', SOURCE_DOT_CLASS[track.source]]" />
+                      {{ sourceLabel(track.source) }}
+                    </span>
+                    <span
+                      v-if="track.badgeExtra"
+                      class="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-mono font-medium text-gray-600 leading-none"
+                    >
+                      {{ track.badgeExtra }}
+                    </span>
+                    <span v-if="track.artist" class="text-xs text-gray-500 lg:hidden truncate">
+                      {{ track.artist }}
+                    </span>
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+              </div>
+
+              <div class="hidden lg:block w-36 xl:w-44 shrink-0 text-sm text-gray-600 truncate" :title="track.artist">
+                {{ track.artist || '-' }}
+              </div>
+
+              <div class="hidden xl:block w-36 2xl:w-44 shrink-0 text-sm text-gray-500 truncate" :title="track.album">
+                {{ track.album || '-' }}
+              </div>
+
+              <div class="hidden sm:block w-12 shrink-0 text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+                {{ track.durationMs ? formatDuration(track.durationMs) : (track.badgeExtra === 'LIVE' ? 'LIVE' : '--:--') }}
+              </div>
+
+              <div class="w-auto sm:w-[6.75rem] shrink-0 flex items-center justify-end gap-0.5">
+                <button
+                  type="button"
+                  :disabled="Boolean(aggregatedBusyKey)"
+                  @click="enqueueAggregated(track, true)"
+                  class="p-1.5 text-blue-600/80 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
+                  :title="bi('立即播放', 'Play Now')"
+                >
+                  <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="15" class="animate-spin" />
+                  <Play v-else :size="15" fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  :disabled="Boolean(aggregatedBusyKey)"
+                  @click="enqueueAggregated(track, false)"
+                  class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
+                  :title="bi('添加到队列', 'Add to queue')"
+                >
+                  <Loader2 v-if="aggregatedBusyKey === `${track.uid}:q`" :size="15" class="animate-spin" />
+                  <Plus v-else :size="16" />
+                </button>
+
+                <a
+                  v-if="track.webpageUrl"
+                  :href="track.webpageUrl"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  @click.stop
+                  class="hidden sm:inline-flex p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  :title="bi('打开原页', 'Open original page')"
+                >
+                  <ExternalLink :size="15" />
+                </a>
+
+                <button
+                  type="button"
+                  @click.stop="toggleLocalFav(track.favoritePayload)"
+                  :class="[
+                    'p-1.5 rounded-lg transition-colors',
+                    isLocalFav(track.favoritePayload)
+                      ? 'text-pink-600 bg-pink-50 hover:bg-pink-100'
+                      : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'
+                  ]"
+                  :title="isLocalFav(track.favoritePayload) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
+                >
+                  <Heart :size="15" :fill="isLocalFav(track.favoritePayload) ? 'currentColor' : 'none'" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div v-if="filteredAggregatedResults.length > 0" class="mt-4 text-center text-sm text-gray-500">
@@ -1843,106 +1835,117 @@ onMounted(async () => {
         </div>
 
         <div v-else class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <table class="w-full text-left border-collapse">
-            <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
-              <tr>
-                <th class="px-3 md:px-6 py-4 font-medium w-16">#</th>
-                <th class="px-3 md:px-6 py-4 font-medium">{{ bi('标题', 'Title') }}</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden md:table-cell">{{ bi('歌手', 'Artist') }}</th>
-                <th class="px-3 md:px-6 py-4 font-medium hidden lg:table-cell">{{ bi('专辑', 'Album') }}</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24 text-right">{{ bi('时长', 'Duration') }}</th>
-                <th class="px-3 md:px-6 py-4 font-medium w-24"></th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50">
-              <tr
-                v-for="(song, index) in songs"
-                :key="getSongKey(song)"
-                class="group hover:bg-blue-50/30 transition-colors duration-200"
-              >
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-400 text-center font-medium group-hover:text-blue-600 w-10 md:w-16">
-                  {{ index + 1 }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4">
-                  <div class="flex items-center gap-3 md:gap-4">
-                    <!-- Thumbnail -->
-                    <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm bg-gray-100">
-                      <img 
-                        v-if="getSongArtwork(song)"
-                        referrerpolicy="no-referrer"
-                        :src="artworkUrl(getSongArtwork(song))"
-                        :alt="getSongTitle(song)"
-                        class="w-full h-full object-cover"
-                      />
-                      <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                        <Music :size="16" />
-                      </div>
-                      <div 
-                        class="absolute inset-0 bg-black/10 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
-                        @click="enqueue(song, true)"
-                      >
-                        <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
-                      </div>
-                    </div>
-                    
-                    <div class="min-w-0">
-                      <div class="font-semibold text-gray-900 line-clamp-1 text-sm group-hover:text-blue-600 transition-colors" :title="getSongTitle(song)">{{ getSongTitle(song) }}</div>
-                      <div class="text-xs text-gray-500 md:hidden line-clamp-1 mt-0.5">
-                        {{ getSongArtist(song) }}
-                      </div>
-                    </div>
-                  </div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-600 hidden md:table-cell">
-                   <div class="truncate max-w-[150px]" :title="getSongArtist(song)">
-                      {{ getSongArtist(song) }}
-                   </div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-500 hidden lg:table-cell">
-                  <div class="truncate max-w-[150px]" :title="getSongAlbum(song)">{{ getSongAlbum(song) }}</div>
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right text-sm text-gray-400 font-mono tabular-nums">
-                  {{ formatSongDuration(song) }}
-                </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right">
-                  <div class="flex items-center justify-end gap-2 md:opacity-0 group-hover:opacity-100 transition-all duration-200 md:transform md:translate-x-2 group-hover:translate-x-0">
-                    <a
-                      v-if="getSongWebpageUrl(song)"
-                      :href="getSongWebpageUrl(song)"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      @click.stop
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      :title="bi('打开原页', 'Open original page')"
-                    >
-                      <ExternalLink :size="18" />
-                    </a>
+          <div class="hidden sm:flex items-center gap-3 px-3 md:px-4 py-2.5 bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100">
+            <div class="w-7 shrink-0 text-center">#</div>
+            <div class="min-w-0 flex-1">{{ bi('标题', 'Title') }}</div>
+            <div class="hidden lg:block w-36 xl:w-44 shrink-0">{{ bi('歌手', 'Artist') }}</div>
+            <div class="hidden xl:block w-36 2xl:w-44 shrink-0">{{ bi('专辑', 'Album') }}</div>
+            <div class="w-12 shrink-0 text-right">{{ bi('时长', 'Time') }}</div>
+            <div class="w-[6.75rem] shrink-0 text-right">{{ bi('操作', 'Actions') }}</div>
+          </div>
 
-                    <button
-                      @click="enqueue(song, false)"
-                      class="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      :title="bi('添加到队列', 'Add to queue')"
-                    >
-                      <Plus :size="18" />
-                    </button>
-                    
-                    <button
-                      @click.stop="toggleLocalFav(song)"
-                      :class="[
-                        'p-2 rounded-lg transition-colors',
-                        isLocalFav(song)
-                          ? 'text-pink-600 bg-pink-50 hover:bg-pink-100'
-                          : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'
-                      ]"
-                      :title="isLocalFav(song) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
-                    >
-                      <Heart :size="18" :fill="isLocalFav(song) ? 'currentColor' : 'none'" />
-                    </button>
+          <div class="divide-y divide-gray-50">
+            <div
+              v-for="(song, index) in songs"
+              :key="getSongKey(song)"
+              class="group flex items-center gap-3 px-3 md:px-4 py-2.5 hover:bg-blue-50/30 transition-colors duration-200"
+            >
+              <div class="hidden sm:block w-7 shrink-0 text-xs text-gray-400 text-center font-medium tabular-nums group-hover:text-blue-600">
+                {{ index + 1 }}
+              </div>
+
+              <div class="flex items-center gap-3 min-w-0 flex-1">
+                <div class="w-10 h-10 rounded-lg overflow-hidden shrink-0 relative group/cover shadow-sm bg-gray-100">
+                  <img
+                    v-if="getSongArtwork(song)"
+                    referrerpolicy="no-referrer"
+                    :src="artworkUrl(getSongArtwork(song))"
+                    :alt="getSongTitle(song)"
+                    class="w-full h-full object-cover"
+                  />
+                  <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                    <Music :size="16" />
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                  <div
+                    class="absolute inset-0 bg-black/20 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                    @click="enqueue(song, true)"
+                  >
+                    <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
+                  </div>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div
+                    class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
+                    :title="getSongTitle(song)"
+                  >
+                    {{ getSongTitle(song) }}
+                  </div>
+                  <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
+                    {{ getSongArtist(song) }}
+                  </div>
+                </div>
+              </div>
+
+              <div class="hidden lg:block w-36 xl:w-44 shrink-0 text-sm text-gray-600 truncate" :title="getSongArtist(song)">
+                {{ getSongArtist(song) }}
+              </div>
+
+              <div class="hidden xl:block w-36 2xl:w-44 shrink-0 text-sm text-gray-500 truncate" :title="getSongAlbum(song)">
+                {{ getSongAlbum(song) }}
+              </div>
+
+              <div class="hidden sm:block w-12 shrink-0 text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+                {{ formatSongDuration(song) }}
+              </div>
+
+              <div class="w-auto sm:w-[6.75rem] shrink-0 flex items-center justify-end gap-0.5">
+                <button
+                  type="button"
+                  @click="enqueue(song, true)"
+                  class="p-1.5 text-blue-600/80 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  :title="bi('立即播放', 'Play Now')"
+                >
+                  <Play :size="15" fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  @click="enqueue(song, false)"
+                  class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  :title="bi('添加到队列', 'Add to queue')"
+                >
+                  <Plus :size="16" />
+                </button>
+
+                <a
+                  v-if="getSongWebpageUrl(song)"
+                  :href="getSongWebpageUrl(song)"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  @click.stop
+                  class="hidden sm:inline-flex p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  :title="bi('打开原页', 'Open original page')"
+                >
+                  <ExternalLink :size="15" />
+                </a>
+
+                <button
+                  type="button"
+                  @click.stop="toggleLocalFav(song)"
+                  :class="[
+                    'p-1.5 rounded-lg transition-colors',
+                    isLocalFav(song)
+                      ? 'text-pink-600 bg-pink-50 hover:bg-pink-100'
+                      : 'text-gray-400 hover:text-pink-600 hover:bg-pink-50'
+                  ]"
+                  :title="isLocalFav(song) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
+                >
+                  <Heart :size="15" :fill="isLocalFav(song) ? 'currentColor' : 'none'" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         
         <!-- Load more button -->
