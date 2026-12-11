@@ -28,6 +28,7 @@ export const zhTW: Record<MessageKey, string> = {
   'demo.bannerBody': '模擬資料，不播放真實音訊；重新整理即可重設佇列與設定。',
   'demo.deployCta': '部署到自己的頻道 ↗',
 
+  'source.all': '聚合搜尋',
   'source.netease': '網易雲音樂',
   'source.qqmusic': 'QQ 音樂',
   'source.kugou': '酷狗音樂',
@@ -45,6 +46,7 @@ export const zhTW: Record<MessageKey, string> = {
   'search.importCollection': '匯入收藏夾 / 合集',
   'search.configured': '已設定',
   'search.configureQQ': '設定 QQ 音樂',
+  'search.placeholderAll': '同時搜尋所有已啟用音源的歌曲、影片與本機曲目...',
   'search.placeholderNetease': '搜尋歌曲、歌手或專輯...',
   'search.placeholderNeteaseDefault': '試試搜尋：{keyword}',
   'search.placeholderQQ': '搜尋 QQ 音樂歌曲、歌手或專輯...',

@@ -450,4 +450,46 @@ describe('offline demo behavior', () => {
     expect(get('/features').bot_locale).toBe('en-US')
     expect(get('/config/public').features.bot_locale).toBe('en-US')
   })
+
+  it('populates every non-custom SettingsView group and supports multi-source demo search', () => {
+    const settingsRes = get('/admin/settings')
+    const groupsWithFields = new Set(settingsRes.fields.map((f: any) => f.group))
+    const requiredGroups = [
+      'recovery',
+      'teamspeak',
+      'voice_behavior',
+      'queue_behavior',
+      'discord',
+      'music_netease',
+      'music_qqmusic',
+      'music_kugou',
+      'music_jellyfin',
+      'music_universal',
+      'audio',
+      'music',
+      'web',
+      'backend',
+      'access',
+      'serverquery',
+      'levels',
+    ]
+    for (const group of requiredGroups) {
+      expect(groupsWithFields.has(group), `demo settings group "${group}" is empty`).toBe(true)
+    }
+
+    const recoveryFields = settingsRes.fields.filter((f: any) => f.group === 'recovery')
+    expect(recoveryFields).toHaveLength(7)
+
+    // Multi-source showcase search returns tracks across enabled platforms
+    expect(get('/search?keywords=TSBot').raw.result.songs.length).toBeGreaterThan(0)
+    expect(get('/qqmusic/search/songs?keywords=TSBot').songs.length).toBeGreaterThan(0)
+    expect(get('/kugou/search?keywords=TSBot').songs.length).toBeGreaterThan(0)
+    expect(get('/bilibili/search/videos?keywords=TSBot').items.length).toBeGreaterThan(0)
+    expect(get('/sources/ytdlp/search?keywords=TSBot').items.length).toBeGreaterThan(0)
+    expect(get('/sources/local?q=TSBot').items.length).toBeGreaterThan(0)
+    expect(get('/jellyfin/search?keywords=TSBot').songs.length).toBeGreaterThan(0)
+
+    const queuedJf = send('/queue/jellyfin', { item_id: 'jf_demo_1', title: 'JF Song', artist: 'Artist', play_now: false })
+    expect(queuedJf.ok).toBe(true)
+  })
 })

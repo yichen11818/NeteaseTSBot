@@ -517,49 +517,143 @@ let savedQueues: SavedQueueDemo[] = [
 ]
 let nextSavedQueueId = 2
 
-const DEMO_SENSITIVE_KEYS = new Set(['backend.levels_api_key'])
+const DEMO_SENSITIVE_KEYS = new Set([
+  'backend.api_tokens',
+  'backend.jellyfin_api_key',
+  'backend.jellyfin_password',
+  'backend.ytdlp_cookies',
+  'voice.ts3_server_password',
+  'voice.ts3_channel_password',
+  'voice.ts3_identity',
+  'voice.serverquery_password',
+  'voice.discord_token',
+  'backend.levels_api_key',
+])
+
+const DEMO_PASSWORD_KEYS = new Set([
+  'backend.jellyfin_password',
+  'voice.ts3_server_password',
+  'voice.ts3_channel_password',
+  'voice.serverquery_password',
+])
+
+const DEMO_MULTILINE_KEYS = new Set([
+  'voice.description_title',
+  'voice.description_intro',
+  'backend.levels_thresholds',
+])
 
 const initialSettings = (): Record<string, string | number | boolean> => ({
+  // 播放恢复 (recovery)
+  'backend.playback_recovery_enabled': true,
+  'backend.playback_retry_count': 3,
+  'backend.playback_retry_initial_delay_seconds': 15,
+  'backend.playback_retry_max_delay_seconds': 60,
+  'backend.playback_exhausted_action': 'SKIP',
+  'backend.playback_cooldown_seconds': 300,
+  'backend.playback_failed_tracks_before_cooldown': 3,
+  // 界面外观 & 日志 (web / backend)
   'web.app_name': 'TSBot',
+  'web.log_level': 'INFO',
   'backend.voice_grpc_addr': 'voice-service:50051',
+  'backend.log_level': 'INFO',
+  'backend.log_file': 'logs/backend.log',
+  'voice.log_level': 'INFO',
+  'voice.pcm_buffer_seconds': 5,
+  'voice.state_file': './logs/voice_state.json',
+  // 外部 API (access)
+  'backend.api_tokens': '',
+  // 音乐平台 (music_netease / music_qqmusic / music_kugou / music_jellyfin / music / music_universal)
   'backend.netease_enabled': true,
   'backend.netease_api_base': 'http://netease-api:3000/',
   'backend.netease_default_quality': 'auto',
   'backend.qqmusic_enabled': true,
   'backend.qqmusic_default_quality': '320',
+  'backend.qqmusic_auto_renew_enabled': true,
   'backend.kugou_enabled': true,
+  'backend.kugou_default_quality': '320',
   'backend.jellyfin_enabled': false,
+  'backend.jellyfin_url': '',
+  'backend.jellyfin_auth_mode': 'apikey',
+  'backend.jellyfin_api_key': '',
+  'backend.jellyfin_user_id': '',
+  'backend.jellyfin_username': '',
+  'backend.jellyfin_password': '',
+  'backend.jellyfin_quality': 'direct',
   'backend.bilibili_enabled': true,
+  'backend.bilibili_max_duration_minutes': 180,
+  'backend.bilibili_audio_cache_ttl_hours': 72,
+  'backend.bilibili_audio_cache_max_mb': 2048,
+  'backend.bilibili_audio_partial_ttl_minutes': 60,
   'backend.ytdlp_enabled': true,
   'backend.direct_url_enabled': true,
   'backend.local_music_enabled': true,
   'backend.local_music_dir': '/app/music',
+  'backend.direct_url_allow_private': false,
   'backend.spotify_bridge_enabled': true,
   'backend.spotify_bridge_target': 'auto',
   'backend.ytdlp_sponsorblock_enabled': false,
   'backend.ytdlp_sponsorblock_categories': 'music_offtopic,sponsor,intro,outro',
   'backend.ytdlp_max_duration_minutes': 180,
   'backend.ytdlp_max_playlist_items': 50,
+  'backend.ytdlp_audio_cache_ttl_hours': 72,
+  'backend.ytdlp_audio_cache_max_mb': 2048,
+  'backend.ytdlp_proxy': '',
+  'backend.ytdlp_cookies_file': '',
+  'backend.ytdlp_cookies': '',
+  // 输出音效 (audio)
+  'backend.audio_fx_admin_only': false,
+  // 语音行为 (voice_behavior)
+  'voice.ducking_enabled': false,
+  'voice.ducking_volume_percent': 30,
+  'voice.ducking_attack_ms': 50,
+  'voice.ducking_hold_ms': 700,
+  'voice.ducking_release_ms': 500,
+  'voice.auto_pause_empty_channel': false,
   'voice.loudnorm_enabled': true,
   'backend.chat_announce_enabled': true,
   'backend.bot_locale': 'zh-CN',
-  'voice.driver': 'teamspeak',
+  // 队列与上传 (queue_behavior)
+  'backend.saved_queues_enabled': true,
+  'backend.auto_resume_queue_on_startup': false,
+  'backend.upload_media_enabled': false,
+  'backend.upload_media_max_mb': 200,
+  // TeamSpeak 连接 (teamspeak)
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
   'voice.ts3_nickname': 'TSBot Demo',
+  'voice.ts3_server_password': '',
   'voice.ts3_channel_id': '',
   'voice.ts3_channel_path': 'Music Lounge',
+  'voice.ts3_channel_password': '',
+  'voice.ts3_identity_file': './logs/identity.json',
+  'voice.ts3_identity': '',
   'voice.ts3_avatar_enabled': true,
   'voice.ts3_dynamic_cover_avatar': false,
   'backend.ts_description_sync_enabled': true,
+  'voice.allow_direct_description': false,
+  'voice.description_title': 'TSBot Demo',
+  'voice.description_intro': 'TeamSpeak 音乐机器人\n支持网易云 / QQ 音乐 / 酷狗 / B 站',
+  // ServerQuery 兼容 (serverquery)
+  'voice.serverquery_user': '',
+  'voice.serverquery_password': '',
+  'voice.serverquery_host': '',
+  'voice.serverquery_port': 10011,
+  'voice.serverquery_sid': '',
+  'voice.serverquery_use_port': 9987,
+  // Discord 语音 (discord)
+  'voice.driver': 'teamspeak',
+  'voice.discord_token': '',
   'voice.discord_guild_id': '',
   'voice.discord_voice_channel_id': '',
+  'voice.discord_text_channel_id': '',
   'voice.discord_command_prefix': '!',
   'voice.discord_auto_join_enabled': true,
   'voice.discord_voice_status_enabled': true,
   'voice.discord_slash_commands_enabled': true,
   'voice.discord_embed_player_enabled': true,
   'voice.discord_auto_leave_seconds': 300,
+  // TS6 等级系统 (levels)
   'backend.levels_enabled': false,
   'backend.levels_webquery_url': 'http://127.0.0.1:10080',
   'backend.levels_api_key': '',
@@ -575,46 +669,105 @@ let settings: Record<string, string | number | boolean> = initialSettings()
 let applyPending = false
 
 const labels: Record<string, string> = {
+  'backend.playback_recovery_enabled': '自动恢复播放',
+  'backend.playback_retry_count': '重试次数',
+  'backend.playback_retry_initial_delay_seconds': '首次重试间隔（秒）',
+  'backend.playback_retry_max_delay_seconds': '最大重试间隔（秒）',
+  'backend.playback_exhausted_action': '重试耗尽后的动作',
+  'backend.playback_cooldown_seconds': '冷却时间（秒）',
+  'backend.playback_failed_tracks_before_cooldown': '连续失败曲目数上限',
   'web.app_name': '界面名称',
+  'web.log_level': 'Web 日志等级',
   'backend.voice_grpc_addr': 'Voice gRPC 地址',
+  'backend.log_level': '后端日志等级',
+  'backend.log_file': '后端日志文件',
+  'voice.log_level': 'Voice 日志等级',
+  'voice.pcm_buffer_seconds': 'PCM 预缓冲上限（秒）',
+  'voice.state_file': '播放状态文件',
+  'backend.api_tokens': '外部 API Token',
   'backend.netease_enabled': '启用网易云音乐音源',
   'backend.netease_api_base': '网易云 API 地址',
+  'backend.netease_default_quality': '默认请求音质',
   'backend.qqmusic_enabled': '启用 QQ 音乐音源',
+  'backend.qqmusic_default_quality': '默认请求音质',
+  'backend.qqmusic_auto_renew_enabled': 'QQ 音乐自动续期',
   'backend.kugou_enabled': '启用酷狗音乐音源',
+  'backend.kugou_default_quality': '酷狗默认请求音质',
   'backend.jellyfin_enabled': '启用 Jellyfin 音乐库',
+  'backend.jellyfin_url': 'Jellyfin 服务器地址',
+  'backend.jellyfin_auth_mode': 'Jellyfin 认证方式',
+  'backend.jellyfin_api_key': 'Jellyfin API Key',
+  'backend.jellyfin_user_id': 'Jellyfin User ID',
+  'backend.jellyfin_username': 'Jellyfin 用户名',
+  'backend.jellyfin_password': 'Jellyfin 密码',
+  'backend.jellyfin_quality': 'Jellyfin 播放音质',
   'backend.bilibili_enabled': '启用 B 站音源',
+  'backend.bilibili_max_duration_minutes': 'B站最大点播时长（分钟）',
+  'backend.bilibili_audio_cache_ttl_hours': 'B站缓存保留时间（小时）',
+  'backend.bilibili_audio_cache_max_mb': 'B站缓存上限（MiB）',
+  'backend.bilibili_audio_partial_ttl_minutes': '未完成下载保留时间（分钟）',
   'backend.ytdlp_enabled': '启用 yt-dlp 音源',
   'backend.direct_url_enabled': '启用直链 / 网络电台音源',
   'backend.local_music_enabled': '启用本地音频库',
   'backend.local_music_dir': '本地音频目录',
+  'backend.direct_url_allow_private': '允许直链访问内网地址',
   'backend.spotify_bridge_enabled': '启用 Spotify 链接桥接',
   'backend.spotify_bridge_target': 'Spotify 桥接目标音源',
   'backend.ytdlp_sponsorblock_enabled': '启用 YouTube SponsorBlock 跳段',
   'backend.ytdlp_sponsorblock_categories': 'SponsorBlock 跳过分类',
   'backend.ytdlp_max_duration_minutes': 'yt-dlp 最大单曲时长（分钟）',
   'backend.ytdlp_max_playlist_items': 'yt-dlp 单次歌单导入上限',
+  'backend.ytdlp_audio_cache_ttl_hours': 'yt-dlp 缓存保留时间（小时）',
+  'backend.ytdlp_audio_cache_max_mb': 'yt-dlp 缓存上限（MiB）',
+  'backend.ytdlp_proxy': 'yt-dlp 代理地址（可选）',
+  'backend.ytdlp_cookies_file': 'yt-dlp Cookies 文件路径（可选）',
+  'backend.ytdlp_cookies': 'yt-dlp Cookies 内容（可选）',
+  'backend.audio_fx_admin_only': '仅管理员可调整音效',
+  'voice.ducking_enabled': '启用人声闪避（Voice Ducking）',
+  'voice.ducking_volume_percent': '闪避目标音量比例（%）',
+  'voice.ducking_attack_ms': '闪避下降时间（ms）',
+  'voice.ducking_hold_ms': '闪避保持时间（ms）',
+  'voice.ducking_release_ms': '闪避恢复时间（ms）',
+  'voice.auto_pause_empty_channel': '频道无人时自动暂停',
   'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
   'backend.chat_announce_enabled': '启用频道自动播报',
   'backend.bot_locale': '机器人回复语言',
+  'backend.saved_queues_enabled': '启用保存/加载队列清单',
+  'backend.auto_resume_queue_on_startup': '重启后自动恢复队列播放',
+  'backend.upload_media_enabled': '启用网页拖拽上传本地音视频临时播歌',
+  'backend.upload_media_max_mb': '单次上传文件大小上限（MiB）',
   'voice.driver': '语音驱动类型',
   'voice.ts3_host': 'TeamSpeak 服务器',
   'voice.ts3_port': 'TeamSpeak 端口',
   'voice.ts3_nickname': '机器人昵称',
+  'voice.ts3_server_password': '服务器密码',
   'voice.ts3_channel_id': '频道 ID',
   'voice.ts3_channel_path': '频道路径',
+  'voice.ts3_channel_password': '频道密码',
+  'voice.ts3_identity_file': 'Identity 文件',
+  'voice.ts3_identity': 'Identity 内容',
   'voice.ts3_avatar_enabled': '启用机器人头像上传',
   'voice.ts3_dynamic_cover_avatar': '动态同步专辑封面为头像',
   'backend.ts_description_sync_enabled': '自动同步播放状态到简介',
+  'voice.allow_direct_description': '允许直接更新客户端简介',
+  'voice.description_title': '客户端简介标题',
+  'voice.description_intro': '客户端简介正文',
+  'voice.serverquery_user': 'ServerQuery 用户名',
+  'voice.serverquery_password': 'ServerQuery 密码',
+  'voice.serverquery_host': 'ServerQuery 主机',
+  'voice.serverquery_port': 'ServerQuery 端口',
+  'voice.serverquery_sid': '虚拟服务器 SID',
+  'voice.serverquery_use_port': '语音端口映射',
+  'voice.discord_token': 'Discord Bot Token',
   'voice.discord_guild_id': 'Discord 服务器 (Guild) ID',
   'voice.discord_voice_channel_id': 'Discord 默认语音频道 ID',
+  'voice.discord_text_channel_id': 'Discord 文字通知频道 ID',
   'voice.discord_command_prefix': 'Discord 指令前缀',
   'voice.discord_auto_join_enabled': '点歌时自动加入语音频道',
   'voice.discord_voice_status_enabled': '在语音频道状态栏显示播放曲目',
   'voice.discord_slash_commands_enabled': '启用 Discord 原生斜杠指令 (/slash)',
   'voice.discord_embed_player_enabled': '启用 Discord 富文本播放器卡片',
   'voice.discord_auto_leave_seconds': 'Discord 空闲自动离场时长（秒）',
-  'backend.netease_default_quality': '默认请求音质',
-  'backend.qqmusic_default_quality': '默认请求音质',
   'backend.levels_enabled': '启用 TS6 等级系统',
   'backend.levels_webquery_url': 'WebQuery 服务地址',
   'backend.levels_api_key': 'WebQuery API Key',
@@ -627,7 +780,42 @@ const labels: Record<string, string> = {
   'backend.levels_afk_channels': '挂机频道 ID',
 }
 
+const demoSettingHelp: Record<string, string> = {
+  'backend.playback_recovery_enabled': '对音乐源临时故障安排重试。关闭并应用后会取消等待中的恢复任务，不中断正常播放。',
+  'backend.playback_retry_count': '不包含首次请求；0 表示首次失败后直接执行下方的耗尽策略。',
+  'backend.playback_retry_initial_delay_seconds': '首次触发自动恢复重试前的等待秒数（5–300 秒）。',
+  'backend.playback_retry_max_delay_seconds': '间隔按倍数增加，直到此上限；不能小于首次间隔。',
+  'backend.playback_exhausted_action': 'SKIP：本轮暂时跳过，保留队列条目；WAIT：保留当前目标，冷却后开启下一轮重试。',
+  'backend.playback_cooldown_seconds': '触发冷却后暂停重试恢复的时长（30–3600 秒）。',
+  'backend.playback_failed_tracks_before_cooldown': '达到此数量后先冷却，防止音乐源整体异常时快速遍历队列。',
+  'backend.netease_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
+  'backend.qqmusic_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
+  'backend.qqmusic_auto_renew_enabled': '扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。',
+  'backend.kugou_default_quality': '128/320 为 MP3，flac/high 为无损（需酷狗 VIP 权限）。',
+  'backend.jellyfin_url': '例如 http://192.168.1.10:8096 或 https://jellyfin.example.com（不要以 / 结尾）。',
+  'backend.jellyfin_auth_mode': 'apikey：使用 API Key + User ID；userpass：使用用户名和密码自动登录换取 Token。',
+  'backend.jellyfin_quality': 'direct 为原始文件直传（推荐）；320/192/128 由 Jellyfin 服务端转码。',
+  'backend.audio_fx_admin_only': '开启后只有管理员能修改输出音效，前台播放器不再显示音效入口。',
+  'voice.ducking_enabled': '当频道内有其他成员说话时，自动平滑压低背景音乐音量，说完后平滑恢复。',
+  'voice.ducking_volume_percent': '有人说话时将音乐压低至原音量的百分比（0–100，默认 30%）。',
+  'voice.ducking_attack_ms': '检测到人声后压低音量的过渡时长，默认 50ms。',
+  'voice.ducking_hold_ms': '说话停顿后保持低音量的缓冲时长，避免句间抖动，默认 700ms。',
+  'voice.ducking_release_ms': '无人说话后平滑恢复到原音量的时长，默认 500ms。',
+  'voice.auto_pause_empty_channel': '机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复手动暂停的曲目。',
+  'backend.saved_queues_enabled': '开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。',
+  'backend.auto_resume_queue_on_startup': '开启后，服务重启且队列非空时自动从队首恢复播放。',
+  'backend.upload_media_enabled': '开启后可在搜索页拖拽上传本地音频/视频，播放结束或清空队列后自动清理临时文件。',
+  'backend.upload_media_max_mb': '限制单个上传音视频文件的最大体积（5–2048 MiB）。',
+  'backend.api_tokens': '多个 Token 使用逗号分隔；演示模式不保存真实凭据。',
+  'voice.pcm_buffer_seconds': '限制提前解码的音频量，不限制歌曲时长（1–30 秒）。',
+  'backend.direct_url_allow_private': '默认关闭以防止 SSRF；仅当需要播放局域网 NAS / 自建电台流时开启。',
+}
+
 const qualityOptions: Record<string, string[]> = {
+  'backend.playback_exhausted_action': ['SKIP', 'WAIT'],
+  'web.log_level': ['DEBUG', 'INFO', 'WARN', 'ERROR'],
+  'backend.log_level': ['DEBUG', 'INFO', 'WARNING', 'ERROR'],
+  'voice.log_level': ['DEBUG', 'INFO', 'WARNING', 'ERROR'],
   'backend.netease_default_quality': [
     'auto',
     'standard',
@@ -641,6 +829,9 @@ const qualityOptions: Record<string, string[]> = {
     'jymaster',
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
+  'backend.kugou_default_quality': ['128', '320', 'flac', 'high'],
+  'backend.jellyfin_auth_mode': ['apikey', 'userpass'],
+  'backend.jellyfin_quality': ['direct', '320', '192', '128'],
   'backend.spotify_bridge_target': ['auto', 'ytdlp', 'netease', 'qqmusic', 'kugou'],
   'backend.bot_locale': ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'ru-RU'],
   'voice.driver': ['teamspeak', 'discord'],
@@ -923,6 +1114,21 @@ function advance(direction: number) {
 }
 
 function demoSettingGroup(key: string): string {
+  if (key.startsWith('backend.playback_')) return 'recovery'
+  if (
+    key === 'backend.saved_queues_enabled' ||
+    key === 'backend.auto_resume_queue_on_startup' ||
+    key === 'backend.upload_media_enabled' ||
+    key === 'backend.upload_media_max_mb'
+  ) {
+    return 'queue_behavior'
+  }
+  if (key === 'backend.audio_fx_admin_only') return 'audio'
+  if (key === 'backend.api_tokens') return 'access'
+  if (key.startsWith('voice.serverquery_')) return 'serverquery'
+  if (key === 'voice.log_level' || key === 'voice.pcm_buffer_seconds' || key === 'voice.state_file') {
+    return 'backend'
+  }
   if (key.includes('netease_')) return 'music_netease'
   if (key.includes('qqmusic_')) return 'music_qqmusic'
   if (key.includes('kugou_')) return 'music_kugou'
@@ -936,7 +1142,13 @@ function demoSettingGroup(key: string): string {
   ) {
     return 'music_universal'
   }
-  if (key === 'voice.loudnorm_enabled' || key === 'backend.chat_announce_enabled' || key === 'backend.bot_locale') {
+  if (
+    key.startsWith('voice.ducking_') ||
+    key === 'voice.auto_pause_empty_channel' ||
+    key === 'voice.loudnorm_enabled' ||
+    key === 'backend.chat_announce_enabled' ||
+    key === 'backend.bot_locale'
+  ) {
     return 'voice_behavior'
   }
   if (key === 'backend.ts_description_sync_enabled') {
@@ -958,8 +1170,9 @@ function demoSettingGroup(key: string): string {
 }
 
 function demoSettingType(key: string, value: string | number | boolean) {
+  if (DEMO_PASSWORD_KEYS.has(key)) return 'password'
   if (DEMO_SENSITIVE_KEYS.has(key)) return 'secret'
-  if (key === 'backend.levels_thresholds') return 'multiline'
+  if (DEMO_MULTILINE_KEYS.has(key)) return 'multiline'
   if (qualityOptions[key]) return 'select'
   if (typeof value === 'boolean') return 'boolean'
   if (typeof value === 'number') return 'integer'
@@ -967,10 +1180,65 @@ function demoSettingType(key: string, value: string | number | boolean) {
   return 'string'
 }
 
+const DEMO_MINIMUMS: Record<string, number> = {
+  'backend.playback_retry_count': 0,
+  'backend.playback_retry_initial_delay_seconds': 5,
+  'backend.playback_retry_max_delay_seconds': 5,
+  'backend.playback_cooldown_seconds': 30,
+  'backend.playback_failed_tracks_before_cooldown': 1,
+  'backend.upload_media_max_mb': 5,
+  'backend.bilibili_max_duration_minutes': 0,
+  'backend.bilibili_audio_cache_ttl_hours': 0,
+  'backend.bilibili_audio_cache_max_mb': 0,
+  'backend.bilibili_audio_partial_ttl_minutes': 0,
+  'backend.ytdlp_max_duration_minutes': 0,
+  'backend.ytdlp_max_playlist_items': 1,
+  'backend.ytdlp_audio_cache_ttl_hours': 0,
+  'backend.ytdlp_audio_cache_max_mb': 0,
+  'voice.ducking_volume_percent': 0,
+  'voice.ducking_attack_ms': 0,
+  'voice.ducking_hold_ms': 0,
+  'voice.ducking_release_ms': 0,
+  'voice.pcm_buffer_seconds': 1,
+  'voice.discord_auto_leave_seconds': 0,
+  'backend.levels_server_id': 1,
+  'backend.levels_poll_seconds': 10,
+}
+
+const DEMO_MAXIMUMS: Record<string, number> = {
+  'backend.playback_retry_count': 10,
+  'backend.playback_retry_initial_delay_seconds': 300,
+  'backend.playback_retry_max_delay_seconds': 3600,
+  'backend.playback_cooldown_seconds': 3600,
+  'backend.playback_failed_tracks_before_cooldown': 100,
+  'backend.upload_media_max_mb': 2048,
+  'backend.bilibili_max_duration_minutes': 10080,
+  'backend.bilibili_audio_cache_ttl_hours': 8760,
+  'backend.bilibili_audio_cache_max_mb': 1048576,
+  'backend.bilibili_audio_partial_ttl_minutes': 10080,
+  'backend.ytdlp_max_duration_minutes': 10080,
+  'backend.ytdlp_max_playlist_items': 200,
+  'backend.ytdlp_audio_cache_ttl_hours': 8760,
+  'backend.ytdlp_audio_cache_max_mb': 1048576,
+  'voice.ducking_volume_percent': 100,
+  'voice.ducking_attack_ms': 5000,
+  'voice.ducking_hold_ms': 10000,
+  'voice.ducking_release_ms': 5000,
+  'voice.pcm_buffer_seconds': 30,
+  'voice.discord_auto_leave_seconds': 86400,
+  'backend.levels_server_id': 65535,
+  'backend.levels_poll_seconds': 3600,
+}
+
 function demoSettingMinimum(key: string): number | null {
-  if (key.endsWith('_port') || key === 'backend.levels_server_id') return 1
-  if (key === 'backend.levels_poll_seconds') return 10
-  if (key === 'voice.discord_auto_leave_seconds') return 0
+  if (key in DEMO_MINIMUMS) return DEMO_MINIMUMS[key]
+  if (key.endsWith('_port')) return 1
+  return null
+}
+
+function demoSettingMaximum(key: string): number | null {
+  if (key in DEMO_MAXIMUMS) return DEMO_MAXIMUMS[key]
+  if (key.endsWith('_port')) return 65535
   return null
 }
 
@@ -979,19 +1247,16 @@ function payload() {
     fields: Object.entries(settings).map(([key, value]) => ({
       key,
       value,
-      label: labels[key],
+      label: labels[key] || key,
       group: demoSettingGroup(key),
       type: demoSettingType(key, value),
       sensitive: DEMO_SENSITIVE_KEYS.has(key),
       configured: !DEMO_SENSITIVE_KEYS.has(key),
       restart: key.startsWith('voice.') ? 'voice' : 'none',
       minimum: demoSettingMinimum(key),
-      maximum: key.endsWith('_port') ? 65535 : null,
+      maximum: demoSettingMaximum(key),
       options: qualityOptions[key] ?? [],
-      help:
-        key === 'backend.netease_default_quality' || key === 'backend.qqmusic_default_quality'
-          ? '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。'
-          : '',
+      help: demoSettingHelp[key] || '',
     })),
     assets: [],
     bootstrap: { demo: true },
@@ -1058,10 +1323,10 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   let result: unknown
 
   const demoFeatures = {
-    saved_queues_enabled: true,
-    auto_resume_queue_on_startup: false,
-    upload_media_enabled: false,
-    upload_media_max_mb: 200,
+    saved_queues_enabled: Boolean(settings['backend.saved_queues_enabled']),
+    auto_resume_queue_on_startup: Boolean(settings['backend.auto_resume_queue_on_startup']),
+    upload_media_enabled: Boolean(settings['backend.upload_media_enabled']),
+    upload_media_max_mb: Number(settings['backend.upload_media_max_mb'] || 200),
     netease_enabled: Boolean(settings['backend.netease_enabled']),
     qqmusic_enabled: Boolean(settings['backend.qqmusic_enabled']),
     bilibili_enabled: Boolean(settings['backend.bilibili_enabled']),
@@ -1071,7 +1336,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     direct_url_enabled: Boolean(settings['backend.direct_url_enabled']),
     local_music_enabled: Boolean(settings['backend.local_music_enabled']),
     spotify_bridge_enabled: Boolean(settings['backend.spotify_bridge_enabled']),
-    qqmusic_auto_renew_enabled: true,
+    qqmusic_auto_renew_enabled: Boolean(settings['backend.qqmusic_auto_renew_enabled']),
     qqmusic_configured: true,
     bot_locale: String(settings['backend.bot_locale'] || 'zh-CN'),
   }
@@ -1082,7 +1347,8 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       app_name: settings['web.app_name'],
       app_icon: '',
-      log_level: 'WARN',
+      log_level: String(settings['web.log_level'] || 'WARN'),
+      audio_fx_admin_only: Boolean(settings['backend.audio_fx_admin_only']),
       features: demoFeatures,
       music_quality: {
         netease: {
@@ -1093,8 +1359,14 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
           default: settings['backend.qqmusic_default_quality'],
           options: qualityOptions['backend.qqmusic_default_quality'],
         },
-        kugou: { default: '320', options: ['128', '320', 'flac', 'high'] },
-        jellyfin: { default: 'direct', options: ['direct', '320', '192', '128'] },
+        kugou: {
+          default: settings['backend.kugou_default_quality'],
+          options: qualityOptions['backend.kugou_default_quality'],
+        },
+        jellyfin: {
+          default: settings['backend.jellyfin_quality'],
+          options: qualityOptions['backend.jellyfin_quality'],
+        },
       },
     }
   } else if (method === 'GET' && route === '/voice/status') {
@@ -1281,31 +1553,38 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   } else if (route === '/voice/fx' && method === 'GET') result = fx
   else if (route === '/search' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
-    const songs = data.songs.filter((song) =>
-      `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword),
-    )
+    const isDemoShowcase = keyword === 'tsbot'
+    const songs = isDemoShowcase
+      ? data.songs.slice(0, 6)
+      : data.songs.filter((song) =>
+          `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword),
+        )
     result = { raw: { result: { songs: songs.map(toNeteaseSong), songCount: songs.length } } }
   } else if (route === '/qqmusic/search/songs' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const isDemoShowcase = keyword === 'tsbot'
     if (data.qqSongs.length) {
-      const songs = data.qqSongs
-        .filter((s) => `${s.name} ${s.artists.join(' ')} ${s.album}`.toLowerCase().includes(keyword))
-        .map(toQqSongPayload)
+      const songs = (isDemoShowcase
+        ? data.qqSongs.slice(0, 6)
+        : data.qqSongs.filter((s) => `${s.name} ${s.artists.join(' ')} ${s.album}`.toLowerCase().includes(keyword))
+      ).map(toQqSongPayload)
       result = { songs }
     } else {
-      const songs = data.songs
-        .filter((song) => `${song.name} ${song.artists.join(' ')}`.toLowerCase().includes(keyword))
-        .map((song) => ({
-          ...toNeteaseSong(song),
-          mid: `demo${song.id}`,
-          singer: song.artists.map((name) => ({ name })),
-          album: { name: song.album },
-          interval: song.durationSec,
-        }))
+      const songs = (isDemoShowcase
+        ? data.songs.slice(2, 8)
+        : data.songs.filter((song) => `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword))
+      ).map((song) => ({
+        ...toNeteaseSong(song),
+        mid: `demo${song.id}`,
+        singer: song.artists.map((name) => ({ name })),
+        album: { name: song.album },
+        interval: song.durationSec,
+      }))
       result = { songs }
     }
   } else if (route === '/sources/ytdlp/search' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const isDemoShowcase = keyword === 'tsbot'
     const samples = [
       {
         track_id: 'ytdlp:demo0001',
@@ -1347,10 +1626,10 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         webpage_url: 'https://soundcloud.com/demo/northern-lights',
       },
     ]
-    const matched = keyword
-      ? samples.filter((s) => `${s.title} ${s.artist} ${s.extractor}`.toLowerCase().includes(keyword))
-      : samples
-    const items = matched.length ? matched : samples
+    const items =
+      !keyword || isDemoShowcase
+        ? samples
+        : samples.filter((s) => `${s.title} ${s.artist} ${s.extractor} ${s.album}`.toLowerCase().includes(keyword))
     result = { ok: true, items, count: items.length }
   } else if (route === '/sources/ytdlp/resolve' && method === 'POST') {
     const targetUrl = String(body.url || '').trim()
@@ -1410,11 +1689,13 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       { track_id: 'local:demo2', source: 'local', path: 'Chill/Night Coffee.mp3', filename: 'Night Coffee.mp3', ext: 'mp3', size_bytes: 8420100, title: 'Night Coffee', artist: 'LoFi Lab', album: 'Chill', duration_ms: 212000, has_lyrics: false },
       { track_id: 'local:demo3', source: 'local', path: 'Ambient Rain.opus', filename: 'Ambient Rain.opus', ext: 'opus', size_bytes: 5120400, title: 'Ambient Rain', artist: 'Studio Demo', album: 'Local', duration_ms: 245000, has_lyrics: true },
     ]
-    const filtered = q
-      ? allLocal.filter((i) => `${i.title} ${i.artist} ${i.path}`.toLowerCase().includes(q))
-      : subdir
-        ? allLocal.filter((i) => i.path.startsWith(`${subdir}/`))
-        : allLocal.filter((i) => !i.path.includes('/'))
+    const filtered = q === 'tsbot'
+      ? allLocal
+      : q
+        ? allLocal.filter((i) => `${i.title} ${i.artist} ${i.album} ${i.path}`.toLowerCase().includes(q))
+        : subdir
+          ? allLocal.filter((i) => i.path.startsWith(`${subdir}/`))
+          : allLocal.filter((i) => !i.path.includes('/'))
     result = {
       ok: true,
       exists: true,
@@ -1442,19 +1723,21 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = { ok: true, id, ids: [id], count: 1, source: 'local' }
   } else if (route === '/bilibili/search/videos' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
-    const items = data.bilibiliVideos
-      .filter((v) =>
-        `${v.title} ${v.artist} ${v.album} ${v.description}`.toLowerCase().includes(keyword),
-      )
-      .map((v) => ({
-        video_id: v.video_id,
-        title: v.title,
-        artist: v.artist,
-        album: v.album,
-        artwork_url: v.cover || fallbackCover,
-        duration_ms: v.duration_ms,
-        description: v.description || '交互演示数据，来自公开快照。',
-      }))
+    const isDemoShowcase = keyword === 'tsbot'
+    const items = (isDemoShowcase
+      ? data.bilibiliVideos.slice(0, 5)
+      : data.bilibiliVideos.filter((v) =>
+          `${v.title} ${v.artist} ${v.album} ${v.description}`.toLowerCase().includes(keyword),
+        )
+    ).map((v) => ({
+      video_id: v.video_id,
+      title: v.title,
+      artist: v.artist,
+      album: v.album,
+      artwork_url: v.cover || fallbackCover,
+      duration_ms: v.duration_ms,
+      description: v.description || '交互演示数据，来自公开快照。',
+    }))
     result = { items, has_more: false }
   } else if (route === '/netease/search/hot') {
     result = { result: { hots: data.hotKeywords.map((first) => ({ first })) } }
@@ -1665,16 +1948,18 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = { ok: true }
   } else if (route === '/kugou/search' && method === 'GET') {
     const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
-    const songs = data.songs
-      .filter((song) => `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword))
-      .map((song) => ({
-        id: `demo${song.id}hash|0|0`,
-        name: song.name,
-        artist: song.artists.join(' / '),
-        album: song.album,
-        duration_ms: song.durationSec * 1000,
-        cover_url: song.cover || fallbackCover,
-      }))
+    const isDemoShowcase = keyword === 'tsbot'
+    const songs = (isDemoShowcase
+      ? data.songs.slice(4, 10)
+      : data.songs.filter((song) => `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword))
+    ).map((song) => ({
+      id: `demo${song.id}hash|0|0`,
+      name: song.name,
+      artist: song.artists.join(' / '),
+      album: song.album,
+      duration_ms: song.durationSec * 1000,
+      cover_url: song.cover || fallbackCover,
+    }))
     result = { songs, total: songs.length }
   } else if (route === '/kugou/playlists' && method === 'GET') {
     result = {
@@ -1728,9 +2013,58 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     if (body.play_now) choose(id)
     result = { ok: true, id }
   } else if (route === '/jellyfin/status' && method === 'GET') {
-    result = { enabled: false, configured: false }
+    const enabled = Boolean(settings['backend.jellyfin_enabled'])
+    result = { enabled, configured: enabled }
+  } else if (route === '/jellyfin/search' && method === 'GET') {
+    const keyword = (url.searchParams.get('keywords') || '').trim().toLowerCase()
+    const isDemoShowcase = keyword === 'tsbot'
+    const matched = isDemoShowcase
+      ? data.songs.slice(0, 5)
+      : data.songs.filter((song) =>
+          `${song.name} ${song.artists.join(' ')} ${song.album}`.toLowerCase().includes(keyword),
+        )
+    result = {
+      songs: matched.map((song) => ({
+        id: `jf_demo_${song.id}`,
+        name: song.name,
+        artist: song.artists.join(' / '),
+        album: song.album,
+        duration_ms: song.durationSec * 1000,
+        cover_url: song.cover || fallbackCover,
+      })),
+      albums: [],
+      playlists: [],
+    }
+  } else if (route === '/jellyfin/library' && method === 'GET') {
+    const sample = data.songs.slice(0, 6).map((song) => ({
+      id: `jf_demo_${song.id}`,
+      name: song.name,
+      artist: song.artists.join(' / '),
+      album: song.album,
+      duration_ms: song.durationSec * 1000,
+      cover_url: song.cover || fallbackCover,
+    }))
+    result = { latest_albums: [], most_played: sample, favorites: sample.slice(0, 3), playlists: [] }
+  } else if (route === '/queue/jellyfin' && method === 'POST') {
+    const id = nextId++
+    const item: Track = {
+      id,
+      title: String(body.title || body.item_id || 'Jellyfin Track'),
+      artist: String(body.artist || 'Jellyfin'),
+      album: String(body.album || ''),
+      artwork: String(body.cover_url || fallbackCover),
+      duration: body.duration_ms ? Math.max(1, Math.round(Number(body.duration_ms) / 1000)) : 210,
+      track_id: `jellyfin:${String(body.item_id || id)}`,
+    }
+    queue.push(item)
+    if (body.play_now) choose(id)
+    result = { ok: true, id }
   } else if (route === '/upload/media' && method === 'GET') {
-    result = { enabled: false, max_mb: 200, items: [] }
+    result = {
+      enabled: Boolean(settings['backend.upload_media_enabled']),
+      max_mb: Number(settings['backend.upload_media_max_mb'] || 200),
+      items: [],
+    }
   } else if (route === '/resolve/share' && method === 'POST') {
     const text = String(body.text || '').trim()
     const spotifyFullMatch = /(?<![/?&=a-z0-9._-])https?:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(track|playlist|album)\/([a-z0-9]+)/i.exec(text)

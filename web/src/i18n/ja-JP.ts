@@ -28,6 +28,7 @@ export const jaJP: Record<MessageKey, string> = {
   'demo.bannerBody': '実際の音声出力を行わないデモデータです。ページを更新するとキューと設定がリセットされます。',
   'demo.deployCta': '自分のサーバーに導入 ↗',
 
+  'source.all': '一括検索',
   'source.netease': 'NetEase Cloud',
   'source.qqmusic': 'QQ Music',
   'source.kugou': 'Kugou',
@@ -45,6 +46,7 @@ export const jaJP: Record<MessageKey, string> = {
   'search.importCollection': 'コレクション / フォルダをインポート',
   'search.configured': '設定済み',
   'search.configureQQ': 'QQ Music を設定',
+  'search.placeholderAll': '有効なすべての音源から一括検索...',
   'search.placeholderNetease': '曲名、アーティスト、アルバムを検索...',
   'search.placeholderNeteaseDefault': 'おすすめ検索: {keyword}',
   'search.placeholderQQ': 'QQ Music の曲、アーティスト、アルバムを検索...',

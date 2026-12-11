@@ -28,6 +28,7 @@ export const ruRU: Record<MessageKey, string> = {
   'demo.bannerBody': 'Тестовые данные без реального вывода звука; обновите страницу, чтобы сбросить очередь и настройки.',
   'demo.deployCta': 'Развернуть на своём сервере ↗',
 
+  'source.all': 'Все источники',
   'source.netease': 'NetEase',
   'source.qqmusic': 'QQ Music',
   'source.kugou': 'Kugou',
@@ -45,6 +46,7 @@ export const ruRU: Record<MessageKey, string> = {
   'search.importCollection': 'Импорт подборки / папки',
   'search.configured': 'Подключено',
   'search.configureQQ': 'Настроить QQ Music',
+  'search.placeholderAll': 'Искать одновременно по всем включённым источникам...',
   'search.placeholderNetease': 'Поиск треков, исполнителей и альбомов...',
   'search.placeholderNeteaseDefault': 'Попробуйте найти: {keyword}',
   'search.placeholderQQ': 'Поиск треков, артистов и альбомов QQ Music...',

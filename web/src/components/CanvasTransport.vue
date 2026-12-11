@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Heart, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal } from 'lucide-vue-next'
+import { Clock, Heart, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal } from 'lucide-vue-next'
 import { useI18n } from '../i18n'
 
 const { t, bi } = useI18n()
@@ -21,6 +21,9 @@ const props = withDefaults(
     showWaveform?: boolean
     showFx?: boolean
     fxOpen?: boolean
+    lyricOffset?: number
+    lyricOffsetLabel?: string
+    lyricOffsetOpen?: boolean
   }>(),
   {
     variant: 'bar',
@@ -28,6 +31,9 @@ const props = withDefaults(
     showWaveform: false,
     showFx: false,
     fxOpen: false,
+    lyricOffset: 0,
+    lyricOffsetLabel: '0.0s',
+    lyricOffsetOpen: false,
   },
 )
 
@@ -39,6 +45,7 @@ const emit = defineEmits<{
   'cycle-mode': []
   'toggle-like': []
   'toggle-fx': []
+  'toggle-lyric-offset': []
 }>()
 
 const scrubbing = ref(false)
@@ -240,11 +247,26 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
         </button>
       </div>
 
-      <div class="flex w-[68px] items-center justify-end">
+      <div class="flex min-w-[68px] items-center justify-end gap-1.5">
+        <button
+          v-if="hasTrack"
+          type="button"
+          class="canvas-pill inline-flex h-8 items-center justify-center rounded-full backdrop-blur transition-all active:scale-95"
+          :class="lyricOffset !== 0 ? 'gap-1 px-2 text-[11px] font-mono font-semibold tabular-nums' : 'w-8'"
+          :data-active="lyricOffsetOpen || lyricOffset !== 0 ? 'true' : undefined"
+          :aria-expanded="lyricOffsetOpen"
+          :aria-label="bi(`歌词时间偏移 (${lyricOffsetLabel})`, `Lyric timing offset (${lyricOffsetLabel})`)"
+          :title="bi(`歌词时间偏移：${lyricOffsetLabel}`, `Lyric timing offset: ${lyricOffsetLabel}`)"
+          @click="emit('toggle-lyric-offset')"
+        >
+          <Clock :size="14" class="shrink-0" />
+          <span v-if="lyricOffset !== 0">{{ lyricOffsetLabel }}</span>
+        </button>
+
         <button
           v-if="showFx"
           type="button"
-          class="canvas-pill grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all active:scale-95"
+          class="canvas-pill grid h-8 w-8 shrink-0 place-items-center rounded-full backdrop-blur transition-all active:scale-95"
           :data-active="fxOpen ? 'true' : undefined"
           :aria-expanded="fxOpen"
           :aria-label="t('player.fx')"

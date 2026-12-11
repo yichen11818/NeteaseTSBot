@@ -26,6 +26,7 @@ export const zhCN = {
   'demo.bannerBody': '模拟数据，不播放真实音频；刷新即可重置队列和设置。',
   'demo.deployCta': '部署到自己的频道 ↗',
 
+  'source.all': '聚合搜索',
   'source.netease': '网易云音乐',
   'source.qqmusic': 'QQ 音乐',
   'source.kugou': '酷狗音乐',
@@ -43,6 +44,7 @@ export const zhCN = {
   'search.importCollection': '导入收藏夹/合集',
   'search.configured': '已配置',
   'search.configureQQ': '配置 QQ 音乐',
+  'search.placeholderAll': '同时搜索所有已启用音源的歌曲、视频与本地曲目...',
   'search.placeholderNetease': '搜索歌曲、艺术家或专辑...',
   'search.placeholderNeteaseDefault': '试试搜索: {keyword}',
   'search.placeholderQQ': '搜索 QQ 音乐歌曲、歌手或专辑...',

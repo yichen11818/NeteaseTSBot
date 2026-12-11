@@ -28,6 +28,7 @@ export const deDE: Record<MessageKey, string> = {
   'demo.bannerBody': 'Simulierte Daten ohne echte Audioausgabe; Seite neu laden setzt Warteschlange und Einstellungen zurück.',
   'demo.deployCta': 'Auf eigenem Server hosten ↗',
 
+  'source.all': 'Alle Quellen',
   'source.netease': 'NetEase',
   'source.qqmusic': 'QQ Music',
   'source.kugou': 'Kugou',
@@ -45,6 +46,7 @@ export const deDE: Record<MessageKey, string> = {
   'search.importCollection': 'Sammlung / Ordner importieren',
   'search.configured': 'Verbunden',
   'search.configureQQ': 'QQ Music einrichten',
+  'search.placeholderAll': 'Alle aktivierten Musikquellen gleichzeitig durchsuchen...',
   'search.placeholderNetease': 'Titel, Künstler oder Alben suchen...',
   'search.placeholderNeteaseDefault': 'Tipp: {keyword}',
   'search.placeholderQQ': 'QQ-Music-Titel, Künstler oder Alben suchen...',

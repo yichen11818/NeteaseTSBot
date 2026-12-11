@@ -28,6 +28,7 @@ export const enUS: Record<MessageKey, string> = {
   'demo.bannerBody': 'Simulated data without real audio output; reload to reset queue & settings.',
   'demo.deployCta': 'Self-Host on Your Server ↗',
 
+  'source.all': 'All Sources',
   'source.netease': 'Netease',
   'source.qqmusic': 'QQ Music',
   'source.kugou': 'Kugou',
@@ -45,6 +46,7 @@ export const enUS: Record<MessageKey, string> = {
   'search.importCollection': 'Import Collection / Folder',
   'search.configured': 'Connected',
   'search.configureQQ': 'Configure QQ Music',
+  'search.placeholderAll': 'Search across all enabled music sources at once...',
   'search.placeholderNetease': 'Search songs, artists, or albums...',
   'search.placeholderNeteaseDefault': 'Try searching: {keyword}',
   'search.placeholderQQ': 'Search QQ Music songs, artists, or albums...',

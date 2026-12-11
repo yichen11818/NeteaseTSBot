@@ -8,7 +8,6 @@ import GradientCanvas from '../components/GradientCanvas.vue'
 import CanvasTransport from '../components/CanvasTransport.vue'
 import CanvasStudioPanel from '../components/CanvasStudioPanel.vue'
 import AudioEffectsCard from '../components/AudioEffectsCard.vue'
-import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import VinylTurntable from '../components/VinylTurntable.vue'
 import CassetteDeck from '../components/CassetteDeck.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
@@ -41,6 +40,7 @@ import type { AmbientSkinPreset } from '../utils/ambientPresets'
 import { extractCoverPalette, type ExtractedCoverPalette } from '../utils/coverPalette'
 import {
   ArrowLeft,
+  Clock,
   Heart,
   ListMusic,
   Palette,
@@ -48,11 +48,13 @@ import {
   Play,
   Repeat,
   Repeat1,
+  RotateCcw,
   Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from 'lucide-vue-next'
 
 const router = useRouter()
@@ -221,6 +223,7 @@ const LYRIC_OFFSET_MAX = 15
 const LYRIC_OFFSET_STEP = 0.5
 const LYRIC_OFFSET_MAX_TRACKS = 200
 const lyricOffsetSec = ref<number>(0)
+const lyricOffsetOpen = ref<boolean>(false)
 
 function clampLyricOffset(value: number): number {
   if (!Number.isFinite(value)) return 0
@@ -581,14 +584,29 @@ async function loadEffectsAccess() {
 
 function toggleStudio() {
   const next = !studioOpen.value
-  if (next) fxOpen.value = false
+  if (next) {
+    fxOpen.value = false
+    lyricOffsetOpen.value = false
+  }
   studioOpen.value = next
 }
 
 function toggleFx() {
   const next = !fxOpen.value
-  if (next) studioOpen.value = false
+  if (next) {
+    studioOpen.value = false
+    lyricOffsetOpen.value = false
+  }
   fxOpen.value = next
+}
+
+function toggleLyricOffset() {
+  const next = !lyricOffsetOpen.value
+  if (next) {
+    studioOpen.value = false
+    fxOpen.value = false
+  }
+  lyricOffsetOpen.value = next
 }
 
 // ── Playback page skins & 5 layout styles ─────────────────────────────
@@ -752,9 +770,10 @@ function resetAmllTilt() {
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && (studioOpen.value || fxOpen.value)) {
+  if (e.key === 'Escape' && (studioOpen.value || fxOpen.value || lyricOffsetOpen.value)) {
     studioOpen.value = false
     fxOpen.value = false
+    lyricOffsetOpen.value = false
     return
   }
   if (e.code === 'Space') {
@@ -852,7 +871,7 @@ onBeforeUnmount(() => {
           :animate="true"
         />
 
-        <!-- Minimal Top Navigation Bar: Back (Top-Left) · Language & Theme Studio Buttons (Top-Right) -->
+        <!-- Minimal Top Navigation Bar: Back (Top-Left) · Theme Studio Button (Top-Right) -->
         <header class="relative z-30 flex flex-shrink-0 items-center justify-between gap-2 px-4 pt-3.5 md:px-6 md:pt-4">
           <button
             type="button"
@@ -864,64 +883,20 @@ onBeforeUnmount(() => {
             <ArrowLeft :size="16" />
           </button>
 
-          <div class="flex shrink-0 items-center gap-1.5">
-            <div
-              v-if="trackId"
-              class="canvas-pill inline-flex h-9 shrink-0 items-center rounded-full px-1 backdrop-blur"
-              role="group"
-              :aria-label="bi('歌词时间偏移调节', 'Lyric timing offset controls')"
-            >
-              <button
-                type="button"
-                class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
-                :disabled="lyricOffsetSec <= LYRIC_OFFSET_MIN"
-                :title="bi('歌词延后 0.5 秒 (-0.5s)', 'Shift lyrics -0.5s')"
-                :aria-label="bi('歌词偏移减 0.5 秒', 'Shift lyrics -0.5s')"
-                @click="nudgeLyricOffset(-LYRIC_OFFSET_STEP)"
-              >
-                <span class="hidden sm:inline">-0.5s</span>
-                <span class="sm:hidden">-</span>
-              </button>
-              <button
-                type="button"
-                class="lyric-offset-btn inline-flex h-7 min-w-[2.85rem] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-semibold tabular-nums leading-none transition-all"
-                :class="lyricOffsetSec !== 0 ? 'underline decoration-current/60 underline-offset-2' : 'opacity-80'"
-                :title="bi('歌词时间偏移（点击重置为 0.0s）', 'Lyric timing offset (click to reset to 0.0s)')"
-                :aria-label="bi(`当前歌词偏移 ${formattedLyricOffset}，点击重置为 0`, `Lyric offset ${formattedLyricOffset}, click to reset`)"
-                @click="resetLyricOffset"
-              >
-                {{ formattedLyricOffset }}
-              </button>
-              <button
-                type="button"
-                class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
-                :disabled="lyricOffsetSec >= LYRIC_OFFSET_MAX"
-                :title="bi('歌词提前 0.5 秒 (+0.5s)', 'Shift lyrics +0.5s')"
-                :aria-label="bi('歌词偏移加 0.5 秒', 'Shift lyrics +0.5s')"
-                @click="nudgeLyricOffset(LYRIC_OFFSET_STEP)"
-              >
-                <span class="hidden sm:inline">+0.5s</span>
-                <span class="sm:hidden">+</span>
-              </button>
-            </div>
-
-            <LocaleSwitcher variant="glass" align="right" />
-
-            <button
-              type="button"
-              class="canvas-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur transition-transform hover:scale-105 active:scale-95"
-              :data-active="studioOpen ? 'true' : undefined"
-              :aria-expanded="studioOpen"
-              :aria-label="bi('打开主题与布局工坊', 'Open theme and layout studio')"
-              :title="bi('切换主题、布局与封面取色', 'Switch theme, layout & cover sync')"
-              @click="toggleStudio"
-            >
-              <Palette :size="14" />
-              <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15" :style="conicStopsStyle(activeSkin.stops)" />
-              <span>{{ t('lyrics.theme') }}</span>
-              <Sparkles v-if="coverSync" :size="11" class="opacity-80" />
-            </button>
-          </div>
+          <button
+            type="button"
+            class="canvas-pill inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur transition-transform hover:scale-105 active:scale-95"
+            :data-active="studioOpen ? 'true' : undefined"
+            :aria-expanded="studioOpen"
+            :aria-label="bi('打开主题与布局工坊', 'Open theme and layout studio')"
+            :title="bi('切换主题、布局与封面取色', 'Switch theme, layout & cover sync')"
+            @click="toggleStudio"
+          >
+            <Palette :size="14" />
+            <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15" :style="conicStopsStyle(activeSkin.stops)" />
+            <span>{{ t('lyrics.theme') }}</span>
+            <Sparkles v-if="coverSync" :size="11" class="opacity-80" />
+          </button>
         </header>
 
       <!-- ── Layout 1: split (经典两栏) ────────────────────────────────── -->
@@ -976,6 +951,9 @@ onBeforeUnmount(() => {
               :light-text="activeSkin.lightText"
               :show-fx="canUseEffects"
               :fx-open="fxOpen"
+              :lyric-offset="lyricOffsetSec"
+              :lyric-offset-label="formattedLyricOffset"
+              :lyric-offset-open="lyricOffsetOpen"
               @seek="seekToTime"
               @toggle-play="togglePlayPause"
               @prev="skipBackward"
@@ -983,6 +961,7 @@ onBeforeUnmount(() => {
               @cycle-mode="cyclePlaybackMode"
               @toggle-like="toggleLike"
               @toggle-fx="toggleFx"
+              @toggle-lyric-offset="toggleLyricOffset"
             />
           </div>
         </div>
@@ -1076,6 +1055,9 @@ onBeforeUnmount(() => {
             :light-text="activeSkin.lightText"
             :show-fx="canUseEffects"
             :fx-open="fxOpen"
+            :lyric-offset="lyricOffsetSec"
+            :lyric-offset-label="formattedLyricOffset"
+            :lyric-offset-open="lyricOffsetOpen"
             @seek="seekToTime"
             @toggle-play="togglePlayPause"
             @prev="skipBackward"
@@ -1083,6 +1065,7 @@ onBeforeUnmount(() => {
             @cycle-mode="cyclePlaybackMode"
             @toggle-like="toggleLike"
             @toggle-fx="toggleFx"
+            @toggle-lyric-offset="toggleLyricOffset"
           />
         </div>
       </div>
@@ -1147,6 +1130,9 @@ onBeforeUnmount(() => {
               :light-text="activeSkin.lightText"
               :show-fx="canUseEffects"
               :fx-open="fxOpen"
+              :lyric-offset="lyricOffsetSec"
+              :lyric-offset-label="formattedLyricOffset"
+              :lyric-offset-open="lyricOffsetOpen"
               @seek="seekToTime"
               @toggle-play="togglePlayPause"
               @prev="skipBackward"
@@ -1154,6 +1140,7 @@ onBeforeUnmount(() => {
               @cycle-mode="cyclePlaybackMode"
               @toggle-like="toggleLike"
               @toggle-fx="toggleFx"
+              @toggle-lyric-offset="toggleLyricOffset"
             />
           </div>
         </div>
@@ -1221,6 +1208,9 @@ onBeforeUnmount(() => {
               :light-text="activeSkin.lightText"
               :show-fx="canUseEffects"
               :fx-open="fxOpen"
+              :lyric-offset="lyricOffsetSec"
+              :lyric-offset-label="formattedLyricOffset"
+              :lyric-offset-open="lyricOffsetOpen"
               @seek="seekToTime"
               @toggle-play="togglePlayPause"
               @prev="skipBackward"
@@ -1228,6 +1218,7 @@ onBeforeUnmount(() => {
               @cycle-mode="cyclePlaybackMode"
               @toggle-like="toggleLike"
               @toggle-fx="toggleFx"
+              @toggle-lyric-offset="toggleLyricOffset"
             />
           </div>
         </div>
@@ -1298,6 +1289,9 @@ onBeforeUnmount(() => {
               :light-text="activeSkin.lightText"
               :show-fx="canUseEffects"
               :fx-open="fxOpen"
+              :lyric-offset="lyricOffsetSec"
+              :lyric-offset-label="formattedLyricOffset"
+              :lyric-offset-open="lyricOffsetOpen"
               @seek="seekToTime"
               @toggle-play="togglePlayPause"
               @prev="skipBackward"
@@ -1305,6 +1299,7 @@ onBeforeUnmount(() => {
               @cycle-mode="cyclePlaybackMode"
               @toggle-like="toggleLike"
               @toggle-fx="toggleFx"
+              @toggle-lyric-offset="toggleLyricOffset"
             />
           </div>
         </div>
@@ -1375,49 +1370,7 @@ onBeforeUnmount(() => {
           <div class="text-xs font-semibold uppercase tracking-wider text-white">Now Playing</div>
         </div>
 
-        <div class="lyrics-canvas flex shrink-0 items-center gap-1.5" data-skin-tone="dark">
-          <div
-            v-if="trackId"
-            class="canvas-pill inline-flex h-9 shrink-0 items-center rounded-full px-1 backdrop-blur-md"
-            role="group"
-            :aria-label="bi('歌词时间偏移调节', 'Lyric timing offset controls')"
-          >
-            <button
-              type="button"
-              class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
-              :disabled="lyricOffsetSec <= LYRIC_OFFSET_MIN"
-              :title="bi('歌词延后 0.5 秒 (-0.5s)', 'Shift lyrics -0.5s')"
-              :aria-label="bi('歌词偏移减 0.5 秒', 'Shift lyrics -0.5s')"
-              @click="nudgeLyricOffset(-LYRIC_OFFSET_STEP)"
-            >
-              <span class="hidden sm:inline">-0.5s</span>
-              <span class="sm:hidden">-</span>
-            </button>
-            <button
-              type="button"
-              class="lyric-offset-btn inline-flex h-7 min-w-[2.85rem] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-semibold tabular-nums leading-none transition-all"
-              :class="lyricOffsetSec !== 0 ? 'underline decoration-current/60 underline-offset-2' : 'opacity-80'"
-              :title="bi('歌词时间偏移（点击重置为 0.0s）', 'Lyric timing offset (click to reset to 0.0s)')"
-              :aria-label="bi(`当前歌词偏移 ${formattedLyricOffset}，点击重置为 0`, `Lyric offset ${formattedLyricOffset}, click to reset`)"
-              @click="resetLyricOffset"
-            >
-              {{ formattedLyricOffset }}
-            </button>
-            <button
-              type="button"
-              class="lyric-offset-btn inline-flex h-7 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none transition-all disabled:cursor-not-allowed disabled:opacity-35"
-              :disabled="lyricOffsetSec >= LYRIC_OFFSET_MAX"
-              :title="bi('歌词提前 0.5 秒 (+0.5s)', 'Shift lyrics +0.5s')"
-              :aria-label="bi('歌词偏移加 0.5 秒', 'Shift lyrics +0.5s')"
-              @click="nudgeLyricOffset(LYRIC_OFFSET_STEP)"
-            >
-              <span class="hidden sm:inline">+0.5s</span>
-              <span class="sm:hidden">+</span>
-            </button>
-          </div>
-
-          <LocaleSwitcher variant="glass" align="right" />
-
+        <div class="lyrics-canvas flex shrink-0 items-center" data-skin-tone="dark">
           <button
             type="button"
             class="canvas-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
@@ -1516,7 +1469,23 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <div class="flex w-[72px] items-center justify-end">
+              <div class="flex min-w-[72px] items-center justify-end gap-1.5">
+                <button
+                  v-if="trackId"
+                  type="button"
+                  @click="toggleLyricOffset"
+                  :class="[
+                    'inline-flex items-center justify-center rounded-full transition-colors hover:bg-white/10 active:scale-95',
+                    lyricOffsetSec !== 0 ? 'gap-1 px-2 py-1.5 font-mono text-[11px] font-semibold tabular-nums' : 'p-2',
+                    lyricOffsetOpen || lyricOffsetSec !== 0 ? 'bg-white/15 text-blue-300' : 'text-white/50 hover:text-white',
+                  ]"
+                  :aria-expanded="lyricOffsetOpen"
+                  :aria-label="bi(`歌词时间偏移 (${formattedLyricOffset})`, `Lyric timing offset (${formattedLyricOffset})`)"
+                  :title="bi(`歌词时间偏移：${formattedLyricOffset}`, `Lyric timing offset: ${formattedLyricOffset}`)"
+                >
+                  <Clock :size="16" class="shrink-0" />
+                  <span v-if="lyricOffsetSec !== 0">{{ formattedLyricOffset }}</span>
+                </button>
                 <button
                   v-if="canUseEffects"
                   type="button"
@@ -1551,20 +1520,38 @@ onBeforeUnmount(() => {
           <!-- Mobile Player Controls (Fixed Bottom) -->
           <div class="fixed bottom-0 left-0 right-0 z-50 bg-gradient-to-t from-black via-black/80 to-transparent p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:hidden">
             <div class="rounded-2xl border border-white/5 bg-white/10 p-4 shadow-2xl backdrop-blur-xl">
-              <div class="mb-4 flex items-center justify-between">
+              <div class="mb-4 flex items-center justify-between gap-2">
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-lg font-bold text-white">{{ title }}</div>
                   <div class="truncate text-sm text-white/60">{{ artist }}</div>
                 </div>
-                <button
-                  @click="toggleLike"
-                  :class="[
-                    'p-2 transition-colors',
-                    isLiked ? 'text-red-500' : 'text-white/40 hover:text-white',
-                  ]"
-                >
-                  <Heart :size="24" :fill="isLiked ? 'currentColor' : 'none'" />
-                </button>
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    v-if="trackId"
+                    type="button"
+                    @click="toggleLyricOffset"
+                    :class="[
+                      'inline-flex items-center justify-center rounded-full transition-colors active:scale-95',
+                      lyricOffsetSec !== 0 ? 'gap-1 px-2 py-1.5 font-mono text-[11px] font-semibold tabular-nums' : 'p-2',
+                      lyricOffsetOpen || lyricOffsetSec !== 0 ? 'bg-white/15 text-blue-300' : 'text-white/50 hover:text-white',
+                    ]"
+                    :aria-expanded="lyricOffsetOpen"
+                    :aria-label="bi(`歌词时间偏移 (${formattedLyricOffset})`, `Lyric timing offset (${formattedLyricOffset})`)"
+                    :title="bi(`歌词时间偏移：${formattedLyricOffset}`, `Lyric timing offset: ${formattedLyricOffset}`)"
+                  >
+                    <Clock :size="18" class="shrink-0" />
+                    <span v-if="lyricOffsetSec !== 0">{{ formattedLyricOffset }}</span>
+                  </button>
+                  <button
+                    @click="toggleLike"
+                    :class="[
+                      'p-2 transition-colors',
+                      isLiked ? 'text-red-500' : 'text-white/40 hover:text-white',
+                    ]"
+                  >
+                    <Heart :size="24" :fill="isLiked ? 'currentColor' : 'none'" />
+                  </button>
+                </div>
               </div>
 
               <div class="relative mb-4 h-1 cursor-pointer rounded-full bg-white/10" @click="seekTo">
@@ -1654,6 +1641,98 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
 
+      <!-- Lyric Timing Offset Popover (merged & relocated next to transport utility controls) -->
+      <Teleport to="body">
+        <div
+          v-if="lyricOffsetOpen"
+          class="fixed inset-0 z-[65]"
+          aria-hidden="true"
+          @click="lyricOffsetOpen = false"
+        />
+        <Transition name="studio-drawer">
+          <div
+            v-if="lyricOffsetOpen"
+            class="lyrics-canvas-portal fixed inset-x-3 bottom-3 z-[70] rounded-2xl shadow-2xl sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[316px]"
+            :data-skin-tone="skinTone"
+          >
+            <div class="canvas-studio-panel rounded-2xl p-4">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <Clock :size="15" class="opacity-80" />
+                  <span class="text-sm font-semibold">{{ bi('歌词时间偏移', 'Lyric Timing Offset') }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="canvas-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                    :disabled="lyricOffsetSec === 0"
+                    @click="resetLyricOffset"
+                  >
+                    <RotateCcw :size="11" />
+                    <span>{{ bi('重置', 'Reset') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="canvas-pill grid h-7 w-7 place-items-center rounded-full"
+                    :aria-label="bi('关闭歌词偏移面板', 'Close lyric offset panel')"
+                    :title="bi('关闭', 'Close')"
+                    @click="lyricOffsetOpen = false"
+                  >
+                    <X :size="14" />
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  class="canvas-pill inline-flex h-9 flex-1 items-center justify-center rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="lyricOffsetSec <= LYRIC_OFFSET_MIN"
+                  :title="bi('歌词延后 0.5 秒 (-0.5s)', 'Shift lyrics -0.5s')"
+                  @click="nudgeLyricOffset(-LYRIC_OFFSET_STEP)"
+                >
+                  -0.5s
+                </button>
+                <div class="min-w-[4.5rem] text-center font-mono text-base font-bold tabular-nums">
+                  {{ formattedLyricOffset }}
+                </div>
+                <button
+                  type="button"
+                  class="canvas-pill inline-flex h-9 flex-1 items-center justify-center rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="lyricOffsetSec >= LYRIC_OFFSET_MAX"
+                  :title="bi('歌词提前 0.5 秒 (+0.5s)', 'Shift lyrics +0.5s')"
+                  @click="nudgeLyricOffset(LYRIC_OFFSET_STEP)"
+                >
+                  +0.5s
+                </button>
+              </div>
+
+              <div class="mt-3.5">
+                <input
+                  type="range"
+                  :min="LYRIC_OFFSET_MIN"
+                  :max="LYRIC_OFFSET_MAX"
+                  :step="LYRIC_OFFSET_STEP"
+                  :value="lyricOffsetSec"
+                  :aria-label="bi('歌词时间偏移滑块', 'Lyric timing offset slider')"
+                  class="canvas-studio-range h-1.5 w-full cursor-pointer appearance-none rounded-full bg-current/20"
+                  @input="setLyricOffset(Number(($event.target as HTMLInputElement).value))"
+                />
+                <div class="mt-1 flex items-center justify-between font-mono text-[10px] opacity-60">
+                  <span>-15s</span>
+                  <span>0s</span>
+                  <span>+15s</span>
+                </div>
+              </div>
+
+              <p class="mt-2.5 text-[11px] leading-relaxed opacity-70">
+                {{ bi('正值提前歌词，负值延后歌词；按曲目自动记住。', 'Positive advances lyrics, negative delays them; saved per track.') }}
+              </p>
+            </div>
+          </div>
+        </Transition>
+      </Teleport>
+
       <!-- Audio Effects Floating Drawer (aligned with Ambient Studio styling) -->
       <Teleport to="body">
         <div
@@ -1682,13 +1761,3 @@ onBeforeUnmount(() => {
     <FloatingErrorToast :message="actionError" />
   </div>
 </template>
-
-<style scoped>
-.lyric-offset-btn:hover:not(:disabled) {
-  background-color: rgb(0 0 0 / 0.08);
-}
-
-.lyrics-canvas[data-skin-tone="dark"] .lyric-offset-btn:hover:not(:disabled) {
-  background-color: rgb(255 255 255 / 0.16);
-}
-</style>

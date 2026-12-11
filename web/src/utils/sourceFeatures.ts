@@ -1,12 +1,16 @@
-export type SearchPlatformId =
+export type AggregatedSourceId =
   | 'netease'
   | 'qqmusic'
   | 'kugou'
   | 'jellyfin'
   | 'bilibili'
   | 'ytdlp'
-  | 'url'
   | 'local'
+
+export type SearchPlatformId =
+  | 'all'
+  | AggregatedSourceId
+  | 'url'
   | 'upload'
 
 export type UniversalMode = 'ytdlp' | 'url' | 'local'
@@ -81,6 +85,22 @@ export function resolveUniversalMode(
   return enabled[0]
 }
 
+export function getEnabledSearchableSources(flags: SourceFeatureFlags): AggregatedSourceId[] {
+  const list: AggregatedSourceId[] = []
+  if (flags.netease_enabled) list.push('netease')
+  if (flags.qqmusic_enabled) list.push('qqmusic')
+  if (flags.kugou_enabled) list.push('kugou')
+  if (flags.jellyfin_enabled) list.push('jellyfin')
+  if (flags.bilibili_enabled) list.push('bilibili')
+  if (flags.ytdlp_enabled) list.push('ytdlp')
+  if (flags.local_music_enabled) list.push('local')
+  return list
+}
+
+export function canUseAggregatedSearch(flags: SourceFeatureFlags): boolean {
+  return getEnabledSearchableSources(flags).length >= 2
+}
+
 export function getEnabledSearchPlatforms(flags: SourceFeatureFlags): SearchPlatformId[] {
   const list: SearchPlatformId[] = []
   if (flags.netease_enabled) list.push('netease')
@@ -101,6 +121,9 @@ export function resolveSelectedPlatform(
 ): SearchPlatformId | null {
   const enabled = getEnabledSearchPlatforms(flags)
   if (!enabled.length) return null
+  if (current === 'all') {
+    return canUseAggregatedSearch(flags) ? 'all' : enabled[0]
+  }
   if (enabled.includes(current)) return current
   return enabled[0]
 }

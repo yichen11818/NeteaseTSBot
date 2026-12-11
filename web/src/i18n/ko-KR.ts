@@ -28,6 +28,7 @@ export const koKR: Record<MessageKey, string> = {
   'demo.bannerBody': '실제 오디오가 출력되지 않는 시뮬레이션 데이터입니다. 새로고침하면 대기열과 설정이 초기화됩니다.',
   'demo.deployCta': '내 서버에 직접 배포 ↗',
 
+  'source.all': '통합 검색',
   'source.netease': 'NetEase',
   'source.qqmusic': 'QQ Music',
   'source.kugou': 'Kugou',
@@ -45,6 +46,7 @@ export const koKR: Record<MessageKey, string> = {
   'search.importCollection': '컬렉션 / 폴더 가져오기',
   'search.configured': '연결됨',
   'search.configureQQ': 'QQ Music 설정',
+  'search.placeholderAll': '활성화된 모든 음원을 동시에 검색...',
   'search.placeholderNetease': '곡, 아티스트 또는 앨범 검색...',
   'search.placeholderNeteaseDefault': '추천 검색어: {keyword}',
   'search.placeholderQQ': 'QQ Music 곡, 아티스트 또는 앨범 검색...',
