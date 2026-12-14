@@ -12,47 +12,26 @@
 </p>
 
 <p>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/releases/latest">
-    <img src="https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot?style=flat-square&color=2563eb" alt="Release" />
-  </a>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
-  </a>
-  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend">
-    <img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" />
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
-  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/releases/latest"><img src="https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot?style=flat-square&color=2563eb" alt="Release" /></a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend"><img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational?style=flat-square" alt="Platform" />
-  <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
-    <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
-  </a>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">
-    <img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" />
-  </a>
-  <a href="CONTRIBUTING.md">
-    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
-  </a>
-  <a href="README.en.md">
-    <img src="https://img.shields.io/badge/README-English-2563eb?style=flat-square" alt="English README" />
-  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers"><img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" /></a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions"><img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" /></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" /></a>
+  <a href="README.en.md"><img src="https://img.shields.io/badge/README-English-2563eb?style=flat-square" alt="English README" /></a>
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/">📖 在线文档站</a> ·
-  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/">🎧 在线体验 Demo</a> ·
-  <a href="https://yichen11818.github.io/NeteaseTSBot/config/netease-api">网易云 API 一键启动</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/"><b>📖 文档站</b></a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/"><b>🎧 在线 Demo</b></a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/config/netease-api">网易云 API</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#文档与资源导航">文档导航</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">反馈问题</a>
-</p>
-
-<p>
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">📖 进入完整文档站（部署 / 网易云 API / 配置 / 排错）→</a></b><br />
-  <sub><a href="https://yichen11818.github.io/NeteaseTSBot/demo/">免安装体验交互式 Demo</a> · <a href="docs/releases/v1.4.1.md">v1.4.1 发布说明</a></sub>
 </p>
 
 </div>

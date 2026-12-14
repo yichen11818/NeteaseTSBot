@@ -12,47 +12,26 @@ with voice ducking, EBU R128 loudness leveling, empty-channel auto-pause, saved 
 </p>
 
 <p>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/releases/latest">
-    <img src="https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot?style=flat-square&color=2563eb" alt="Release" />
-  </a>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
-  </a>
-  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend">
-    <img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" />
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
-  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/releases/latest"><img src="https://img.shields.io/github/v/release/yichen11818/NeteaseTSBot?style=flat-square&color=2563eb" alt="Release" /></a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend"><img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational?style=flat-square" alt="Platform" />
-  <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
-    <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
-  </a>
-  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">
-    <img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" />
-  </a>
-  <a href="CONTRIBUTING.md">
-    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
-  </a>
-  <a href="README.md">
-    <img src="https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-dc2626?style=flat-square" alt="中文 README" />
-  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers"><img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" /></a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions"><img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" /></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" /></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-dc2626?style=flat-square" alt="中文 README" /></a>
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/en/">📖 Documentation</a> ·
-  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en">🎧 Live Demo</a> ·
-  <a href="https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api">NetEase API Launch</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/en/"><b>📖 Docs</b></a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en"><b>🎧 Live Demo</b></a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api">NetEase API</a> ·
   <a href="#preview">Preview</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#documentation-map">Docs Map</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">Issues</a>
-</p>
-
-<p>
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/en/">📖 Open Full Documentation Site (Deploy / NetEase API / Config / FAQ) →</a></b><br />
-  <sub><a href="https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en">Try Interactive Demo (No Install)</a> · <a href="docs/releases/v1.4.1.md">v1.4.1 Release Notes</a></sub>
 </p>
 
 </div>
