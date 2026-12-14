@@ -38,7 +38,8 @@ from .bilibili_collections import (
     parse_collection_url,
     season_ref_from_view,
 )
-from .diagnostics import run_diagnostics
+from .diagnostics import build_sanitized_diagnostics_report, run_diagnostics
+from .version import APP_VERSION, check_latest_release, ensure_test_tone_wav
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
     cookie_string_to_dict,
@@ -7087,6 +7088,59 @@ def admin_settings(request: Request, session: Session = Depends(get_session)) ->
 async def admin_diagnostics(request: Request, session: Session = Depends(get_session)) -> dict:
     require_admin(request, session)
     return await run_diagnostics(session, voice)
+
+
+@app.get("/admin/diagnostics/report")
+async def admin_diagnostics_report(request: Request, session: Session = Depends(get_session)) -> dict:
+    require_admin(request, session)
+    return await build_sanitized_diagnostics_report(session, voice)
+
+
+@app.post("/admin/diagnostics/test-tone")
+async def admin_diagnostics_test_tone(request: Request, session: Session = Depends(get_session)) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    try:
+        st = await asyncio.wait_for(voice.get_status(), timeout=3.0)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice 服务当前不可达，请先确认语音服务运行正常后再试音。",
+        ) from exc
+    if getattr(st, "teamspeak_connected", None) is False:
+        raise HTTPException(
+            status_code=400,
+            detail="语音服务尚未连接到 TeamSpeak / Discord 频道，请先保存并应用语音连接配置。",
+        )
+    wav_path = await asyncio.to_thread(ensure_test_tone_wav, REPO_ROOT / "tmp" / "tsbot_test_tone.wav")
+    try:
+        await asyncio.wait_for(
+            voice.play(
+                str(wav_path),
+                title="TSBot 3s Test Tone",
+                requested_by="admin_test_tone",
+                artist="System Diagnostics",
+                duration_s=3.0,
+                source="system",
+            ),
+            timeout=5.0,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"发送测试音失败：{type(exc).__name__}",
+        ) from exc
+    return {"ok": True, "duration_s": 3.0, "title": "TSBot 3s Test Tone"}
+
+
+@app.get("/admin/version")
+async def admin_version(
+    request: Request,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> dict:
+    require_admin(request, session)
+    return await check_latest_release(force=force)
 
 
 @app.put("/admin/settings")

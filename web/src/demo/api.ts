@@ -1890,12 +1890,47 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       demo: true,
       ready: true,
+      driver: String(settings['voice.driver'] || 'teamspeak'),
+      version: '1.4.1',
       checks: [
-        check('backend', '后端服务', '模拟后端就绪'),
+        check('backend', '后端与数据库', '模拟后端与数据库读取正常'),
+        check('encryption', '启动加密密钥', '模拟自动持久化加密密钥已就绪 (data/.cookie_key)'),
         check('voice', 'Voice 服务', '模拟语音服务就绪'),
         check('teamspeak', 'TeamSpeak 连接', '模拟机器人已连接；未连接真实服务器'),
-        check('netease', '网易云 API', '模拟音乐接口就绪'),
+        check('netease', '网易云 API（可选）', '模拟音乐接口就绪'),
       ],
+    }
+  } else if (route === '/admin/diagnostics/report' && method === 'GET') {
+    result = {
+      demo: true,
+      ready: true,
+      driver: String(settings['voice.driver'] || 'teamspeak'),
+      version: '1.4.1',
+      generated_at: new Date().toISOString(),
+      markdown: [
+        '### NeteaseTSBot Sanitized Diagnostics Report (Demo)',
+        '',
+        '- **Version**: `v1.4.1`',
+        `- **Voice Driver**: \`${String(settings['voice.driver'] || 'teamspeak')}\``,
+        '- **Overall Ready**: `Yes (Demo Simulation)`',
+        '',
+        '_Note: Demo mode simulated output. Cookies, tokens, and secrets are never included._',
+      ].join('\n'),
+    }
+  } else if (route === '/admin/diagnostics/test-tone' && method === 'POST') {
+    result = {
+      ok: true,
+      demo: true,
+      duration_s: 3.0,
+      title: 'TSBot 3s Test Tone (Demo)',
+    }
+  } else if (route === '/admin/version' && method === 'GET') {
+    result = {
+      current_version: '1.4.1',
+      latest_version: '1.4.1',
+      update_available: false,
+      release_url: 'https://github.com/yichen11818/NeteaseTSBot/releases',
+      reachable: true,
     }
   } else if (route === '/saved-queues' && method === 'GET') {
     result = {

@@ -2104,6 +2104,7 @@ export const SETTINGS_GROUP_LOCALIZED_LABELS: Record<NonZhEnLocale, Record<strin
   'ja-JP': {
     recovery: '再生リカバリ',
     teamspeak: 'TeamSpeak 接続',
+    diagnostics: '診断・テスト音',
     discord: 'Discord ボイス',
     commands: 'チャットコマンド',
     authorization: '音楽アカウント',
@@ -2125,6 +2126,7 @@ export const SETTINGS_GROUP_LOCALIZED_LABELS: Record<NonZhEnLocale, Record<strin
   'ko-KR': {
     recovery: '재생 복구',
     teamspeak: 'TeamSpeak 연결',
+    diagnostics: '진단 및 테스트음',
     discord: 'Discord 음성 드라이버',
     commands: '채팅 명령어',
     authorization: '음악 계정',
@@ -2146,6 +2148,7 @@ export const SETTINGS_GROUP_LOCALIZED_LABELS: Record<NonZhEnLocale, Record<strin
   'de-DE': {
     recovery: 'Wiedergabe-Wiederherstellung',
     teamspeak: 'TeamSpeak-Verbindung',
+    diagnostics: 'Diagnose & Testton',
     discord: 'Discord-Sprachtreiber',
     commands: 'Chat-Befehle',
     authorization: 'Musikkonten',
@@ -2167,6 +2170,7 @@ export const SETTINGS_GROUP_LOCALIZED_LABELS: Record<NonZhEnLocale, Record<strin
   'ru-RU': {
     recovery: 'Восстановление воспроизведения',
     teamspeak: 'Подключение TeamSpeak',
+    diagnostics: 'Диагностика и тест звука',
     discord: 'Голосовой драйвер Discord',
     commands: 'Чат-команды',
     authorization: 'Музыкальные аккаунты',

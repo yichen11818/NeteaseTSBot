@@ -282,6 +282,11 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
     summary: 'Server, channel & bot profile',
     description: 'Configure the target TS3/TS6 server, channel, nickname, avatar upload, and client description.',
   },
+  diagnostics: {
+    label: 'Diagnostics & Audio Test',
+    summary: 'Health check, 3s test tone & report',
+    description: 'Verify backend, encryption key, Voice gRPC, TeamSpeak/Discord session, and optional NetEase API, play a 3-second test chime, and copy a sanitized report.',
+  },
   discord: {
     label: 'Discord Voice Driver',
     summary: 'Bot token, slash commands, embeds & DAVE E2EE',

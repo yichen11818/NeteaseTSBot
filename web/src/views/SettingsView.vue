@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, Eye, EyeOff, Image as ImageIcon, KeyRound, LogOut, RefreshCw, Save, ServerCog, Trash2, Upload } from 'lucide-vue-next'
+import { Check, Eye, EyeOff, Image as ImageIcon, KeyRound, LogOut, RefreshCw, Rocket, Save, ServerCog, Trash2, Upload } from 'lucide-vue-next'
 import { apiDelete, apiGet, apiPost, apiPut, apiPutFile, apiUrl } from '../api'
 import { logout } from '../auth'
 import { loadAppBranding } from '../appConfig'
+import { hostStorageKey } from '../hostRuntime'
+import { serverStorageKey } from '../servers'
 import FloatingToast from '../components/FloatingToast.vue'
 import CookieView from './CookieView.vue'
 import AudioPreferencesPanel from '../components/AudioPreferencesPanel.vue'
 import ChatCommandsEditor from '../components/ChatCommandsEditor.vue'
 import CacheStatusCard from '../components/CacheStatusCard.vue'
+import DiagnosticsCenter from '../components/DiagnosticsCenter.vue'
+import SetupWizardCard from '../components/SetupWizardCard.vue'
 import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN, formatSettingOption } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
@@ -53,20 +57,21 @@ interface ManagedAsset {
 }
 
 const GROUPS = [
-  { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
-  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避、无人暂停与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
-  { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
   { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、斜杠指令、卡片与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
-  { id: 'commands', label: '聊天指令', section: 'common', summary: '前缀、触发词别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名及每条指令的启停状态。' },
+  { id: 'diagnostics', label: '连接诊断与试音', section: 'common', summary: '一键健康检查、3 秒测试音与报告', description: '检查后端、加密密钥、Voice 服务、TeamSpeak/Discord 连接与可选网易云 API 状态，发送 3 秒测试音验证真实出声，并支持一键导出脱敏诊断报告。' },
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ、酷狗与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
   { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '音质与托管自动续期', description: '使用内建接口，支持 M4A / MP3 128 / MP3 320，以及扫码登录后的 24 小时自动续期。' },
   { id: 'music_kugou', label: '酷狗音乐', section: 'common', summary: '内建直连与默认音质', description: '内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与可选扫码登录。' },
   { id: 'music_jellyfin', label: 'Jellyfin 音乐库', section: 'common', summary: '自建媒体库、直传与电台', description: '连接自建 Jellyfin 服务器播放自有曲库，支持同步歌词、Instant Mix 电台与播放进度回传（默认关闭）。' },
   { id: 'music_universal', label: '通用音源', section: 'common', summary: 'Spotify 桥接、SponsorBlock 与本地音频', description: '配置 Spotify 链接桥接、YouTube SponsorBlock 跳段、本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 拦截策略与 yt-dlp 限制、代理及 Cookies。' },
-  { id: 'audio', label: '输出音效', section: 'common', summary: '一键预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
   { id: 'music', label: 'B 站与缓存', section: 'common', summary: '音源开关、点播时长与下载限制', description: '启用或停用 B 站音源，并配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
+  { id: 'commands', label: '聊天指令', section: 'common', summary: '前缀、触发词别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名、每条指令的启停状态，并支持一键复制群公告点歌速查表。' },
+  { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避、无人暂停与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
+  { id: 'audio', label: '输出音效', section: 'common', summary: '一键预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
+  { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
+  { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
   { id: 'backend', label: '服务与日志', section: 'advanced', summary: '语音服务通信与问题排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
   { id: 'access', label: '外部 API', section: 'advanced', summary: '供脚本与其他系统调用', description: '为外部程序调用机器人接口配置访问 Token，适合接入脚本或其他系统。多个 Token 使用逗号分隔。' },
@@ -181,6 +186,32 @@ const activeGroup = ref(GROUPS.some((group) => group.id === requestedGroup) ? re
 const draft = ref<Record<string, any>>({})
 const revealed = ref<Record<string, boolean>>({})
 const assetBusy = ref<Record<string, boolean>>({})
+const WIZARD_DISMISSED_KEY = hostStorageKey(serverStorageKey('tsbot:setup-wizard-dismissed'))
+function readWizardDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(WIZARD_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const wizardOpen = ref(rawRequestedGroup === 'setup' || !readWizardDismissed())
+function dismissWizard() {
+  wizardOpen.value = false
+  try {
+    window.localStorage.setItem(WIZARD_DISMISSED_KEY, '1')
+  } catch {
+    // ignore storage errors
+  }
+}
+function openWizard() {
+  wizardOpen.value = true
+  try {
+    window.localStorage.removeItem(WIZARD_DISMISSED_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const loading = ref(true)
 const saving = ref(false)
 const applying = ref(false)
@@ -441,7 +472,16 @@ onBeforeUnmount(() => {
         <p class="text-sm text-gray-500 mt-1">{{ bi('按用途管理机器人、音乐账号和运行参数', 'Manage voice drivers, music sources, and runtime configuration') }}</p>
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <template v-if="activeGroup !== 'authorization' && activeGroup !== 'commands'">
+        <button
+          v-if="!wizardOpen"
+          class="btn-secondary settings-header-action"
+          type="button"
+          @click="openWizard"
+        >
+          <Rocket :size="16" />
+          {{ bi('新手向导', 'Setup Wizard') }}
+        </button>
+        <template v-if="activeGroup !== 'authorization' && activeGroup !== 'commands' && activeGroup !== 'diagnostics'">
           <button class="btn-secondary settings-header-action" type="button" :disabled="loading || saving || applying" @click="saveConfig">
             <Save :size="17" />
             {{ saving ? bi('正在保存', 'Saving...') : bi('保存配置', 'Save Draft') }}
@@ -482,13 +522,29 @@ onBeforeUnmount(() => {
         <div class="max-w-3xl mx-auto">
           <div v-if="loading" class="py-20 text-center text-gray-500">{{ bi('正在加载配置...', 'Loading settings...') }}</div>
           <template v-else-if="payload">
+            <SetupWizardCard
+              v-if="wizardOpen"
+              :draft="draft"
+              :applying="applying"
+              :demo-mode="DEMO_MODE"
+              @apply="applyConfig"
+              @dismiss="dismissWizard"
+              @select-group="selectGroup"
+              @notify="showToast($event.message, $event.type)"
+            />
+
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h2 class="text-lg font-semibold text-gray-900">{{ groupText(activeCategory).label }}</h2>
               <span v-if="activeNeedsVoiceRestart" class="theme-settings-restart text-xs px-2 py-1 rounded bg-amber-50 text-amber-700 border border-amber-200">{{ bi('应用时自动重启 Voice', 'Auto-restarts Voice on apply') }}</span>
             </div>
             <p class="mb-6 text-sm leading-6 text-gray-500">{{ groupText(activeCategory).description }}</p>
 
-            <p v-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
+            <DiagnosticsCenter
+              v-if="activeGroup === 'diagnostics'"
+              @select-group="selectGroup"
+              @notify="showToast($event.message, $event.type)"
+            />
+            <p v-else-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
             <ChatCommandsEditor v-else-if="activeGroup === 'commands'" @saved="refreshSettingsSilently" />
             <AudioPreferencesPanel v-else-if="activeGroup === 'audio'" />

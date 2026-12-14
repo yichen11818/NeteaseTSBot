@@ -14,11 +14,15 @@ import { useRealtimeEvents } from './composables/useRealtimeEvents'
 import { useGlobalShortcuts } from './composables/useGlobalShortcuts'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
+import { authState } from './auth'
+import { apiGet } from './api'
 import { DEMO_MODE } from './demoMode'
-import { useHostStatusBanner } from './hostRuntime'
-import { PROJECT_URL, INSTALL_URL } from './projectLinks'
+import { hostStorageKey, useHostStatusBanner } from './hostRuntime'
+import { DOCS_URL, PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { useI18n } from './i18n'
 import {
+  ArrowUpCircle,
+  BookOpen,
   Bookmark,
   Clock,
   Compass,
@@ -50,7 +54,68 @@ onMounted(() => desktopQuery.addEventListener('change', syncDesktop))
 onBeforeUnmount(() => desktopQuery.removeEventListener('change', syncDesktop))
 
 const appName = computed(() => appConfig.name)
-const { t, bi } = useI18n()
+const { t, bi, isEn } = useI18n()
+
+const docsHomeUrl = computed(() => (isEn.value ? `${DOCS_URL}en/` : DOCS_URL))
+const upgradeDocsUrl = computed(() =>
+  isEn.value ? `${DOCS_URL}en/guide/install-script` : `${DOCS_URL}guide/install-script`,
+)
+
+interface VersionCheckResult {
+  current_version: string
+  latest_version: string
+  update_available: boolean
+  release_url: string
+  release_name?: string
+}
+
+const DISMISSED_UPDATE_KEY = hostStorageKey('tsbot:dismissed-update-version')
+const updateInfo = ref<VersionCheckResult | null>(null)
+const updateDismissed = ref(false)
+let versionCheckedOnce = false
+
+function readDismissedVersion(): string {
+  try {
+    return window.localStorage.getItem(DISMISSED_UPDATE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function dismissUpdateNotice() {
+  updateDismissed.value = true
+  if (updateInfo.value?.latest_version) {
+    try {
+      window.localStorage.setItem(DISMISSED_UPDATE_KEY, updateInfo.value.latest_version)
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+const showUpdateBanner = computed(() => {
+  if (DEMO_MODE || updateDismissed.value || !authState.authenticated) return false
+  const info = updateInfo.value
+  if (!info || !info.update_available || !info.latest_version) return false
+  return readDismissedVersion() !== info.latest_version
+})
+
+watch(
+  () => authState.authenticated,
+  async (authed) => {
+    if (!authed || DEMO_MODE || versionCheckedOnce) return
+    versionCheckedOnce = true
+    try {
+      const res = await apiGet<VersionCheckResult>('/admin/version')
+      if (res && res.update_available && res.latest_version) {
+        updateInfo.value = res
+      }
+    } catch {
+      // Silent fallback when offline or behind proxy
+    }
+  },
+  { immediate: true },
+)
 
 const route = useRoute()
 const router = useRouter()
@@ -305,6 +370,16 @@ function toggleSidebar() {
               </button>
               <LocaleSwitcher variant="default" />
               <a
+                :href="docsHomeUrl"
+                target="_blank"
+                rel="noreferrer"
+                class="theme-toolbar-btn p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                :title="bi('在线文档站', 'Documentation')"
+                :aria-label="bi('在线文档站', 'Documentation')"
+              >
+                <BookOpen :size="19" />
+              </a>
+              <a
                 :href="PROJECT_URL"
                 target="_blank"
                 rel="noreferrer"
@@ -352,6 +427,47 @@ function toggleSidebar() {
           <div v-else-if="DEMO_MODE" role="note" class="demo-banner flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 md:px-6">
             <span><strong>{{ t('demo.bannerTitle') }}</strong> · {{ t('demo.bannerBody') }}</span>
             <a :href="INSTALL_URL" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2">{{ t('demo.deployCta') }}</a>
+          </div>
+          <div
+            v-if="showUpdateBanner && updateInfo"
+            role="status"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50/90 px-4 py-1.5 text-xs text-indigo-900 md:px-6"
+          >
+            <span class="inline-flex items-center gap-1.5">
+              <ArrowUpCircle :size="15" class="text-indigo-600 shrink-0" />
+              {{
+                bi(
+                  `发现新版本 v${updateInfo.latest_version}（当前 v${updateInfo.current_version}）`,
+                  `New version v${updateInfo.latest_version} available (current v${updateInfo.current_version})`,
+                )
+              }}
+            </span>
+            <div class="flex items-center gap-3">
+              <a
+                :href="updateInfo.release_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-semibold underline underline-offset-2 hover:text-indigo-700"
+              >
+                {{ bi('更新日志', 'Release Notes') }}
+              </a>
+              <a
+                :href="upgradeDocsUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-semibold underline underline-offset-2 hover:text-indigo-700"
+              >
+                {{ bi('一键升级指南', 'Upgrade Guide') }}
+              </a>
+              <button
+                type="button"
+                class="rounded p-0.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800"
+                :title="bi('忽略此版本', 'Dismiss this version')"
+                @click="dismissUpdateNotice"
+              >
+                <X :size="14" />
+              </button>
+            </div>
           </div>
 
           <!-- Content area -->

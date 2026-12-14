@@ -492,4 +492,22 @@ describe('offline demo behavior', () => {
     const queuedJf = send('/queue/jellyfin', { item_id: 'jf_demo_1', title: 'JF Song', artist: 'Artist', play_now: false })
     expect(queuedJf.ok).toBe(true)
   })
+
+  it('supports diagnostics report export, 3s test tone, and version check in demo mode', () => {
+    const diag = get('/admin/diagnostics')
+    expect(diag.ready).toBe(true)
+    expect(diag.version).toBeTruthy()
+    expect(diag.checks.length).toBeGreaterThanOrEqual(4)
+
+    const report = get('/admin/diagnostics/report')
+    expect(report.markdown).toContain('NeteaseTSBot Sanitized Diagnostics Report')
+
+    const tone = send('/admin/diagnostics/test-tone', {})
+    expect(tone.ok).toBe(true)
+    expect(tone.duration_s).toBe(3)
+
+    const ver = get('/admin/version')
+    expect(ver.current_version).toBeTruthy()
+    expect(ver.update_available).toBe(false)
+  })
 })

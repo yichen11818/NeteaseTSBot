@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
   Check,
+  ClipboardCopy,
   Hash,
   Info,
   RefreshCw,
@@ -13,6 +14,8 @@ import {
   X,
 } from 'lucide-vue-next'
 import { apiGet, apiPut } from '../api'
+import { appConfig } from '../appConfig'
+import { buildCommandCheatSheet } from '../utils/commandCheatSheet'
 import { useI18n } from '../i18n'
 import FloatingToast from './FloatingToast.vue'
 
@@ -65,6 +68,58 @@ const selectedCategory = ref('all')
 const toastMessage = ref('')
 const toastType = ref<'success' | 'error' | 'info'>('info')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+const copiedCheatSheet = ref(false)
+
+async function copyAnnouncementCheatSheet() {
+  const effectiveCommands = commands.value.map((cmd) => ({
+    ...cmd,
+    enabled: draftEnabled.value[cmd.id] !== false,
+    aliases: parseAliases(draftAliasesText.value[cmd.id] || ''),
+  }))
+  const text = buildCommandCheatSheet({
+    appName: appConfig.name,
+    prefix: prefix.value,
+    requirePrefix: requirePrefix.value,
+    discordPrefix: discordPrefix.value,
+    commands: effectiveCommands,
+    isEn: isEn.value,
+  })
+  let ok = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    }
+  } catch {
+    ok = false
+  }
+  if (!ok) {
+    try {
+      const el = document.createElement('textarea')
+      el.value = text
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      ok = document.execCommand('copy')
+      document.body.removeChild(el)
+    } catch {
+      ok = false
+    }
+  }
+  if (ok) {
+    copiedCheatSheet.value = true
+    setTimeout(() => {
+      copiedCheatSheet.value = false
+    }, 2500)
+    showToast(
+      bi('已复制群公告点歌速查表，可直接粘贴到 TS 频道简介或群公告！', 'Copied command cheat sheet — paste directly into your channel description or announcement!'),
+      'success',
+    )
+  } else {
+    showToast(bi('复制失败，请检查浏览器剪贴板权限', 'Copy failed — check browser clipboard permissions'), 'error')
+  }
+}
 
 interface SavedSnapshot {
   prefix: string
@@ -580,14 +635,26 @@ onBeforeUnmount(() => {
             <Terminal :size="16" class="text-blue-600" />
             <span>{{ bi('指令列表与自定义别名', 'Commands & Custom Aliases') }}</span>
           </div>
-          <span class="text-xs text-gray-500">
-            {{
-              bi(
-                `显示 ${filteredCommands.length} / ${commands.length} 条 · ${customizedCount} 条已自定义`,
-                `Showing ${filteredCommands.length} of ${commands.length} · ${customizedCount} customized`,
-              )
-            }}
-          </span>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              class="btn-secondary !px-2.5 !py-1 text-xs"
+              :disabled="!commands.length"
+              @click="copyAnnouncementCheatSheet"
+            >
+              <Check v-if="copiedCheatSheet" :size="13" class="text-emerald-600" />
+              <ClipboardCopy v-else :size="13" />
+              {{ copiedCheatSheet ? bi('已复制速查表', 'Cheat Sheet Copied') : bi('复制群公告点歌速查表', 'Copy Channel Cheat Sheet') }}
+            </button>
+            <span class="text-xs text-gray-500">
+              {{
+                bi(
+                  `显示 ${filteredCommands.length} / ${commands.length} 条 · ${customizedCount} 条已自定义`,
+                  `Showing ${filteredCommands.length} of ${commands.length} · ${customizedCount} customized`,
+                )
+              }}
+            </span>
+          </div>
         </header>
 
         <div
