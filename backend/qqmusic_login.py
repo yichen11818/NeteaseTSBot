@@ -48,17 +48,20 @@ class QQMusicLogin:
             res = await self.managed_session.refresh_now()
             return {
                 "success": bool(res.get("ok")),
+                "ok": bool(res.get("ok")),
                 "message": str(res.get("message") or ""),
                 "result": res.get("result"),
                 "session": res.get("session"),
             }
         result = await self.client.refresh_login()
+        payload = {
+            **result,
+            "ok": bool(result.get("success")),
+            "result": "validated" if result.get("success") else "not_valid",
+        }
         if self.managed_session is not None:
-            result = {
-                **result,
-                "session": self.managed_session.status_payload(uin=self.client.get_uin()),
-            }
-        return result
+            payload["session"] = self.managed_session.status_payload(uin=self.client.get_uin())
+        return payload
 
 
 def create_qqmusic_login_router(

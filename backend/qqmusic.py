@@ -751,7 +751,7 @@ class QQMusicClient:
                 if code == 67:
                     return {"status": "scanning", "message": "二维码认证中，请在手机上确认"}
                 if code == 68:
-                    return {"status": "expired", "message": "二维码已失效"}
+                    return {"status": "expired", "message": "用户已拒绝登录，请重新获取二维码"}
 
                 message = data[4] if len(data) > 4 and data[4] else f"状态码: {code}"
                 return {"status": "waiting", "message": message}
@@ -772,19 +772,54 @@ class QQMusicClient:
             raise Exception(f"授权失败: {str(e)}")
 
     async def refresh_login(self) -> dict[str, Any]:
-        """刷新登录状态"""
+        """校验当前登录态是否仍然有效（只做校验，不签发新的 musickey）。"""
         if not self._cookie:
             return {"success": False, "message": "未设置 Cookie"}
-        
+
         try:
-            # 尝试获取用户信息来验证登录状态
-            user_info = await self.get_user_info()
-            if user_info and user_info.get("code") == 0:
+            # musicu.fcg 的外层 code 恒为 0，真正的登录结果在 req_0.code。
+            # 必须调登录态接口（GetLoginUserInfo），普通资料查询在未登录时也可能返回外层 0。
+            payload = await self.get_login_user_info()
+            code = self._req_code(payload)
+            if code == 0:
                 return {"success": True, "message": "登录状态有效"}
-            else:
+            if code in (1000, 104400, 104401):
                 return {"success": False, "message": "登录状态已失效"}
+            return {"success": False, "message": f"登录状态校验失败 (code={code})"}
         except Exception as e:
-            return {"success": False, "message": f"刷新登录失败: {str(e)}"}
+            logger.debug("QQ Music login state check failed; error_type=%s", type(e).__name__)
+            return {"success": False, "message": f"刷新登录失败: {type(e).__name__}"}
+
+    @staticmethod
+    def _req_code(payload: Any) -> int:
+        """读取 musicu.fcg 的业务结果码（优先 req_0.code）。"""
+        if not isinstance(payload, dict):
+            return -1
+        req0 = payload.get("req_0")
+        raw = req0.get("code") if isinstance(req0, dict) and "code" in req0 else payload.get("code")
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return -1
+
+    async def get_login_user_info(self) -> dict[str, Any]:
+        """调用登录态专用接口；未登录时 req_0.code 为 1000 一类错误码。"""
+        if not self._cookie:
+            raise Exception("未设置 Cookie，请先登录")
+        url = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        comm: dict[str, Any] = {"ct": 24, "cv": 0}
+        if self._uin:
+            comm["uin"] = self._uin
+        comm.update(self._membership_comm_fields())
+        body = {
+            "comm": comm,
+            "req_0": {
+                "module": "music.UserInfo.userInfoServer",
+                "method": "GetLoginUserInfo",
+                "param": {},
+            },
+        }
+        return await self._post(url, json.dumps(body))
 
     async def get_user_info(self) -> dict[str, Any]:
         """获取用户信息"""

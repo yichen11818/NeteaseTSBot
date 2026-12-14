@@ -45,6 +45,19 @@ def _positive_int(value: Any) -> int:
     return 0
 
 
+def _opt_int(value: Any) -> int | None:
+    """Parse an optional integer from the upstream JSON (numbers or numeric strings)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lstrip("-").isdigit():
+            return int(text)
+    return None
+
+
 def _hash33(value: str, seed: int = 5381) -> int:
     h = seed
     for ch in value:
@@ -107,7 +120,11 @@ def parse_qq_credential(value: Any, previous: QQCredential | None = None) -> QQC
         openid=_clean_token(value.get("openid") or (same_account.openid if same_account else "")),
         access_token=_clean_token(value.get("access_token") or (same_account.access_token if same_account else "")),
         refresh_token=_clean_token(value.get("refresh_token") or (same_account.refresh_token if same_account else "")),
-        refresh_key=_clean_token(value.get("refresh_key") or ""),
+        # A renewal response may omit refresh_key when it is not rotated. Keep the
+        # material of the same account instead of silently losing the ability to renew.
+        refresh_key=_clean_token(value.get("refresh_key")) or (
+            same_account.refresh_key if same_account else ""
+        ),
         expired_at=_positive_int(value.get("expired_at")) or (same_account.expired_at if same_account else 0),
         musickey_create_time=(
             _positive_int(value.get("musickeyCreateTime", value.get("musickey_create_time")))
@@ -145,22 +162,28 @@ class QQOAuthRefreshClient:
         credential: QQCredential | None = None,
     ) -> tuple[int, Any, dict[str, str]]:
         g_tk = str(_hash33(credential.musickey if credential else "", 5381))
+        comm: dict[str, Any] = {
+            "ct": "24",
+            "cv": "4747474",
+            "platform": "yqq.json",
+            "chid": "0",
+            "uin": str(credential.musicid if credential else 0),
+            "g_tk": g_tk,
+            "g_tk_new_20200303": g_tk,
+            "format": "json",
+            "inCharset": "utf-8",
+            "outCharset": "utf-8",
+            "notice": "0",
+            "need_new_code": "1",
+            "tmeLoginType": "2",
+        }
+        if credential is not None:
+            # Real clients send the current login state in comm as well; keep the
+            # renewal request consistent with the credential it is trying to renew.
+            comm["authst"] = credential.musickey
+            comm["qq"] = str(credential.musicid)
         payload = {
-            "comm": {
-                "ct": "24",
-                "cv": "4747474",
-                "platform": "yqq.json",
-                "chid": "0",
-                "uin": str(credential.musicid if credential else 0),
-                "g_tk": g_tk,
-                "g_tk_new_20200303": g_tk,
-                "format": "json",
-                "inCharset": "utf-8",
-                "outCharset": "utf-8",
-                "notice": "0",
-                "need_new_code": "1",
-                "tmeLoginType": "2",
-            },
+            "comm": comm,
             "req_0": {
                 "module": module,
                 "method": method,
@@ -175,14 +198,22 @@ class QQOAuthRefreshClient:
             )
             if res.status_code == 429:
                 return 429, None, {}
-            body = res.json() if res.content else {}
+            try:
+                body = res.json() if res.content else {}
+            except ValueError:
+                return -1, None, {}
             if not isinstance(body, dict):
                 return -1, None, {}
             req0 = body.get("req_0") if isinstance(body.get("req_0"), dict) else {}
-            code = req0.get("code") if body.get("code") == 0 else body.get("code")
-            try:
-                code_int = int(code)
-            except (TypeError, ValueError):
+            outer_code = _opt_int(body.get("code"))
+            inner_code = _opt_int(req0.get("code")) if req0 else None
+            if inner_code is not None and (inner_code != 0 or outer_code in (None, 0)):
+                code_int = inner_code
+            elif outer_code is not None:
+                code_int = outer_code
+            elif inner_code is not None:
+                code_int = inner_code
+            else:
                 code_int = -1
             return code_int, req0.get("data"), _extract_set_cookies(res.headers)
 
@@ -191,7 +222,7 @@ class QQOAuthRefreshClient:
         qs = parse_qs(parsed.query)
         uin = (qs.get("uin") or [""])[0].strip()
         sigx = (qs.get("ptsigx") or [""])[0].strip()
-        if not uin.isdigit() or not sigx:
+        if not re.fullmatch(r"o?\d+", uin) or not sigx:
             return None
 
         async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
@@ -258,7 +289,7 @@ class QQOAuthRefreshClient:
         if code_int != 0:
             return None
         return parse_qq_credential(data) or parse_qq_credential({
-            "musicid": resp_cookies.get("qqmusic_uin") or uin,
+            "musicid": resp_cookies.get("qqmusic_uin") or uin.lstrip("o"),
             "musickey": resp_cookies.get("qqmusic_key") or resp_cookies.get("qm_keyst") or "",
         })
 
@@ -290,7 +321,8 @@ class QQOAuthRefreshClient:
             return "reauth_required", None
         if code == 0:
             refreshed = parse_qq_credential(data, credential)
-            if refreshed is not None:
+            # Never silently adopt a credential issued for another account.
+            if refreshed is not None and refreshed.musicid == credential.musicid:
                 return "refreshed", refreshed
         return "upstream_error", None
 
@@ -332,11 +364,25 @@ class QQManagedSession:
             self._authorized_at = self._safe_ts(record.get("authorized_at"))
             self._last_refresh_at = self._safe_ts(record.get("last_refresh_at"))
             self._last_error = str(record.get("last_error") or "")
+            # Keep backoff across restarts so a rate-limited account does not get
+            # hammered again immediately after every service restart.
+            self._failures = max(0, _opt_int(record.get("failures")) or 0)
         elif fallback_cookie:
             self._cookie = fallback_cookie.strip()
             self._credential = None
             self._reauth_required = False
+            self._authorized_at = None
+            self._last_refresh_at = None
             self._last_error = ""
+            self._failures = 0
+        else:
+            self._cookie = ""
+            self._credential = None
+            self._reauth_required = False
+            self._authorized_at = None
+            self._last_refresh_at = None
+            self._last_error = ""
+            self._failures = 0
         self._recompute_next_refresh()
 
     @staticmethod
@@ -354,10 +400,14 @@ class QQManagedSession:
             "authorized_at": self._authorized_at,
             "last_refresh_at": self._last_refresh_at,
             "last_error": self._last_error,
+            "failures": self._failures,
         }
 
     def set_auto_renew_enabled(self, enabled: bool) -> None:
-        self._auto_renew_enabled = bool(enabled)
+        enabled = bool(enabled)
+        if enabled == self._auto_renew_enabled:
+            return
+        self._auto_renew_enabled = enabled
         self._recompute_next_refresh()
         self._reschedule_task()
 
@@ -409,6 +459,7 @@ class QQManagedSession:
         else:
             renewal_status = "scheduled"
 
+        expiry_ts = self._credential.expiry_timestamp() if self._credential else None
         return {
             "renewal_status": renewal_status,
             "auto_renew_enabled": self._auto_renew_enabled,
@@ -417,6 +468,8 @@ class QQManagedSession:
             "authorized_at": _iso_from_ts(self._authorized_at),
             "last_refresh_at": _iso_from_ts(self._last_refresh_at),
             "next_refresh_at": _iso_from_ts(self._next_refresh_at),
+            "expires_at": _iso_from_ts(expiry_ts),
+            "expired": bool(expiry_ts is not None and self._now() >= expiry_ts),
             "failures": self._failures,
             "last_error": self._last_error,
         }
@@ -493,14 +546,25 @@ class QQManagedSession:
 
     async def refresh_now(self) -> dict[str, Any]:
         async with self._lock:
-            if not self._credential or not self._credential.has_renewal_material():
+            credential = self._credential
+            if not credential or not credential.has_renewal_material():
                 return {
                     "ok": False,
                     "result": "cookie_only",
                     "message": "当前为手动 Cookie 模式，无自动续期凭据；请重新扫码以启用自动续期",
                     "session": self.status_payload(),
                 }
-            status, next_cred = await self._client.refresh(self._credential)
+            status, next_cred = await self._client.refresh(credential)
+            if self._credential is not credential:
+                # An administrator replaced/cleared the session while the upstream
+                # call was in flight. Discard this stale result instead of reviving
+                # the old account's cookie over the newer one.
+                return {
+                    "ok": False,
+                    "result": "superseded",
+                    "message": "续期期间登录态已变更，本次续期结果已丢弃",
+                    "session": self.status_payload(),
+                }
             now = self._now()
             if status == "refreshed" and next_cred is not None:
                 self._credential = next_cred

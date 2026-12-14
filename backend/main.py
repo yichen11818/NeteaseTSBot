@@ -210,10 +210,18 @@ _ts_search_results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 def _persist_qq_managed_session_state(state: dict[str, Any]) -> None:
     session = new_session()
     try:
-        _set_secret(session, "qqmusic_managed_session", json.dumps(state, ensure_ascii=False))
         cookie = str(state.get("cookie") or "").strip()
+        credential = state.get("credential")
+        if cookie or credential:
+            _set_secret(session, "qqmusic_managed_session", json.dumps(state, ensure_ascii=False))
+        else:
+            _delete_secret(session, "qqmusic_managed_session")
         if cookie:
             _set_secret(session, "qqmusic_cookie", cookie)
+        else:
+            # Clearing/expiring the managed session must not leave the previous
+            # cookie secret behind, or the next startup would silently revive it.
+            _delete_secret(session, "qqmusic_cookie")
     finally:
         session.close()
 
@@ -261,7 +269,9 @@ def _load_persisted_provider_sessions() -> None:
             except (TypeError, ValueError, json.JSONDecodeError):
                 parsed_managed = None
         qq_managed_session.load_state(parsed_managed, fallback_cookie=fallback_qq)
-        active_qq_cookie = qq_managed_session.export_state().get("cookie") or fallback_qq
+        # When a managed record exists it is authoritative, even when its cookie is
+        # empty (cleared/expired); only legacy installs without a record fall back.
+        active_qq_cookie = qq_managed_session.export_state().get("cookie") or ""
         if active_qq_cookie:
             qqmusic.set_cookie(str(active_qq_cookie))
 
@@ -9389,9 +9399,11 @@ async def admin_qqmusic_qr_confirm(
             logger.info("QQ Music QR login cookie saved (cookie-only fallback)")
         else:
             logger.warning("QQ Music QR confirmation returned no cookie")
+    ok = bool(c)
     return {
-        "ok": True,
-        "admin_cookie_set": bool(c),
+        "ok": ok,
+        "admin_cookie_set": ok,
+        "message": "" if ok else "扫码确认后未能换取登录凭据，请重试",
         "uin": qqmusic.get_uin(),
         "session": qq_managed_session.status_payload(uin=qqmusic.get_uin()),
         "raw": raw_res,
