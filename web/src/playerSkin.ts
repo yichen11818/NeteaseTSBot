@@ -8,6 +8,7 @@ import {
   type AmbientFieldParams,
 } from './utils/ambientCanvas'
 import { AMBIENT_PRESETS } from './utils/ambientPresets'
+import { hostStorageKey } from './hostRuntime'
 
 export type PlayerSkinId = 'classic' | 'flow' | 'sky' | 'aurora' | 'mesh'
 export type PlayerLayoutId = 'split' | 'stage' | 'amll' | 'vinyl' | 'deck'
@@ -153,13 +154,13 @@ export const PLAYER_LAYOUTS: PlayerLayoutOption[] = [
   { id: 'deck', name: 'Hi-Fi 磁带', shortName: '磁带', summary: '透明磁带随进度精确卷带与双声道 LED VU 电平表。', badge: 'Hi-Fi' },
 ]
 
-const SKIN_STORAGE_KEY = 'tsbot-player-skin'
+const SKIN_STORAGE_KEY = hostStorageKey('tsbot-player-skin')
 const SKIN_CHANGE_EVENT = 'tsbot:player-skin-changed'
-const LAYOUT_STORAGE_KEY = 'tsbot-player-layout'
+const LAYOUT_STORAGE_KEY = hostStorageKey('tsbot-player-layout')
 const LAYOUT_CHANGE_EVENT = 'tsbot:player-layout-changed'
-const OVERRIDE_STORAGE_KEY = 'tsbot-player-skin-overrides-v2'
+const OVERRIDE_STORAGE_KEY = hostStorageKey('tsbot-player-skin-overrides-v2')
 const OVERRIDE_CHANGE_EVENT = 'tsbot:player-skin-override-changed'
-const COVER_SYNC_STORAGE_KEY = 'tsbot-player-cover-sync'
+const COVER_SYNC_STORAGE_KEY = hostStorageKey('tsbot-player-cover-sync')
 const COVER_SYNC_CHANGE_EVENT = 'tsbot:player-cover-sync-changed'
 
 const SKIN_IDS = new Set<PlayerSkinId>(PLAYER_SKINS.map((skin) => skin.id))

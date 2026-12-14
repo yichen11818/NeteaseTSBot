@@ -1,6 +1,7 @@
 import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import { apiUrl } from '../api'
 import { DEMO_MODE } from '../demoMode'
+import { hostSupportsRealtimeEvents } from '../hostRuntime'
 
 export type RealtimeEventType = 'status' | 'queue' | 'fx' | 'features' | 'hello'
 
@@ -36,7 +37,7 @@ let serverListenerAttached = false
 let stopped = true
 
 function canUseEventSource(): boolean {
-  if (DEMO_MODE) return false
+  if (DEMO_MODE || !hostSupportsRealtimeEvents()) return false
   if (typeof window === 'undefined') return false
   if (typeof EventSource === 'undefined') return false
   return true

@@ -18,9 +18,10 @@ import { useNeteaseLikes } from '../composables/useNeteaseLikes'
 import LikesSortSelector from '../components/LikesSortSelector.vue'
 import { isNearLikesBottom, useLikesDisplay, type LikesSortMode } from '../composables/useLikesDisplay'
 import { useI18n } from '../i18n'
+import { serverStorageKey } from '../servers'
 
 const { bi } = useI18n()
-const SORT_STORAGE_KEY = 'tsbot:likes:sort'
+const SORT_STORAGE_KEY = serverStorageKey('tsbot:likes:sort')
 
 type SortMode = LikesSortMode
 

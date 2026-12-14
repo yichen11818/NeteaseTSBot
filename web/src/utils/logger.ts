@@ -1,6 +1,9 @@
 /**
  * 前端统一日志工具
  */
+import { hostStorageKey } from '../hostRuntime'
+
+const LOG_LEVEL_STORAGE_KEY = hostStorageKey('tsbot_log_level')
 
 export enum LogLevel {
   DEBUG = 0,
@@ -17,7 +20,7 @@ class TSBotLogger {
     this.component = component;
     
     // 从环境变量或本地存储获取日志级别
-    const envLevel = import.meta.env.VITE_LOG_LEVEL || localStorage.getItem('tsbot_log_level');
+    const envLevel = import.meta.env.VITE_LOG_LEVEL || localStorage.getItem(LOG_LEVEL_STORAGE_KEY);
     if (envLevel) {
       this.level = this.parseLogLevel(envLevel);
     }
@@ -77,7 +80,7 @@ class TSBotLogger {
 
   setLevel(level: LogLevel): void {
     this.level = level;
-    localStorage.setItem('tsbot_log_level', LogLevel[level]);
+    localStorage.setItem(LOG_LEVEL_STORAGE_KEY, LogLevel[level]);
   }
 
   setLevelName(level: string): void {

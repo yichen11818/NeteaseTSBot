@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { zhCN, type MessageKey } from './zh-CN'
 import { zhTW } from './zh-TW'
 import { enUS } from './en-US'
+import { getHostPreferredLanguage, hostStorageKey, onHostLanguageChange } from '../hostRuntime'
 import { jaJP } from './ja-JP'
 import { koKR } from './ko-KR'
 import { deDE } from './de-DE'
@@ -39,7 +40,7 @@ export const LOCALE_OPTIONS: readonly LocaleOption[] = [
   { id: 'ru-RU', label: 'Русский', shortLabel: 'RU', htmlLang: 'ru' },
 ] as const
 
-const STORAGE_KEY = 'tsbot-locale'
+const STORAGE_KEY = hostStorageKey('tsbot-locale')
 
 export const DICTIONARIES: Record<LocaleId, Record<MessageKey, string>> = {
   'zh-CN': zhCN,
@@ -102,6 +103,8 @@ export function detectInitialLocale(
   }
   const saved = normalizeLocale(stored)
   if (saved) return saved
+  const hostLocale = normalizeLocale(getHostPreferredLanguage())
+  if (hostLocale) return hostLocale
   const nav = normalizeLocale(browserLang)
   if (nav) return nav
   return 'en-US'
@@ -150,6 +153,15 @@ export function initI18n(): LocaleId {
   } catch {
     // ignore
   }
+  onHostLanguageChange((lang) => {
+    if (!normalizeLocale(safeGetStorage(STORAGE_KEY))) {
+      const next = normalizeLocale(lang)
+      if (next) {
+        locale.value = next
+        syncDocumentLang(next)
+      }
+    }
+  })
   return detected
 }
 

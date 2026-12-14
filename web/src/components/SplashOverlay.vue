@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { hostStorageKey } from '../hostRuntime'
 
 const props = withDefaults(
   defineProps<{
@@ -14,7 +15,7 @@ const props = withDefaults(
   },
 )
 
-const STORAGE_KEY = 'tsbot-splash-shown'
+const STORAGE_KEY = hostStorageKey('tsbot-splash-shown')
 const visible = ref(false)
 const exiting = ref(false)
 let exitTimer: number | null = null

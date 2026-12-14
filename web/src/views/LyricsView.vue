@@ -14,6 +14,7 @@ import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
 import { useI18n } from '../i18n'
+import { hostStorageKey } from '../hostRuntime'
 import {
   applyCoverSync,
   applyPlayerLayout,
@@ -217,7 +218,7 @@ const syncedAt = ref<number>(Date.now())
 const displayTime = ref<number>(0)
 
 // Per-track lyric timing offset (-15.0s .. +15.0s, step 0.5s), persisted in localStorage.
-const LYRIC_OFFSET_STORAGE_KEY = 'tsbot-lyric-offsets'
+const LYRIC_OFFSET_STORAGE_KEY = hostStorageKey('tsbot-lyric-offsets')
 const LYRIC_OFFSET_MIN = -15
 const LYRIC_OFFSET_MAX = 15
 const LYRIC_OFFSET_STEP = 0.5

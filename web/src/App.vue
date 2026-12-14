@@ -15,6 +15,7 @@ import { useGlobalShortcuts } from './composables/useGlobalShortcuts'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
 import { DEMO_MODE } from './demoMode'
+import { useHostStatusBanner } from './hostRuntime'
 import { PROJECT_URL, INSTALL_URL } from './projectLinks'
 import { useI18n } from './i18n'
 import {
@@ -55,6 +56,7 @@ const route = useRoute()
 const router = useRouter()
 const isLyricsRoute = computed(() => route.name === 'lyrics' || route.path.startsWith('/lyrics'))
 const isAuthRoute = computed(() => Boolean(route.meta.authPage))
+const hostStatusBanner = useHostStatusBanner(bi)
 
 watch(
   () => route.fullPath,
@@ -333,7 +335,21 @@ function toggleSidebar() {
             </div>
           </header>
 
-          <div v-if="DEMO_MODE" role="note" class="demo-banner flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 md:px-6">
+          <div
+            v-if="hostStatusBanner"
+            role="status"
+            class="demo-banner flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 px-4 py-1.5 text-xs text-blue-900 md:px-6"
+          >
+            <span>{{ hostStatusBanner.text }}</span>
+            <RouterLink
+              v-if="hostStatusBanner.actionTo && hostStatusBanner.actionLabel"
+              :to="hostStatusBanner.actionTo"
+              class="font-semibold underline underline-offset-2"
+            >
+              {{ hostStatusBanner.actionLabel }}
+            </RouterLink>
+          </div>
+          <div v-else-if="DEMO_MODE" role="note" class="demo-banner flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 md:px-6">
             <span><strong>{{ t('demo.bannerTitle') }}</strong> · {{ t('demo.bannerBody') }}</span>
             <a :href="INSTALL_URL" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2">{{ t('demo.deployCta') }}</a>
           </div>

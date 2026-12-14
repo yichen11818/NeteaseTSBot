@@ -1,9 +1,10 @@
 import { serverStorageKey } from '../servers'
+import { hostDatabaseName } from '../hostRuntime'
 
 export const LEGACY_LIKES_CACHE_KEY = 'tsbot_likes_cache'
 export const LIKES_CACHE_DURATION_MS = 150 * 60 * 1000
 
-const DB_NAME = 'tsbot_likes_cache_db'
+const DB_NAME = hostDatabaseName('tsbot_likes_cache_db')
 const DB_VERSION = 1
 const STORE_NAME = 'likes'
 const CACHE_VERSION = 3

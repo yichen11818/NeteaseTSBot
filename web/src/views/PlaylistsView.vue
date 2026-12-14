@@ -21,6 +21,7 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import { useI18n } from '../i18n'
+import { hostStorageKey } from '../hostRuntime'
 
 const { bi, isEn } = useI18n()
 const router = useRouter()
@@ -34,7 +35,7 @@ const highQualityPlaylists = ref<any[]>([])
 const recommendPlaylists = ref<any[]>([])
 
 const scrollEl = ref<HTMLElement | null>(null)
-const STATE_KEY = 'tsbot:state:/playlists'
+const STATE_KEY = hostStorageKey('tsbot:state:/playlists')
 
 const favoritePlaylistIds = ref<Set<number>>(new Set())
 

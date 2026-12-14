@@ -1,3 +1,5 @@
+import { getHostPreferredTheme, hostStorageKey, onHostThemeChange } from './hostRuntime'
+
 export type ThemeId =
   | 'light'
   | 'dark'
@@ -370,7 +372,7 @@ export const THEMES: ThemeOption[] = [
   },
 ]
 
-const THEME_STORAGE_KEY = 'tsbot-theme-mode'
+const THEME_STORAGE_KEY = hostStorageKey('tsbot-theme-mode')
 const THEME_CHANGE_EVENT = 'tsbot:theme-changed'
 
 const THEME_IDS = new Set<ThemeId>(THEMES.map((theme) => theme.id))
@@ -393,6 +395,8 @@ function readStoredTheme(): ThemeId | null {
 }
 
 function detectPreferredTheme(): ThemeId {
+  const hostTheme = getHostPreferredTheme()
+  if (hostTheme) return hostTheme
   if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
     return 'dark'
   }
@@ -410,7 +414,7 @@ export function getCurrentTheme(): ThemeId {
   return 'light'
 }
 
-export function applyTheme(mode: ThemeId): void {
+export function applyTheme(mode: ThemeId, persist = true): void {
   const option = themeOption(mode)
   const vars = option.vars
 
@@ -434,9 +438,11 @@ export function applyTheme(mode: ThemeId): void {
   document.body.style.setProperty('--t-accent-ink', vars.accentInk)
   document.documentElement.style.colorScheme = option.darkChrome ? 'dark' : 'light'
 
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, mode)
-  } catch {
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, mode)
+    } catch {
+    }
   }
   window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: mode }))
 }
@@ -448,7 +454,13 @@ export function onThemeChange(handler: (mode: ThemeId) => void): () => void {
 }
 
 export function initializeTheme(): ThemeId {
+  const hasStored = Boolean(readStoredTheme())
   const mode = getInitialTheme()
-  applyTheme(mode)
+  applyTheme(mode, hasStored)
+  onHostThemeChange((hostTheme) => {
+    if (!readStoredTheme()) {
+      applyTheme(hostTheme, false)
+    }
+  })
   return mode
 }
