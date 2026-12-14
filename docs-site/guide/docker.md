@@ -149,7 +149,7 @@ docker run -d --name tsbot --restart unless-stopped \
 需要从宿主机直连容器内 gRPC 时，可显式叠加仅绑定回环地址的调试文件：
 
 ```bash
-docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml up -d
+docker compose -f docker-compose.prebuilt.yml -f deploy/compose/docker-compose.voice-debug.yml up -d
 ```
 
-结束调试后请去掉 `-f docker-compose.voice-debug.yml` 重新执行 `up -d`。**切勿把未认证的 `50051` gRPC 端口发布到公网。**
+结束调试后请去掉 `-f deploy/compose/docker-compose.voice-debug.yml` 重新执行 `up -d`。**切勿把未认证的 `50051` gRPC 端口发布到公网。**

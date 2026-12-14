@@ -1358,7 +1358,7 @@ class SecondPassHardeningAndBugfixesTests(unittest.IsolatedAsyncioTestCase):
 
 class DeploymentAndWorkflowFilesTests(unittest.TestCase):
     def test_deploy_configs_and_notify_workflow(self) -> None:
-        dockerfile = (ROOT / "Dockerfile.backend").read_text(encoding="utf-8")
+        dockerfile = (ROOT / "docker" / "Dockerfile.backend").read_text(encoding="utf-8")
         self.assertIn("ffmpeg", dockerfile)
 
         nginx_web = (ROOT / "docker" / "nginx-web.conf").read_text(encoding="utf-8")

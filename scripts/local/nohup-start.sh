@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 
 mkdir -p logs
@@ -43,13 +44,13 @@ start_one() {
   echo $! >"$ROOT_DIR/logs/${name}.pid"
 }
 
-start_one "voice" 50051 "$ROOT_DIR/logs/voice.log" "env HOME=/home/${SUDO_USER:-$USER} bash ./run-voicemake.sh"
+start_one "voice" 50051 "$ROOT_DIR/logs/voice.log" "env HOME=/home/${SUDO_USER:-$USER} bash '$SCRIPT_DIR/run-voicemake.sh'"
 
 BACKEND_PORT="${TSBOT_PORT:-8009}"
-start_one "backend" "$BACKEND_PORT" "$ROOT_DIR/logs/backend.log" "./run-backend.sh"
+start_one "backend" "$BACKEND_PORT" "$ROOT_DIR/logs/backend.log" "'$SCRIPT_DIR/run-backend.sh'"
 
 WEB_PORT="${TSBOT_WEB_PORT:-8080}"
-start_one "web" "$WEB_PORT" "$ROOT_DIR/logs/web.log" "./run-web.sh"
+start_one "web" "$WEB_PORT" "$ROOT_DIR/logs/web.log" "'$SCRIPT_DIR/run-web.sh'"
 
 echo ""
-"$ROOT_DIR/nohup-status.sh" || true
+"$SCRIPT_DIR/nohup-status.sh" || true

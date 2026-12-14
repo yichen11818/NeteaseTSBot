@@ -15,7 +15,7 @@ services:
     image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-discord-voice:${TSBOT_IMAGE_TAG:-latest}
     build:
       context: .
-      dockerfile: Dockerfile.discord-voice
+      dockerfile: docker/Dockerfile.discord-voice
     restart: unless-stopped
     env_file:
       - tsbot.env

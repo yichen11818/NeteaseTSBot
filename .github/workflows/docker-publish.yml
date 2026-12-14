@@ -10,28 +10,18 @@ name: Docker Publish
     paths:
       - '.github/workflows/docker-publish.yml'
       - '.dockerignore'
-      - 'Dockerfile.backend'
-      - 'Dockerfile.voice-service'
-      - 'Dockerfile.discord-voice'
-      - 'Dockerfile.web'
       - 'docker-compose.yml'
       - 'docker-compose.prebuilt.yml'
       - 'docker-compose.discord.yml'
       - 'docker-compose.aio.yml'
       - 'docker/**'
+      - 'deploy/compose/**'
       - 'README.md'
       - 'README.en.md'
       - 'HOWTOSTART.md'
       - 'LICENSE'
       - 'Makefile'
       - 'tsbot.env.example'
-      - 'run-backend.sh'
-      - 'run-web.sh'
-      - 'run-web.ps1'
-      - 'run-voicemake.sh'
-      - 'nohup-start.sh'
-      - 'nohup-stop.sh'
-      - 'nohup-status.sh'
       - 'backend/**'
       - 'web/**'
       - 'voice-service/**'
@@ -45,28 +35,18 @@ name: Docker Publish
     paths:
       - '.github/workflows/docker-publish.yml'
       - '.dockerignore'
-      - 'Dockerfile.backend'
-      - 'Dockerfile.voice-service'
-      - 'Dockerfile.discord-voice'
-      - 'Dockerfile.web'
       - 'docker-compose.yml'
       - 'docker-compose.prebuilt.yml'
       - 'docker-compose.discord.yml'
       - 'docker-compose.aio.yml'
       - 'docker/**'
+      - 'deploy/compose/**'
       - 'README.md'
       - 'README.en.md'
       - 'HOWTOSTART.md'
       - 'LICENSE'
       - 'Makefile'
       - 'tsbot.env.example'
-      - 'run-backend.sh'
-      - 'run-web.sh'
-      - 'run-web.ps1'
-      - 'run-voicemake.sh'
-      - 'nohup-start.sh'
-      - 'nohup-stop.sh'
-      - 'nohup-status.sh'
       - 'backend/**'
       - 'web/**'
       - 'voice-service/**'
@@ -95,13 +75,13 @@ jobs:
       matrix:
         include:
           - service: backend
-            dockerfile: Dockerfile.backend
+            dockerfile: docker/Dockerfile.backend
           - service: web
-            dockerfile: Dockerfile.web
+            dockerfile: docker/Dockerfile.web
           - service: voice-service
-            dockerfile: Dockerfile.voice-service
+            dockerfile: docker/Dockerfile.voice-service
           - service: discord-voice
-            dockerfile: Dockerfile.discord-voice
+            dockerfile: docker/Dockerfile.discord-voice
           - service: aio
             dockerfile: docker/Dockerfile.aio
 
@@ -130,49 +110,49 @@ jobs:
       matrix:
         include:
           - service: backend
-            dockerfile: Dockerfile.backend
+            dockerfile: docker/Dockerfile.backend
             image_suffix: backend
             platform: linux/amd64
             arch: amd64
             runner: ubuntu-latest
           - service: backend
-            dockerfile: Dockerfile.backend
+            dockerfile: docker/Dockerfile.backend
             image_suffix: backend
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
           - service: web
-            dockerfile: Dockerfile.web
+            dockerfile: docker/Dockerfile.web
             image_suffix: web
             platform: linux/amd64
             arch: amd64
             runner: ubuntu-latest
           - service: web
-            dockerfile: Dockerfile.web
+            dockerfile: docker/Dockerfile.web
             image_suffix: web
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
           - service: voice-service
-            dockerfile: Dockerfile.voice-service
+            dockerfile: docker/Dockerfile.voice-service
             image_suffix: voice-service
             platform: linux/amd64
             arch: amd64
             runner: ubuntu-latest
           - service: voice-service
-            dockerfile: Dockerfile.voice-service
+            dockerfile: docker/Dockerfile.voice-service
             image_suffix: voice-service
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
           - service: discord-voice
-            dockerfile: Dockerfile.discord-voice
+            dockerfile: docker/Dockerfile.discord-voice
             image_suffix: discord-voice
             platform: linux/amd64
             arch: amd64
             runner: ubuntu-latest
           - service: discord-voice
-            dockerfile: Dockerfile.discord-voice
+            dockerfile: docker/Dockerfile.discord-voice
             image_suffix: discord-voice
             platform: linux/arm64
             arch: arm64

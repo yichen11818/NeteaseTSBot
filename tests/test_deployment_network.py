@@ -6,7 +6,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_COMPOSE_FILES = (
-    "docker-compose.yml", "docker-compose.prebuilt.yml", "docker-compose.portable.yml",
+    "docker-compose.yml", "docker-compose.prebuilt.yml", "deploy/compose/docker-compose.portable.yml",
 )
 
 
@@ -21,5 +21,5 @@ class DeploymentNetworkTests(unittest.TestCase):
                     services["backend"]["environment"]["TSBOT_VOICE_GRPC_ADDR"])
 
     def test_opt_in_debugging_only_binds_loopback(self):
-        config = yaml.safe_load((ROOT / "docker-compose.voice-debug.yml").read_text(encoding="utf-8"))
+        config = yaml.safe_load((ROOT / "deploy" / "compose" / "docker-compose.voice-debug.yml").read_text(encoding="utf-8"))
         self.assertEqual(["127.0.0.1:50051:50051"], config["services"]["voice-service"]["ports"])

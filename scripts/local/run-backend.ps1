@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = $PSScriptRoot
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'scripts/Import-TsbotEnv.ps1')
 
 $python = Join-Path $repoRoot 'backend/.venv/Scripts/python.exe'

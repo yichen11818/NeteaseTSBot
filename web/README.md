@@ -59,7 +59,7 @@ A modern Vue.js frontend for the TSBot music player with comprehensive music man
 
 5. **Repository production helper**:
    ```bash
-   ../run-web.sh
+   ../scripts/local/run-web.sh
    ```
 
 ## Project Structure

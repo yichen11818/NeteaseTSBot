@@ -2,6 +2,9 @@
 # setup.sh - 新机器一键检测环境、补全依赖并准备运行 NetEaseTSBot
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -117,11 +120,11 @@ log "=== Setup complete ==="
 log "Next steps:"
 log "  1) Edit $ENV_FILE with your TeamSpeak settings and music source config"
 log "  2) Start services:"
-log "     ./run-voicemake.sh   # (in one terminal)"
-log "     ./run-backend.sh     # (in another terminal)"
-log "     ./run-web.sh         # (in another terminal)"
-log "  Or use nohup scripts:"
-log "     ./nohup-start.sh"
-log "     ./nohup-status.sh"
-log "     ./nohup-stop.sh"
+log "     ./scripts/local/run-voicemake.sh   # (in one terminal)"
+log "     ./scripts/local/run-backend.sh     # (in another terminal)"
+log "     ./scripts/local/run-web.sh         # (in another terminal)"
+log "  Or use nohup scripts (or make start / make status / make stop):"
+log "     ./scripts/local/nohup-start.sh"
+log "     ./scripts/local/nohup-status.sh"
+log "     ./scripts/local/nohup-stop.sh"
 log "Happy botting!"

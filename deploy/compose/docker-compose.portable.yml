@@ -3,17 +3,17 @@ services:
     image: tsbot-portable-voice-service:20260413-amd64
     pull_policy: never
     env_file:
-      - tsbot.env
+      - ../../tsbot.env
     volumes:
-      - ./logs:/app/logs
-      - ./data:/app/data
+      - ../../logs:/app/logs
+      - ../../data:/app/data
       - voicetmp:/app/tmp
 
   backend:
     image: tsbot-portable-backend:20260413-amd64
     pull_policy: never
     env_file:
-      - tsbot.env
+      - ../../tsbot.env
     environment:
       TSBOT_HOST: 0.0.0.0
       TSBOT_PORT: 8009
@@ -24,8 +24,8 @@ services:
     ports:
       - "8009:8009"
     volumes:
-      - ./logs:/app/logs
-      - ./data:/app/data
+      - ../../logs:/app/logs
+      - ../../data:/app/data
       - voicetmp:/app/tmp
 
   web:

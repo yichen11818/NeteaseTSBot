@@ -11,11 +11,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class InstallScriptsAndNcmApiTests(unittest.TestCase):
     def test_shell_scripts_have_lf_line_endings_and_bash_shebang(self):
-        for rel in ("scripts/install.sh", "scripts/update.sh"):
+        for rel in (
+            "scripts/install.sh",
+            "scripts/update.sh",
+            "scripts/local/setup.sh",
+            "scripts/local/run-backend.sh",
+            "scripts/local/run-web.sh",
+            "scripts/local/run-voicemake.sh",
+            "scripts/local/nohup-start.sh",
+            "scripts/local/nohup-stop.sh",
+            "scripts/local/nohup-status.sh",
+        ):
             with self.subTest(script=rel):
                 raw = (ROOT / rel).read_bytes()
                 self.assertNotIn(b"\r\n", raw, f"{rel} must use LF line endings for Linux/macOS")
                 self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"))
+
+    def test_repo_root_stays_clean_of_loose_scripts_and_dockerfiles(self):
+        for forbidden in (
+            "setup.sh",
+            "run-backend.sh",
+            "run-web.sh",
+            "run-voicemake.sh",
+            "nohup-start.sh",
+            "Dockerfile.backend",
+            "Dockerfile.web",
+            "Dockerfile.voice-service",
+            "Dockerfile.discord-voice",
+            "LOGGING.md",
+        ):
+            self.assertFalse((ROOT / forbidden).exists(), f"{forbidden} should live in its organized subdirectory")
 
     def test_install_scripts_support_both_registries_and_netease_wiring(self):
         sh_text = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")

@@ -1,6 +1,18 @@
-.PHONY: all backend backend-setup web web-build voice voice-build voice-run voice-gdb voice-test-server
+.PHONY: all setup start stop status backend backend-setup web web-build voice voice-build voice-run voice-gdb voice-test-server
 
 all: backend-setup web-build voice-build
+
+setup:
+	./scripts/local/setup.sh
+
+start:
+	./scripts/local/nohup-start.sh
+
+stop:
+	./scripts/local/nohup-stop.sh
+
+status:
+	./scripts/local/nohup-status.sh
 
 backend:
 	backend/.venv/bin/uvicorn backend.main:app --reload --host 127.0.0.1 --port 8009

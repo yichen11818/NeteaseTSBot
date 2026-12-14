@@ -371,7 +371,7 @@ TSBot decouples **voice streaming** (`voice-service` over gRPC) from **music ada
 | Document | Topic |
 | --- | --- |
 | [HOWTOSTART.md](HOWTOSTART.md) | Full operations & deployment guide (source, Docker, multi-server, debugging) |
-| [LOGGING.md](LOGGING.md) | Unified logging & `log-viewer.sh` / `unified-logger.sh` |
+| [docs/LOGGING.md](docs/LOGGING.md) | Unified logging & `log-viewer.sh` / `unified-logger.sh` |
 | [docs/API.md](docs/API.md) | Backend & `/external/*` HTTP API reference |
 | [docs/DEMO.md](docs/DEMO.md) | Offline demo build & GitHub Pages deployment |
 | [docs/MUSIC_QUALITY.md](docs/MUSIC_QUALITY.md) | Quality tiers & fallback behavior across Netease, QQ, and Bilibili |
@@ -447,26 +447,26 @@ make all
 - **Foreground startup (production-style, 3 terminals)**:
 
   ```bash
-  ./run-voicemake.sh
-  ./run-backend.sh
-  ./run-web.sh
+  ./scripts/local/run-voicemake.sh
+  ./scripts/local/run-backend.sh
+  ./scripts/local/run-web.sh
   ```
 
-  Reads root `tsbot.env` automatically; `run-web.sh` builds the bundle and runs `vite preview` on `TSBOT_WEB_PORT` (default `8080`).
+  Reads root `tsbot.env` automatically; `scripts/local/run-web.sh` builds the bundle and runs `vite preview` on `TSBOT_WEB_PORT` (default `8080`).
 
-- **One-command background startup (`nohup`, recommended for remote servers)**:
+- **One-command background startup (`nohup`, recommended for remote servers; or `make start` / `make status` / `make stop`)**:
 
   ```bash
-  chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
-  ./nohup-start.sh   # launches voice/backend/web and writes logs to logs/
-  ./nohup-status.sh  # inspect ports and log paths
-  ./nohup-stop.sh    # stop all processes
+  chmod +x ./scripts/local/*.sh
+  ./scripts/local/nohup-start.sh   # launches voice/backend/web and writes logs to logs/
+  ./scripts/local/nohup-status.sh  # inspect ports and log paths
+  ./scripts/local/nohup-stop.sh    # stop all processes
   ```
 
 - **Local development (reload / Vite dev server, 3 terminals)**:
 
   ```bash
-  ./run-voicemake.sh
+  ./scripts/local/run-voicemake.sh
   backend/.venv/bin/uvicorn backend.main:app --reload --reload-exclude "backend/_generated/*" --host 127.0.0.1 --port 8009
   npm --prefix web run dev
   ```
@@ -557,7 +557,7 @@ Image naming format (default Docker Hub namespace is `yumi118`; current GHCR own
 | `web` (Production / Docker) | `127.0.0.1:8080` | `TSBOT_WEB_PORT` |
 | `web` (Local Dev Server) | `127.0.0.1:5173` | `VITE_DEV_PORT` |
 
-Logs are written to `logs/backend.log`, `logs/voice.log`, and `logs/web.log` by default. See [LOGGING.md](LOGGING.md) (`scripts/log-viewer.sh` / `scripts/unified-logger.sh`).
+Logs are written to `logs/backend.log`, `logs/voice.log`, and `logs/web.log` by default. See [docs/LOGGING.md](docs/LOGGING.md) (`scripts/log-viewer.sh` / `scripts/unified-logger.sh`).
 
 ## External API Token
 
@@ -606,25 +606,29 @@ Manage platform authorizations centrally under **System settings → Music membe
 ├── backend/         # FastAPI backend
 ├── web/             # Vue 3 frontend
 ├── voice-service/   # Rust voice service (gRPC + TeamSpeak)
+├── discord_voice/   # Optional Discord voice driver (DAVE E2EE)
 ├── proto/           # gRPC proto definitions
-├── data/            # SQLite database and uploaded images (uploads/)
-├── logs/            # Runtime logs (created by startup scripts)
-├── docs/            # Documentation, release notes, and screenshots
+├── docker/          # All Dockerfiles, Nginx configs & AIO supervisor
+├── deploy/          # App stores (1Panel/CasaOS/NAS/Unraid), standalone ncm-api & aux Compose
+├── scripts/         # One-click installers, updater, multi-server & local/ dev scripts
+├── docs-site/       # Bilingual VitePress documentation site
+├── docs/            # API, logging, release notes, and screenshots
+├── tests/           # Backend & deployment regression tests
+├── docker-compose*.yml
 ├── HOWTOSTART.md
-├── LOGGING.md
 └── tsbot.env.example
 ```
 
 ## FAQ
 
 - **Is the Web port 5173 or 8080?**
-  `5173` is the local Vite dev server (`npm --prefix web run dev` / `VITE_DEV_PORT`); `8080` is the production foreground and Docker default (`run-web.sh` / `nohup-start.sh` / `TSBOT_WEB_PORT`).
+  `5173` is the local Vite dev server (`npm --prefix web run dev` / `VITE_DEV_PORT`); `8080` is the production foreground and Docker default (`scripts/local/run-web.sh` / `scripts/local/nohup-start.sh` / `TSBOT_WEB_PORT`).
 - **Frontend request errors or cannot reach backend?**
   Use the default `VITE_API_BASE=/api`, proxied by Vite dev/preview or Docker Nginx to `backend`. Otherwise set `VITE_API_BASE` or `TSBOT_WEB_API_PROXY_TARGET`.
 - **Vite host security error when accessing via domain?**
   Whitelist only required domains in `tsbot.env` via `TSBOT_WEB_ALLOWED_HOSTS="dev.example.com,.example.com"`.
 - **Backend cannot reach `voice-service`?**
-  Verify `TSBOT_VOICE_GRPC_ADDR` is `127.0.0.1:50051` and ensure `make voice-run` or `run-voicemake.sh` is running.
+  Verify `TSBOT_VOICE_GRPC_ADDR` is `127.0.0.1:50051` and ensure `make voice-run` or `scripts/local/run-voicemake.sh` is running.
 - **Is TS6 fully supported?**
   Primary client connections support TS6 via Web system settings (`TSBOT_TS3_*` env vars remain for initial migration only). Legacy `TSBOT_TS3_SERVERQUERY_*` remains an old ServerQuery fallback, not TS6 HTTP(S) Query.
 

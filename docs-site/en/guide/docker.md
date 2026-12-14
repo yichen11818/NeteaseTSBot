@@ -56,5 +56,5 @@ Or via single-service Compose: `TSBOT_ENABLE_NCM_API=true docker compose -f dock
 
 - `web`: `8080:8080` (Nginx + Web UI + `/api/*` reverse proxy)
 - `backend`: `8009:8009` (FastAPI backend & REST API)
-- `voice-service`: **internal only (`voice-service:50051`)** — gRPC has no application-layer authentication and is never published by default. For local host debugging only, overlay `-f docker-compose.voice-debug.yml` (loopback `127.0.0.1:50051` only).
+- `voice-service`: **internal only (`voice-service:50051`)** — gRPC has no application-layer authentication and is never published by default. For local host debugging only, overlay `-f deploy/compose/docker-compose.voice-debug.yml` (loopback `127.0.0.1:50051` only).
 - `ncm-api` (`--profile netease`): **internal only (`http://ncm-api:3000/`)** with proxy env vars cleared by default.

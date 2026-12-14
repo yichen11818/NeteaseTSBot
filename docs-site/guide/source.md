@@ -29,10 +29,10 @@ make all
 ### 生产后台启动（`nohup`）
 
 ```bash
-chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
-./nohup-start.sh    # 后台启动 voice / backend / web
-./nohup-status.sh   # 查看端口与日志路径
-./nohup-stop.sh     # 优雅停止并按端口清理
+chmod +x ./scripts/local/*.sh
+./scripts/local/nohup-start.sh    # 后台启动 voice / backend / web（也可执行 make start）
+./scripts/local/nohup-status.sh   # 查看端口与日志路径（make status）
+./scripts/local/nohup-stop.sh     # 优雅停止并按端口清理（make stop）
 ```
 
 ### 本地热重载开发（3 个终端）
@@ -40,7 +40,7 @@ chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
 ::: code-group
 
 ```bash [终端 1：Rust 语音服务]
-./run-voicemake.sh
+./scripts/local/run-voicemake.sh
 ```
 
 ```bash [终端 2：FastAPI 后端]
@@ -68,13 +68,13 @@ npm.cmd --prefix web install
 
 ```powershell
 # 窗口 1：后端
-.\run-backend.ps1
+.\scripts\local\run-backend.ps1
 
 # 窗口 2：前端（默认 8080）
-.\run-web.ps1
+.\scripts\local\run-web.ps1
 
 # 窗口 3：Rust 语音服务（需要 Rust、CMake、MinGW-w64 与 FFmpeg）
-.\run-voicemake.ps1
+.\scripts\local\run-voicemake.ps1
 ```
 
 ## 运行回归测试

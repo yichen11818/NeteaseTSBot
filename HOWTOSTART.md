@@ -98,37 +98,37 @@ make voice-build    # 构建语音服务
 #### 方法一：前台启动（生产方式）
 ```bash
 # 启动语音服务
-./run-voicemake.sh
+./scripts/local/run-voicemake.sh
 
 # 启动后端（新终端）
-./run-backend.sh
+./scripts/local/run-backend.sh
 
 # 启动前端生产预览（新终端）
-./run-web.sh
+./scripts/local/run-web.sh
 ```
 
-以上脚本会自动读取项目根目录下的 `tsbot.env`。其中 `run-web.sh` 会先构建前端产物，再以 preview 方式监听 `TSBOT_WEB_PORT`（默认 `8080`）。
+以上脚本会自动读取项目根目录下的 `tsbot.env`。其中 `scripts/local/run-web.sh` 会先构建前端产物，再以 preview 方式监听 `TSBOT_WEB_PORT`（默认 `8080`）。
 
 #### 方法二（远程推荐）：使用 nohup 一键启动/停止（不依赖 screen/yum）
 ```bash
-# 第一次使用需要赋予执行权限
-chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
+# 第一次使用需要赋予执行权限（也可直接使用 make start / make status / make stop）
+chmod +x ./scripts/local/*.sh
 
 # 停止（按端口兜底清理，避免重复进程）
-./nohup-stop.sh
+./scripts/local/nohup-stop.sh
 
 # 启动（会分别启动 voice/backend/web，并写日志到 logs/）
-./nohup-start.sh
+./scripts/local/nohup-start.sh
 
 # 查看状态（端口 + 日志路径）
-./nohup-status.sh
+./scripts/local/nohup-status.sh
 ```
 
 #### 方法三：本地开发启动
 开 3 个终端分别运行：
 
 ```bash
-./run-voicemake.sh
+./scripts/local/run-voicemake.sh
 ```
 
 ```bash
@@ -166,14 +166,14 @@ npm.cmd --prefix web install
 分别打开两个 PowerShell 窗口执行：
 
 ```powershell
-.\run-backend.ps1
+.\scripts\local\run-backend.ps1
 ```
 
 ```powershell
-.\run-web.ps1
+.\scripts\local\run-web.ps1
 ```
 
-这两个脚本会自动读取项目根目录下的 `tsbot.env`。其中 `run-web.ps1` 会先构建前端产物，再以 preview 方式在 `TSBOT_WEB_PORT`（默认 `8080`）启动。
+这两个脚本会自动读取项目根目录下的 `tsbot.env`。其中 `scripts\local\run-web.ps1` 会先构建前端产物，再以 preview 方式在 `TSBOT_WEB_PORT`（默认 `8080`）启动。
 
 #### 5. 本地开发启动
 分别打开两个 PowerShell 窗口执行：
@@ -190,10 +190,10 @@ npm.cmd --prefix web run dev
 打开第三个 PowerShell 窗口执行：
 
 ```powershell
-.\run-voicemake.ps1
+.\scripts\local\run-voicemake.ps1
 ```
 
-`run-voicemake.ps1` 在 Windows 上默认使用 `MinGW-w64` 工具链构建 Rust 语音服务，额外需要：
+`scripts\local\run-voicemake.ps1` 在 Windows 上默认使用 `MinGW-w64` 工具链构建 Rust 语音服务，额外需要：
 
 - `Rust` / `cargo`
 - `CMake`
@@ -220,10 +220,11 @@ npm.cmd --prefix web run dev
 - `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
 - `docker-compose.aio.yml` 与 `docker/Dockerfile.aio`（All-in-One 单容器双架构镜像 `yumi118/neteasetsbot-aio:latest`，仅暴露 `8080`，支持 `-e TSBOT_ENABLE_NCM_API=true` 一键启停内置网易云 API 与 `-e TSBOT_VOICE_DRIVER=discord`）
 - `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/ncm-api:latest`，已清空代理环境变量）
-- `Dockerfile.backend`
-- `Dockerfile.voice-service`
-- `Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
-- `Dockerfile.web`
+- `deploy/compose/`（离线便携 `docker-compose.portable.yml` 与本机回环 gRPC 调试覆盖 `docker-compose.voice-debug.yml`）
+- `docker/Dockerfile.backend`
+- `docker/Dockerfile.voice-service`
+- `docker/Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
+- `docker/Dockerfile.web`
 - `deploy/appstores/`（1Panel / CasaOS / Unraid / 飞牛 fnOS 等通用 NAS Compose 包）
 
 ### 1. 准备配置
@@ -264,10 +265,10 @@ docker compose down
 本地开发需要从宿主机调试容器内 gRPC 时，可显式加入调试配置（仅绑定 `127.0.0.1`）：
 
 ```bash
-docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml up -d
+docker compose -f docker-compose.prebuilt.yml -f deploy/compose/docker-compose.voice-debug.yml up -d
 ```
 
-源码构建使用 `docker-compose.yml` 替换上面的首个文件；离线镜像使用 `docker-compose.portable.yml`。结束调试后不带调试文件重新执行 `up -d`。跨主机部署不属于默认拓扑；不要直接把未认证的 gRPC 发布到公网。
+源码构建使用 `docker-compose.yml` 替换上面的首个文件；离线镜像使用 `deploy/compose/docker-compose.portable.yml`。结束调试后不带调试文件重新执行 `up -d`。跨主机部署不属于默认拓扑；不要直接把未认证的 gRPC 发布到公网。
 
 ### 5. 使用预构建镜像（Docker Hub / GHCR）
 
@@ -410,7 +411,7 @@ TSBOT_COOKIE_KEY=change_me_to_a_random_string
 TSBOT_VOICE_CONFIG_FILE=./logs/voice-service.json
 TSBOT_INITIAL_PASSWORD_FILE=./logs/initial-admin-password.txt
 
-# 前端生产服务配置（run-web.sh / nohup-start.sh 使用）
+# 前端生产服务配置（scripts/local/run-web.sh / scripts/local/nohup-start.sh 使用）
 TSBOT_WEB_HOST=127.0.0.1
 TSBOT_WEB_PORT=8080
 # TSBOT_WEB_API_PROXY_TARGET=http://127.0.0.1:8009
@@ -530,11 +531,11 @@ python backend/grpc_codegen.py
 ### 使用 systemd 服务
 当前仓库**未内置** `systemd` service 模板。若你需要以 systemd 托管，请自行创建 service，并分别调用：
 
-- `run-voicemake.sh`
-- `run-backend.sh`
-- `run-web.sh`
+- `scripts/local/run-voicemake.sh`
+- `scripts/local/run-backend.sh`
+- `scripts/local/run-web.sh`
 
-如果只是单机或轻量部署，优先使用上面的 `nohup-start.sh` / `nohup-stop.sh` / `nohup-status.sh`。
+如果只是单机或轻量部署，优先使用上面的 `scripts/local/nohup-start.sh` / `scripts/local/nohup-stop.sh` / `scripts/local/nohup-status.sh`（或 `make start` / `make stop` / `make status`）。
 
 ### 使用 Nginx 反向代理
 ```nginx

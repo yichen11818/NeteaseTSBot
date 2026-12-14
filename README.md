@@ -372,7 +372,7 @@ python scripts/multi_server.py --init-env
 | 文档 | 内容说明 |
 | --- | --- |
 | [HOWTOSTART.md](HOWTOSTART.md) | 完整运维与部署指南（源码 / Docker / 多服务器 / 调试） |
-| [LOGGING.md](LOGGING.md) | 统一日志系统与 `log-viewer.sh` 使用说明 |
+| [docs/LOGGING.md](docs/LOGGING.md) | 统一日志系统与 `log-viewer.sh` 使用说明 |
 | [docs/API.md](docs/API.md) | 后端与 `/external/*` 外部集成 API 文档 |
 | [docs/DEMO.md](docs/DEMO.md) | 离线演示构建与 GitHub Pages 部署说明 |
 | [docs/MUSIC_QUALITY.md](docs/MUSIC_QUALITY.md) | 网易云 / QQ / B 站各来源音质档位与自动降级逻辑 |
@@ -410,10 +410,10 @@ python scripts/multi_server.py --init-env
    如果 SSH 拉取失败，请改用：
    git clone https://github.com/yichen11818/NeteaseTSBot.git tsbot
 2. 检查 Linux 环境是否具备 python3、pip、venv、node/npm、rust/cargo、cmake、build-essential、ffmpeg。
-3. 在项目根目录执行 chmod +x setup.sh run-*.sh nohup-*.sh。
-4. 执行 ./setup.sh 安装后端、前端和 voice-service 依赖并完成构建。
+3. 在项目根目录执行 chmod +x scripts/local/*.sh。
+4. 执行 ./scripts/local/setup.sh 安装后端、前端和 voice-service 依赖并完成构建。
 5. 如果 tsbot.env 不存在，请从 tsbot.env.example 复制；如果已存在，不要覆盖。
-6. 提醒我只填写 tsbot.env 中的 TSBOT_COOKIE_KEY，并执行 ./nohup-start.sh 启动服务。
+6. 提醒我只填写 tsbot.env 中的 TSBOT_COOKIE_KEY（留空也可自动持久化生成），并执行 ./scripts/local/nohup-start.sh 启动服务。
 7. 从后端日志或 logs/initial-admin-password.txt 读取一次性管理员密码，登录 Web 控制台并修改密码。
 8. 在 Web 系统配置中填写 TeamSpeak、音乐源等运行配置，上传界面图标和机器人头像，点击“应用配置”并确认 Voice 重启成功。
 9. 最后告诉我 Web 控制台地址、后端 OpenAPI 地址和日志文件位置。
@@ -475,26 +475,26 @@ make all
 - **前台启动（生产方式，开 3 个终端）**：
 
   ```bash
-  ./run-voicemake.sh
-  ./run-backend.sh
-  ./run-web.sh
+  ./scripts/local/run-voicemake.sh
+  ./scripts/local/run-backend.sh
+  ./scripts/local/run-web.sh
   ```
 
-  脚本自动读取根目录 `tsbot.env`；`run-web.sh` 会构建前端产物并以 preview 监听 `TSBOT_WEB_PORT`（默认 `8080`）。
+  脚本自动读取根目录 `tsbot.env`；`scripts/local/run-web.sh` 会构建前端产物并以 preview 监听 `TSBOT_WEB_PORT`（默认 `8080`）。
 
-- **一键后台启动（`nohup`，远程部署推荐）**：
+- **一键后台启动（`nohup`，远程部署推荐；也可用 `make start` / `make status` / `make stop`）**：
 
   ```bash
-  chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
-  ./nohup-start.sh   # 分别启动 voice/backend/web 并写日志到 logs/
-  ./nohup-status.sh  # 查看端口与日志路径
-  ./nohup-stop.sh    # 停止全部进程
+  chmod +x ./scripts/local/*.sh
+  ./scripts/local/nohup-start.sh   # 分别启动 voice/backend/web 并写日志到 logs/
+  ./scripts/local/nohup-status.sh  # 查看端口与日志路径
+  ./scripts/local/nohup-stop.sh    # 停止全部进程
   ```
 
 - **本地开发启动（带 reload / dev server，开 3 个终端）**：
 
   ```bash
-  ./run-voicemake.sh
+  ./scripts/local/run-voicemake.sh
   backend/.venv/bin/uvicorn backend.main:app --reload --reload-exclude "backend/_generated/*" --host 127.0.0.1 --port 8009
   npm --prefix web run dev
   ```
@@ -585,7 +585,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | `web`（生产脚本 / Docker） | `127.0.0.1:8080` | `TSBOT_WEB_PORT` |
 | `web`（本地 dev server） | `127.0.0.1:5173` | `VITE_DEV_PORT` |
 
-日志默认写入 `logs/backend.log`、`logs/voice.log` 与 `logs/web.log`，详见 [LOGGING.md](LOGGING.md)（含 `scripts/log-viewer.sh` / `scripts/unified-logger.sh`）。
+日志默认写入 `logs/backend.log`、`logs/voice.log` 与 `logs/web.log`，详见 [docs/LOGGING.md](docs/LOGGING.md)（含 `scripts/log-viewer.sh` / `scripts/unified-logger.sh`）。
 
 ## 外部 API Token
 
@@ -634,25 +634,29 @@ docker compose -f docker-compose.prebuilt.yml up -d
 ├── backend/         # FastAPI 后端
 ├── web/             # Vue3 前端
 ├── voice-service/   # Rust 语音服务（gRPC + TeamSpeak）
+├── discord_voice/   # 可选 Discord 语音驱动（DAVE E2EE）
 ├── proto/           # gRPC proto 定义
-├── data/            # SQLite 数据库与网页上传图片（uploads/）
-├── logs/            # 运行日志（启动脚本会自动创建）
-├── docs/            # 文档、版本说明与截图
+├── docker/          # 全部 Dockerfile、Nginx 配置与 AIO 进程管理
+├── deploy/          # 应用商店模板（1Panel/CasaOS/NAS/Unraid）、独立 ncm-api 与辅助 Compose
+├── scripts/         # 一键安装/升级脚本、多服务器生成器与 local/ 本地启停脚本
+├── docs-site/       # VitePress 中英双语文档站
+├── docs/            # API、日志、版本说明与实机截图
+├── tests/           # 后端与部署回归测试
+├── docker-compose*.yml
 ├── HOWTOSTART.md
-├── LOGGING.md
 └── tsbot.env.example
 ```
 
 ## 常见问题
 
 - **Web 端口到底是 5173 还是 8080？**
-  `5173` 是本地开发时的 Vite dev server（`npm --prefix web run dev` / `VITE_DEV_PORT`）；`8080` 是生产前台脚本与 Docker 的默认端口（`run-web.sh` / `nohup-start.sh` / `TSBOT_WEB_PORT`）。
+  `5173` 是本地开发时的 Vite dev server（`npm --prefix web run dev` / `VITE_DEV_PORT`）；`8080` 是生产前台脚本与 Docker 的默认端口（`scripts/local/run-web.sh` / `scripts/local/nohup-start.sh` / `TSBOT_WEB_PORT`）。
 - **前端请求报错或连不上后端？**
   推荐保持默认 `VITE_API_BASE=/api`，由 dev server / preview / Docker Nginx 反向代理到后端；不走同源代理时可显式设置 `VITE_API_BASE` 或调整 `TSBOT_WEB_API_PROXY_TARGET`。
 - **通过域名访问 Vite dev / preview 报安全错误？**
   在 `tsbot.env` 中通过 `TSBOT_WEB_ALLOWED_HOSTS="dev.example.com,.example.com"` 按需加入白名单，不要直接全放开。
 - **后端连不上 voice-service？**
-  检查 `TSBOT_VOICE_GRPC_ADDR` 是否为 `127.0.0.1:50051`，并确认 `make voice-run` / `run-voicemake.sh` 处于运行状态。
+  检查 `TSBOT_VOICE_GRPC_ADDR` 是否为 `127.0.0.1:50051`，并确认 `make voice-run` / `scripts/local/run-voicemake.sh` 处于运行状态。
 - **TS6 是否已经完全支持？**
   主客户端连接已支持 TS6（连接参数沿用 `TSBOT_TS3_*` 命名）；legacy `TSBOT_TS3_SERVERQUERY_*` 仍对应旧式 ServerQuery fallback，并非 TS6 的 HTTP(S) Query 接口。
 

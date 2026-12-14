@@ -2,7 +2,7 @@ services:
   voice-service:
     build:
       context: .
-      dockerfile: Dockerfile.voice-service
+      dockerfile: docker/Dockerfile.voice-service
     env_file:
       - tsbot.env
     volumes:
@@ -14,7 +14,7 @@ services:
   backend:
     build:
       context: .
-      dockerfile: Dockerfile.backend
+      dockerfile: docker/Dockerfile.backend
     env_file:
       - tsbot.env
     environment:
@@ -36,7 +36,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: Dockerfile.web
+      dockerfile: docker/Dockerfile.web
     depends_on:
       - backend
     ports:
