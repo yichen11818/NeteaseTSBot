@@ -1,9 +1,9 @@
-name: Demo on GitHub Pages
+name: Docs & Demo on GitHub Pages
 
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'docs-site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,23 +16,36 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci --prefix web
-      - run: npm --prefix web test
-      - run: npm --prefix web run typecheck
-      - run: npm --prefix web run build:demo
+      - name: Install and build VitePress docs site
         env:
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          DOCS_BASE_PATH: /${{ github.event.repository.name }}/
+        run: |
+          npm ci --prefix docs-site
+          npm --prefix docs-site run build
+      - name: Install, test, and build interactive Web Demo
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/demo/
+        run: |
+          npm ci --prefix web
+          npm --prefix web test
+          npm --prefix web run typecheck
+          npm --prefix web run build:demo
+      - name: Assemble unified Pages output (docs at / and demo at /demo/)
+        run: |
+          rm -rf docs-site/.vitepress/dist/demo
+          mkdir -p docs-site/.vitepress/dist/demo
+          cp -a web/dist-demo/. docs-site/.vitepress/dist/demo/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web/dist-demo
+          path: docs-site/.vitepress/dist
 
   deploy:
     needs: build

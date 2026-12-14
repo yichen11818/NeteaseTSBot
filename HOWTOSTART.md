@@ -1,6 +1,26 @@
 # TSBot 部署和运行指南
 
-TSBot 是一个基于 TeamSpeak 的音乐机器人，包含 Python 后端、Vue 前端和 Rust 语音服务。
+TSBot 是一个基于 TeamSpeak（与可选 Discord）的多音源音乐机器人，包含 Python 后端、Vue 前端和 Rust/Discord 语音服务。  
+在线双语文档站：[https://yichen11818.github.io/NeteaseTSBot/](https://yichen11818.github.io/NeteaseTSBot/) · 在线交互式 Demo：[https://yichen11818.github.io/NeteaseTSBot/demo/](https://yichen11818.github.io/NeteaseTSBot/demo/)。
+
+## 一键部署与升级脚本（推荐新手）
+
+配置核验日期：2026-12-14（核验范围为仓库脚本、Compose 校验与后端单元测试；不含真实远程服务器部署核验）。
+
+- **Linux / macOS 一键安装**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
+  ```
+- **Windows PowerShell 一键安装**（需已启动 Docker Desktop）：
+  ```powershell
+  irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
+  ```
+- **安全一键升级**（在部署目录执行，自动备份 `data/tsbot.db` 并保留 `tsbot.env` 与密钥）：
+  ```bash
+  ./scripts/update.sh
+  ```
+- **独立网易云 API 一键启动**：详见 [deploy/ncm-api/README.md](deploy/ncm-api/README.md)（上游仓库：`NeteaseCloudMusicApiEnhanced/api-enhanced` 默认镜像 `moefurina/ncm-api:latest`，以及 `Binaryify/NeteaseCloudMusicApi` 镜像 `binaryify/netease_cloud_music_api:latest`）。
+- **自动持久化加密密钥**：新部署若未设置 `TSBOT_COOKIE_KEY` 或仍保留占位符，后端首次启动会自动生成 256-bit 随机密钥并持久化写入 `./data/.cookie_key`（权限 `0600`）；已有旧部署升级时会优先检测并兼容原密文，请始终保留原密钥与 `data/`。
 
 ## 系统要求
 
@@ -198,6 +218,7 @@ npm.cmd --prefix web run dev
 - `docker-compose.yml`
 - `docker-compose.prebuilt.yml`
 - `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
+- `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/ncm-api:latest`，已清空代理环境变量）
 - `Dockerfile.backend`
 - `Dockerfile.voice-service`
 - `Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
@@ -255,8 +276,9 @@ docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml 
 # Docker Hub（默认 latest；内置 restart: unless-stopped 与 json-file 日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 可选：同时启动内网网易云 API 容器（binaryify/netease_cloud_music_api:latest）
-# 启动后在 Web 系统配置中将网易云 API 地址设为 http://ncm-api:3000/
+# 可选：同时启动内网网易云 API 容器（默认 moefurina/ncm-api:latest，来自 NeteaseCloudMusicApiEnhanced/api-enhanced）
+# 若 Web 端网易云 API 地址保持默认，后端启动后会自动探测并对接到 http://ncm-api:3000/；
+# 也可通过 TSBOT_NCM_API_IMAGE=binaryify/netease_cloud_music_api:latest 切换原版镜像
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
 # 固定版本，例如 v1.4.1

@@ -12,7 +12,7 @@ npm --prefix web run build:demo
 npm --prefix web run preview:demo
 ```
 
-访问终端显示的地址，并保留 `/NeteaseTSBot/` 子目录。演示默认使用哈希路由，例如 `/NeteaseTSBot/#/queue`，直接打开或刷新子页面都不需要服务器路由重写。
+访问终端显示的地址，并保留 `/NeteaseTSBot/demo/` 子目录（或本地指定的 `VITE_BASE_PATH`）。演示默认使用哈希路由，例如 `/NeteaseTSBot/demo/#/queue`，直接打开或刷新子页面都不需要服务器路由重写。
 
 演示支持三平台模拟搜索、添加/移除/重排队列、模拟播放暂停和进度、歌词、示例歌单、历史记录、本地收藏和分类设置。队列与配置只保存在当前页面内存中，刷新即重置；收藏、搜索历史和主题使用浏览器本地存储。
 
@@ -22,10 +22,10 @@ npm --prefix web run preview:demo
 
 1. 合入 `.github/workflows/pages.yml` 与前端改动。
 2. 在 GitHub 仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。
-3. 在 **Actions → Demo on GitHub Pages → Run workflow** 运行，或在 `main` 上推送前端变更。
-4. 工作流通过测试、类型检查和演示构建后发布 `web/dist-demo`。部署成功时，以 Actions 返回的 `page_url` 为准，再将地址加入 README 和仓库 About。
+3. 在 **Actions → Docs & Demo on GitHub Pages → Run workflow** 运行，或在 `main` 上推送 `docs-site/` 或 `web/` 变更。
+4. 工作流统一构建 VitePress 文档站（发布在站点根路径 `/NeteaseTSBot/`）与演示前端 `web/dist-demo`（合并发布在 `/NeteaseTSBot/demo/`）。
 
-本仓库的[在线体验](https://yichen11818.github.io/NeteaseTSBot/)已通过 GitHub Actions 发布。Fork 的工作流会根据仓库名设置子目录；如果使用用户根站点或自定义域名，需要将工作流中的 `VITE_BASE_PATH` 改为 `/`。
+本仓库的[文档站](https://yichen11818.github.io/NeteaseTSBot/)与[在线体验 Demo](https://yichen11818.github.io/NeteaseTSBot/demo/)已通过 GitHub Actions 统一发布。Fork 的工作流会根据仓库名自动设置子目录；如果使用用户根站点或自定义域名，需要将工作流中的 `DOCS_BASE_PATH` 改为 `/`、`VITE_BASE_PATH` 改为 `/demo/`。
 
 ## 真实部署保持独立
 

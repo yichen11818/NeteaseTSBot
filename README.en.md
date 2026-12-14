@@ -40,9 +40,10 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Live Demo</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/en/">📖 Documentation</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en">Live Demo</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api">NetEase API Setup</a> ·
   <a href="#preview">Preview</a> ·
-  <a href="#comparison">Comparison</a> ·
   <a href="#quick-deploy">Quick Deploy</a> ·
   <a href="#features">Features</a> ·
   <a href="#teamspeak-chat-commands">Chat Commands</a> ·
@@ -54,8 +55,9 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 </p>
 
 <p>
-  <b>v1.4.1 Released</b> (<a href="docs/releases/v1.4.1.md">Release Notes</a>) ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated aggregated multi-source search, playlists, universal sources, and 7-locale UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/en/">📖 Read the Docs →</a></b> (Bilingual VitePress guides & troubleshooting) ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en">🎧 Try the Live Demo →</a></b> (No install needed; 7-locale UI & simulated multi-source search · <a href="docs/DEMO.md">Demo Guide</a>) ·
+  <b>v1.4.1</b> (<a href="docs/releases/v1.4.1.md">Release Notes</a>)
 </p>
 
 </div>
@@ -177,30 +179,41 @@ with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 swi
 
 ## Quick Deploy
 
-You need a Linux host, Docker Compose, and a reachable TeamSpeak 3 / 6 server. Existing installations should keep their `tsbot.env`, database, and encryption key when upgrading.
+> Full deployment guides and troubleshooting live on the **[NeteaseTSBot Docs Site](https://yichen11818.github.io/NeteaseTSBot/en/guide/getting-started)**. Existing installations should preserve their `tsbot.env`, `data/`, and encryption key when upgrading (use `./update.sh`).
+
+### Option 1: One-Line Interactive Installer (Recommended)
+
+```bash
+# Linux / macOS (checks Docker, lets you pick TS/Discord, optional auto-wired NetEase API, and registry mirror)
+curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell (requires Docker Desktop)
+irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
+```
+
+### Option 2: Manual Docker Compose (Prebuilt `amd64/arm64` Images)
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git
 cd NeteaseTSBot
 cp tsbot.env.example tsbot.env
-```
 
-Replace `TSBOT_COOKIE_KEY` in `tsbot.env` with your own random key (`openssl rand -hex 32`), then start the prebuilt containers:
-
-```bash
-# Default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music & Bilibili; includes restart & log rotation)
+# Default TeamSpeak stack (if TSBOT_COOKIE_KEY is left unset/placeholder on a fresh install,
+# backend auto-generates and persists a 256-bit key in ./data/.cookie_key)
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# Optional: switch voice driver to Discord (supports mandatory DAVE E2EE)
-# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
-
-# Optional: also start a bundled NeteaseCloudMusicApi container (binaryify/netease_cloud_music_api)
+# Optional: also start bundled NetEase API (moefurina/ncm-api:latest); backend auto-wires http://ncm-api:3000/
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
-# (Then set Netease API URL to http://ncm-api:3000/ in Web system settings)
+
+# Optional: switch voice driver to Discord (supports mandatory DAVE E2EE; can combine with --profile netease)
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
 docker compose -f docker-compose.prebuilt.yml ps
 ```
 
+> **One-click safe upgrade**: run `./scripts/update.sh` (or `./update.sh` in your install dir) to back up `data/tsbot.db`, pull latest images, and preserve existing credentials.  
 > **NAS & Server Panel Users** (1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology, Portainer): skip `git clone` and use the ready-made templates under [deploy/appstores/](deploy/appstores/README.md). Drop audio files into `./music` (mounted read-only at `/app/music`) to browse & play locally.
 
 1. Open `http://<server-address>:8080`.
@@ -230,16 +243,22 @@ For troubleshooting, run `docker compose -f docker-compose.prebuilt.yml logs --t
 
 ### Music Sources
 
-#### Netease Cloud Music (Optional, via `NeteaseCloudMusicApi`)
+#### Netease Cloud Music (Optional, One-Click `NeteaseCloudMusicApi` Launch)
 
-This project does **not** directly call Netease official APIs; instead, it forwards through your self-hosted `NeteaseCloudMusicApi` service ([NPM](https://www.npmjs.com/package/NeteaseCloudMusicApi) · [Docs](https://neteasecloudmusicapi.js.org/#/)). Set its URL in Web system settings (for example `http://127.0.0.1:3000/` when running on the same host as `backend`):
+This project does **not** directly call Netease official APIs; instead, it connects to your self-hosted NetEase Node API service. See the **[NetEase API Docs Page](https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api)** and [deploy/ncm-api/README.md](deploy/ncm-api/README.md) for proxy pitfalls and overseas VPS risk-control advice:
+
+- **Enhanced (Recommended Default)**: [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) · Docker image `moefurina/ncm-api:latest`
+- **Original (Archived)**: [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) · Docker image `binaryify/netease_cloud_music_api:latest`
 
 ```bash
-# Option A: start directly with npx
-npx NeteaseCloudMusicApi@latest
+# Option A: launch alongside TSBot (auto-wired to http://ncm-api:3000/)
+docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
-# Option B: use Docker (or pass --profile netease to docker-compose.prebuilt.yml)
-# docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
+# Option B: standalone Compose (for NAS / remote host / source installs; proxy env vars cleared)
+cd deploy/ncm-api && docker compose up -d
+
+# Option C: run directly via Node.js
+npx @neteasecloudmusicapienhanced/api
 ```
 
 #### QQ Music (Built-in + Managed Auto-Renewal)

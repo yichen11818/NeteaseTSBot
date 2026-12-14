@@ -10,6 +10,8 @@ voice-service/target
 logs
 data
 music
+docs-site
+.cookie_key
 *.db
 *.log
 tsbot.env

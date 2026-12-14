@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     voice_grpc_addr: str = "127.0.0.1:50051"
     
     cookie_key: str = "dev-cookie-key"
-    netease_api_base: str = "http://47.113.188.213:3000/"
+    netease_api_base: str = "http://127.0.0.1:3000/"
     netease_default_quality: str = "auto"
     qqmusic_default_quality: str = "320"
     

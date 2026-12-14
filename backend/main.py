@@ -54,6 +54,13 @@ from .playwright_setup import (
     status_payload as playwright_status_payload,
 )
 from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
+from .bootstrap import (
+    DEFAULT_NETEASE_API_BASES,
+    _can_resolve_host,
+    ensure_persisted_cookie_key,
+    probe_docker_ncm_api,
+    should_attempt_ncm_auto_wire,
+)
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
 from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, SavedQueue, Secret, beijing_now
@@ -873,16 +880,63 @@ def _schedule_restore_static_avatar() -> None:
         pass
 
 
+_ncm_autowire_task: asyncio.Task[None] | None = None
+
+
+async def _auto_wire_ncm_api_worker() -> None:
+    """Auto-wire ``http://ncm-api:3000/`` when Compose ``--profile netease`` is active."""
+    delays = (0.0, 1.5, 1.5, 2.0, 2.0, 3.0, 3.0, 3.0)
+    for idx, delay in enumerate(delays):
+        if delay > 0:
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+        if not should_attempt_ncm_auto_wire():
+            return
+        if not await asyncio.to_thread(_can_resolve_host, "ncm-api", 3000):
+            # No `ncm-api` container on this network; stop immediately.
+            return
+        detected = await probe_docker_ncm_api(timeout=2.0)
+        if not detected:
+            continue
+        session = new_session()
+        try:
+            row = session.get(AppSetting, "backend.netease_api_base")
+            if row is not None:
+                try:
+                    current_val = str(json.loads(row.value) or "").strip().rstrip("/")
+                except Exception:
+                    current_val = ""
+                if current_val not in DEFAULT_NETEASE_API_BASES:
+                    return
+                row.value = json.dumps(detected, ensure_ascii=False)
+            else:
+                session.add(AppSetting(key="backend.netease_api_base", value=json.dumps(detected, ensure_ascii=False)))
+            session.commit()
+        except Exception as exc:
+            logger.debug("ncm-api auto-wire DB persist skipped: %s", exc)
+            return
+        finally:
+            session.close()
+        settings.netease_api_base = detected
+        netease._base = detected.rstrip("/")
+        logger.info("Auto-wired bundled NetEase Cloud Music API at %s", detected)
+        return
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     global _levels_task
     global _chat_task
     global _main_loop
+    global _ncm_autowire_task
     create_db_and_tables()
     _load_bilibili_playwright_fallback_flag()
 
     bootstrap_session = new_session()
     try:
+        ensure_persisted_cookie_key(bootstrap_session)
         initialize_admin(bootstrap_session)
         initialize_runtime_settings(bootstrap_session)
     finally:
@@ -895,6 +949,9 @@ async def _startup() -> None:
     _load_persisted_provider_sessions()
 
     _main_loop = asyncio.get_running_loop()
+    if should_attempt_ncm_auto_wire() and get_sqlite_db_path() != ":memory:":
+        if _ncm_autowire_task is None or _ncm_autowire_task.done():
+            _ncm_autowire_task = asyncio.create_task(_auto_wire_ncm_api_worker())
     qq_managed_session.start()
     session = new_session()
     try:
@@ -919,9 +976,12 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
-    global _levels_task, _startup_resume_task, _dynamic_avatar_task
+    global _levels_task, _startup_resume_task, _dynamic_avatar_task, _ncm_autowire_task
     qq_managed_session.stop()
     _cancel_sleep_timer(broadcast=False)
+    if _ncm_autowire_task is not None:
+        _ncm_autowire_task.cancel()
+        _ncm_autowire_task = None
     if _dynamic_avatar_task is not None:
         _dynamic_avatar_task.cancel()
         _dynamic_avatar_task = None

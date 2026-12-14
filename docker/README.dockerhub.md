@@ -3,8 +3,9 @@
 **Modern self-hosted TeamSpeak 3 / 6 & Discord multi-platform music bot** built with **Rust / Python (gRPC voice drivers) + FastAPI + Vue 3**.
 
 - **GitHub Repository (MIT)**: https://github.com/yichen11818/NeteaseTSBot
-- **Online Live Demo (EN / 中文)**: https://yichen11818.github.io/NeteaseTSBot/?lang=en
-- **Documentation & Multi-Server Guide**: https://github.com/yichen11818/NeteaseTSBot/blob/main/HOWTOSTART.md
+- **Documentation Site (EN / 中文)**: https://yichen11818.github.io/NeteaseTSBot/
+- **Online Live Demo (EN / 中文)**: https://yichen11818.github.io/NeteaseTSBot/demo/?lang=en
+- **NetEase Cloud Music API One-Click Launch**: https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api
 - **NAS / Panel App Stores (1Panel / CasaOS / Unraid / fnOS)**: https://github.com/yichen11818/NeteaseTSBot/tree/main/deploy/appstores
 
 ## Highlights
@@ -18,21 +19,28 @@
   - `yumi118/neteasetsbot-backend` — FastAPI backend, queue manager & music adapters
   - `yumi118/neteasetsbot-web` — Nginx static frontend & `/api/*` reverse proxy
 
-## Quick Start (Docker Compose)
+## Quick Start (One-Line Installer or Docker Compose)
+
+```bash
+# Linux / macOS one-click interactive installer
+curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
+```
+
+Or manually with Docker Compose:
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git
 cd NeteaseTSBot
 cp tsbot.env.example tsbot.env
-# Edit tsbot.env and set a random TSBOT_COOKIE_KEY (e.g. `openssl rand -hex 32`)
+# Leaving TSBOT_COOKIE_KEY unset/placeholder on a fresh install auto-generates ./data/.cookie_key
 
-# Start default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music, Bilibili)
+# Start default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music, Kugou, Bilibili)
 docker compose -f docker-compose.prebuilt.yml up -d
 
 # Optional: switch voice driver to Discord (DAVE E2EE)
 # docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
-# Optional: also start bundled NeteaseCloudMusicApi (then set URL to http://ncm-api:3000/)
+# Optional: also start bundled NetEase API (moefurina/ncm-api:latest; auto-wired to http://ncm-api:3000/)
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 ```
 

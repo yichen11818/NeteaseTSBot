@@ -1,0 +1,56 @@
+# NetEase Cloud Music API Repositories & One-Click Launch
+
+QQ Music, Kugou Direct, Bilibili, YouTube (`yt-dlp`), Spotify link bridge, Jellyfin, Direct URL/Radio, and Local Audio work **without** any extra API container. Only **NetEase Cloud Music** requires an external Node API container.
+
+## Upstream Repositories & Images
+
+| Variant | Upstream GitHub Repo | Docker Image | npm One-Liner | Notes |
+| --- | --- | --- | --- | --- |
+| **Enhanced (Recommended Default)** | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `moefurina/ncm-api:latest` | `npx @neteasecloudmusicapienhanced/api` | Actively maintained endpoints; default in NeteaseTSBot |
+| **Original (Archived)** | [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | `binaryify/netease_cloud_music_api:latest` | `npx NeteaseCloudMusicApi@latest` | Classic upstream image (fallback option) |
+
+## Four One-Click Launch Options
+
+### 1. Bundled with One-Click Installer (Recommended)
+
+Run `install.sh` or `install.ps1` and answer **Y** to NetEase API; it automatically starts `--profile netease` and sets `TSBOT_NETEASE_API_BASE=http://ncm-api:3000/`.
+
+### 2. Bundled Compose Profile (Auto-Wired)
+
+```bash
+docker compose -f docker-compose.prebuilt.yml --profile netease up -d
+```
+
+When `backend.netease_api_base` is still at its default (`http://127.0.0.1:3000/`), the backend probes `http://ncm-api:3000/search/default` on startup and wires it automatically.
+
+### 3. Standalone Compose (`deploy/ncm-api/`)
+
+```bash
+cd deploy/ncm-api
+docker compose up -d
+
+# Expose to LAN / remote TSBot instances
+NCM_API_BIND=0.0.0.0 NCM_API_PORT=3000 docker compose up -d
+```
+
+### 4. One-Line Docker / `npx`
+
+```bash
+docker run -d --name tsbot-ncm-api --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -e http_proxy= -e https_proxy= -e no_proxy= \
+  -e HTTP_PROXY= -e HTTPS_PROXY= -e NO_PROXY= \
+  moefurina/ncm-api:latest
+```
+
+## Address Mapping & Pitfalls
+
+| Topology | NetEase API Base URL |
+| --- | --- |
+| Same Compose stack (`--profile netease`) | `http://ncm-api:3000/` (auto-wired) |
+| Source TSBot + local `ncm-api` | `http://127.0.0.1:3000/` |
+| Docker TSBot + host `ncm-api` | `http://host.docker.internal:3000/` |
+| Remote host / residential NAS | `http://<host-ip>:3000/` |
+
+- **Proxy env trap**: Node's `request` client honors `http_proxy` / `https_proxy`; our Compose templates explicitly clear all 6 proxy env vars to prevent random request failures.
+- **Overseas VPS risk control (`-462`)**: Hosting `ncm-api` on a residential/Mainland China host and scanning QR login under **System Settings → Music Membership Login** minimizes risk-control blocks.

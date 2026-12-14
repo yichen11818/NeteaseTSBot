@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .music_quality import NETEASE_QUALITIES
 from .queue_quality import QQMUSIC_QUALITIES
-from .crypto import decrypt_text, encrypt_text
+from .crypto import (
+    decrypt_text,
+    encrypt_text,
+    get_cookie_key_file,
+    get_cookie_key_source,
+    is_placeholder_cookie_key,
+)
 from .models import AppSetting
 from .logger import reconfigure_logger
 from .managed_assets import asset_path, assets_payload, ASSET_BY_KEY, voice_avatar_config_path
@@ -487,7 +493,9 @@ def settings_payload(session: Session) -> dict[str, Any]:
             "backend_host": settings.host,
             "backend_port": settings.port,
             "database": os.getenv("DATABASE_URL") or os.getenv("TSBOT_DATABASE_URL") or "sqlite:///./tsbot.db",
-            "cookie_key_configured": bool(settings.cookie_key and settings.cookie_key != "dev-cookie-key"),
+            "cookie_key_configured": not is_placeholder_cookie_key(settings.cookie_key),
+            "cookie_key_source": get_cookie_key_source(),
+            "cookie_key_file": get_cookie_key_file(),
             "voice_config_file": settings.voice_config_file,
             "initial_password_file": settings.initial_password_file,
             "web_host": os.getenv("TSBOT_WEB_HOST", "127.0.0.1"),

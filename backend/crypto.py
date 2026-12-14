@@ -4,6 +4,13 @@ import base64
 
 from cryptography.fernet import Fernet
 
+from .bootstrap import (
+    PLACEHOLDER_COOKIE_KEYS,
+    ensure_persisted_cookie_key,
+    get_cookie_key_file,
+    get_cookie_key_source,
+    is_placeholder_cookie_key,
+)
 from .config import settings
 
 
@@ -22,3 +29,14 @@ def encrypt_text(value: str) -> str:
 def decrypt_text(value: str) -> str:
     f = _get_fernet()
     return f.decrypt(value.encode("utf-8")).decode("utf-8")
+
+
+__all__ = [
+    "PLACEHOLDER_COOKIE_KEYS",
+    "decrypt_text",
+    "encrypt_text",
+    "ensure_persisted_cookie_key",
+    "get_cookie_key_file",
+    "get_cookie_key_source",
+    "is_placeholder_cookie_key",
+]

@@ -1,0 +1,49 @@
+# Standalone NetEase Cloud Music API launcher for NeteaseTSBot.
+#
+# Upstream repositories:
+# - Enhanced (recommended, default): https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced
+#   Docker image: moefurina/ncm-api:latest
+# - Original (archived):             https://github.com/Binaryify/NeteaseCloudMusicApi
+#   Docker image: binaryify/netease_cloud_music_api:latest
+#
+# Quick start:
+#   docker compose up -d
+#
+# Expose to other hosts / LAN (default binds 127.0.0.1 only):
+#   NCM_API_BIND=0.0.0.0 docker compose up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  ncm-api:
+    image: ${NCM_API_IMAGE:-moefurina/ncm-api:latest}
+    container_name: tsbot-ncm-api
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${NCM_API_BIND:-127.0.0.1}:${NCM_API_PORT:-3000}:3000"
+    environment:
+      # Clear inherited proxy env vars so Node's `request` client does not
+      # route NetEase API calls through an unintended proxy and fail.
+      http_proxy: ""
+      https_proxy: ""
+      no_proxy: ""
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: ""
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://127.0.0.1:3000/search/default', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

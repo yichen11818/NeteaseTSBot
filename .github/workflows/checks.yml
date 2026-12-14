@@ -72,6 +72,20 @@ jobs:
       - run: npm --prefix web run build
       - run: npm --prefix web run build:demo
 
+  docs:
+    name: VitePress docs build and link check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci --prefix docs-site
+      - run: npm --prefix docs-site run build
+
   voice:
     name: Voice protocol and buffering checks
     runs-on: ubuntu-latest

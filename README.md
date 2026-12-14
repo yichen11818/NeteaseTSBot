@@ -40,9 +40,10 @@
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/">📖 文档中心</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/demo/">在线体验 Demo</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/config/netease-api">网易云 API 一键启动</a> ·
   <a href="#界面预览">界面预览</a> ·
-  <a href="#对比传统方案">方案对比</a> ·
   <a href="#快速部署">快速部署</a> ·
   <a href="#功能特性">功能特性</a> ·
   <a href="#teamspeak-聊天指令">聊天指令</a> ·
@@ -54,8 +55,9 @@
 </p>
 
 <p>
-  <b>v1.4.1 已发布</b>（<a href="docs/releases/v1.4.1.md">完整更新说明</a>） ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验 Demo →</a></b>（无需安装，内置多源聚合搜索、模拟歌单与 7 语种界面，不播放真实音频 · <a href="docs/DEMO.md">演示部署说明</a>）
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">📖 在线文档站 →</a></b>（VitePress 中英双语部署与排错指南） ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/demo/">🎧 在线体验 Demo →</a></b>（无需安装，支持 7 语种与多源模拟搜索 · <a href="docs/DEMO.md">演示说明</a>） ·
+  <b>v1.4.1</b>（<a href="docs/releases/v1.4.1.md">更新说明</a>）
 </p>
 
 </div>
@@ -177,30 +179,40 @@
 
 ## 快速部署
 
-需要一台 Linux 主机、Docker Compose 和可连接的 TeamSpeak 3 / 6 服务器。已有部署升级请保留原来的 `tsbot.env`、数据库与加密密钥。
+> 完整图文教程与避坑手册请见 **[NeteaseTSBot 在线文档站](https://yichen11818.github.io/NeteaseTSBot/guide/getting-started)**。已有部署升级请保留原来的 `tsbot.env`、`data/` 与加密密钥（推荐使用 `./update.sh` 安全升级）。
+
+### 方式一：一行命令交互式一键部署（推荐新手）
+
+```bash
+# Linux / macOS（自动检查 Docker、选择 TS/Discord、可选一键启动并对接网易云 API、支持国内镜像加速）
+curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell（需已运行 Docker Desktop）
+irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
+```
+
+### 方式二：手动 Docker Compose（预构建双架构 `amd64/arm64` 镜像）
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git
 cd NeteaseTSBot
 cp tsbot.env.example tsbot.env
-```
 
-在 `tsbot.env` 中把 `TSBOT_COOKIE_KEY` 改为自己的随机密钥（可用 `openssl rand -hex 32` 生成），然后使用预构建镜像启动：
-
-```bash
-# 默认 TeamSpeak 启动（含内建 yt-dlp / 本地音频 / 直链 / QQ 音乐 / B 站，内置 restart 与日志轮转）
+# 默认 TeamSpeak 启动（若未手动修改 TSBOT_COOKIE_KEY，首次启动会自动生成并持久化到 ./data/.cookie_key）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 可选：改用 Discord 语音驱动（支持 DAVE E2EE）
-# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
-
-# 如需同时拉起网易云 API 容器（binaryify/netease_cloud_music_api），加上 netease profile：
+# 可选：同时一键拉起网易云 API 容器（moefurina/ncm-api:latest），后端自动探测对接 http://ncm-api:3000/
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
-# （启动后在 Web 系统配置将网易云 API 地址填为 http://ncm-api:3000/）
+
+# 可选：改用 Discord 语音驱动（支持 DAVE E2EE，可叠加 --profile netease）
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
 docker compose -f docker-compose.prebuilt.yml ps
 ```
 
+> **一键安全升级**：在部署目录运行 `./scripts/update.sh`（或安装目录生成的 `./update.sh`），自动备份 `data/tsbot.db`、拉取最新镜像并保留现有配置与密钥。  
 > **NAS / 面板用户**（1Panel、CasaOS / ZimaOS、Unraid、飞牛 fnOS、绿联、群晖）：无需 `git clone`，直接使用 [deploy/appstores/](deploy/appstores/README.md) 中的对应模板即可一键部署；本地音频放入 `./music`（只读挂载 `/app/music`）即刻在网页浏览播放。
 
 1. 打开 `http://<服务器地址>:8080`。
@@ -232,16 +244,22 @@ docker compose -f docker-compose.prebuilt.yml ps
 
 ### 多音乐源支持
 
-#### 网易云音乐（可选，外接 `NeteaseCloudMusicApi`）
+#### 网易云音乐（可选，外接 `NeteaseCloudMusicApi` 一键启动）
 
-本项目 **不直接** 调用网易云官方接口，而是通过你自行部署的 `NeteaseCloudMusicApi` 转发与封装（[NPM](https://www.npmjs.com/package/NeteaseCloudMusicApi) · [官方文档](https://neteasecloudmusicapi.js.org/#/)）。部署后在 Web 控制台“音乐接口配置”填写服务地址（例如 `http://127.0.0.1:3000/`），建议部署在 `backend` 可访问的位置：
+本项目 **不直接** 调用网易云官方接口，而是对接第三方开源网易云 API 服务。详细说明、代理避坑与海外风控方案请见 **[网易云 API 专页](https://yichen11818.github.io/NeteaseTSBot/config/netease-api)** 与 [deploy/ncm-api/README.md](deploy/ncm-api/README.md)：
+
+- **Enhanced 增强版（默认推荐）**：[NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) · 镜像 `moefurina/ncm-api:latest`
+- **Binaryify 原版**：[Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) · 镜像 `binaryify/netease_cloud_music_api:latest`
 
 ```bash
-# 方式 A：使用 npx 直接启动
-npx NeteaseCloudMusicApi@latest
+# 方式 A：与 TSBot 同栈一键启动（后端自动探测并对接 http://ncm-api:3000/）
+docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
-# 方式 B：使用 Docker（或在 docker-compose.prebuilt.yml 中启用 --profile netease）
-# docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
+# 方式 B：使用仓库内置独立 Compose（适合 NAS / 异地部署 / 源码部署，已清空代理环境变量）
+cd deploy/ncm-api && docker compose up -d
+
+# 方式 C：本机 Node.js 一行启动
+npx @neteasecloudmusicapienhanced/api
 ```
 
 #### QQ 音乐（内建 + 托管自动续期）

@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .crypto import is_placeholder_cookie_key
 from .runtime_config import DEFINITION_BY_KEY, get_value, settings_payload, voice_config_revision
 from .voice_client import VoiceClient
 
@@ -63,8 +64,8 @@ async def run_diagnostics(session: Session, voice: VoiceClient) -> dict[str, Any
         return {"ready": False, "checks": [_check("backend", "后端配置与数据库", "error", "无法读取数据库或运行配置。", "检查数据目录权限、数据库状态，以及升级后是否保留原加密密钥。") ]}
     if pending:
         checks.append(_check("pending", "配置应用", "warning", "有已保存但尚未应用的配置。", "点击“应用并检查”后重新检查连接。"))
-    if not settings.cookie_key or settings.cookie_key in {"dev-cookie-key", "replace_with_a_long_random_key"}:
-        checks.append(_check("encryption", "启动加密密钥", "warning", "仍在使用默认加密密钥。", "新安装请在 tsbot.env 设置自己的 TSBOT_COOKIE_KEY；已有加密数据不要直接更换密钥。", required=False))
+    if is_placeholder_cookie_key(settings.cookie_key):
+        checks.append(_check("encryption", "启动加密密钥", "warning", "仍在使用默认加密密钥。", "新部署会自动生成并持久化随机密钥；若为旧库升级，请在备份后按文档迁移密钥。", required=False))
     voice_checks, music_check = await asyncio.gather(_voice_checks(voice, voice_config_revision()), _netease_check(netease_url))
     checks.extend(voice_checks)
     checks.append(music_check)

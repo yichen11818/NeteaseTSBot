@@ -27,6 +27,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 package-lock.json
+!web/package-lock.json
+!docs-site/package-lock.json
 yarn.lock
 .npm
 .eslintcache
@@ -36,8 +38,12 @@ voice-service/build/
 voice-service/target/
 web/dist/
 web/dist-demo/
+docs-site/.vitepress/dist/
+docs-site/.vitepress/cache/
 backend/data/
 data/uploads/
+.cookie_key
+data/.cookie_key
 .playwright-cli/
 output/playwright/
 
