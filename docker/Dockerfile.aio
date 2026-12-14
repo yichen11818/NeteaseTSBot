@@ -3,7 +3,7 @@
 #   - Rust TeamSpeak 3/6 voice-service (and optional Python Discord DAVE voice driver)
 #   - FastAPI backend (Python 3.11 + FFmpeg + yt-dlp)
 #   - Vue 3 Web console served by Nginx on port 8080
-#   - Optional built-in NetEase Cloud Music API (@neteasecloudmusicapienhanced/api),
+#   - Optional built-in NetEase Cloud Music API (@mf-creations/neteasecloudmusicapi),
 #     enabled with `-e TSBOT_ENABLE_NCM_API=true` (off by default).
 #
 # Quick start:
@@ -41,13 +41,13 @@ RUN npm ci
 COPY web /app/web
 RUN npm run build
 
-# Stage 3: Target-arch Node runtime + @neteasecloudmusicapienhanced/api
-FROM node:20-bookworm-slim AS ncm-builder
+# Stage 3: Target-arch Node 22 runtime + @mf-creations/neteasecloudmusicapi (MFC-Creations/NeteaseCloudMusicApi)
+FROM node:22-bookworm-slim AS ncm-builder
 
 WORKDIR /opt/ncm-api
 
 RUN npm init -y >/dev/null 2>&1 \
-    && npm install --omit=dev --no-audit --no-fund @neteasecloudmusicapienhanced/api \
+    && npm install --omit=dev --no-audit --no-fund @mf-creations/neteasecloudmusicapi \
     && npm cache clean --force
 
 # Stage 4: Final All-in-One runtime image
@@ -104,7 +104,7 @@ COPY docker/aio-entrypoint.py /app/docker/aio-entrypoint.py
 # Pre-generate gRPC stubs and smoke-check Node + Nginx configs at build time
 RUN python -c "from backend.grpc_codegen import ensure_voice_stubs; ensure_voice_stubs()" \
     && node --version \
-    && test -f /opt/ncm-api/node_modules/@neteasecloudmusicapienhanced/api/app.js \
+    && test -f /opt/ncm-api/node_modules/@mf-creations/neteasecloudmusicapi/app.js \
     && nginx -t \
     && mkdir -p /app/data /app/logs /app/music /app/tmp
 

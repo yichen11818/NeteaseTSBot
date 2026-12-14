@@ -29,7 +29,7 @@ flowchart LR
 | `backend` | Python 3.11 + FastAPI + SQLAlchemy | `8009` | 音源检索与解析、播放队列、歌词、管理员认证与加密存储、聊天指令分发、外部 REST API、WebSocket 推送 |
 | `voice-service` | Rust + Tokio + Tonic gRPC + FFmpeg + Opus | 内网 `50051` | 连接 TeamSpeak 3/6、FFmpeg 解码与实时音效/响度均衡/人声闪避、Opus 语音推流、频道消息上报、头像与简介同步 |
 | `discord-voice` | Python + `discord.py >= 2.7` + `davey` + gRPC | 内网 `50051` | 实现与 `voice-service` 完全一致的 `proto/voice.proto` 契约，支持 Discord 强制 DAVE 端到端语音加密、斜杠指令与 Embed 卡片 |
-| `ncm-api`（可选） | Node.js (`moefurina/ncm-api:latest`) | 内网 `3000` | 仅在使用网易云音乐时按需启用，提供网易云搜索/歌单/播放链接接口 |
+| `ncm-api`（可选） | Node.js (`moefurina/neteasecloudmusicapi:latest`) | 内网 `3000` | 仅在使用网易云音乐时按需启用，提供网易云搜索/歌单/播放链接接口 |
 
 ## 安全边界设计
 

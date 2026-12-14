@@ -7,7 +7,7 @@
 直接复制仓库中的 [`deploy/appstores/nas/docker-compose.nas.yml`](https://github.com/yichen11818/NeteaseTSBot/blob/main/deploy/appstores/nas/docker-compose.nas.yml) 到面板的 Docker Compose 编辑器即可部署：
 
 1. 在 NAS 新建数据目录（如 `/volume1/docker/tsbot`），或按面板提示调整 `volumes` 映射路径。
-2. 如需网易云音乐 API，可取消该 Compose 文件底部 `ncm-api` 注释（使用 `moefurina/ncm-api:latest` 并清空代理变量），或参考 [独立网易云 API 启动](/config/netease-api)。
+2. 如需网易云音乐 API，可取消该 Compose 文件底部 `ncm-api` 注释（使用 `moefurina/neteasecloudmusicapi:latest` 并清空代理变量），或参考 [独立网易云 API 启动](/config/netease-api)。
 3. 启动后访问 `http://<NAS局域网IP>:8080`，在映射出来的 `logs/initial-admin-password.txt` 中查看 `admin` 初始密码。
 
 ## 1Panel 本地应用商店

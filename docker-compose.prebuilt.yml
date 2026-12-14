@@ -49,13 +49,13 @@ services:
       - "8080:8080"
 
   # 可选：网易云音乐外部接口服务，仅在显式传入 `--profile netease` 时启动。
-  # 默认使用 NeteaseCloudMusicApiEnhanced 官方镜像（moefurina/ncm-api:latest），
+  # 默认使用 MFC-Creations/NeteaseCloudMusicApi 官方双架构镜像（moefurina/neteasecloudmusicapi:latest），
   # 也可通过 TSBOT_NCM_API_IMAGE=binaryify/netease_cloud_music_api:latest 切换。
   # 若未手动修改过网易云 API 地址，后端启动后会自动探测并对接 http://ncm-api:3000/。
   ncm-api:
     profiles:
       - netease
-    image: ${TSBOT_NCM_API_IMAGE:-moefurina/ncm-api:latest}
+    image: ${TSBOT_NCM_API_IMAGE:-moefurina/neteasecloudmusicapi:latest}
     restart: unless-stopped
     logging: *default-logging
     environment:

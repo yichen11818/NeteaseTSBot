@@ -19,7 +19,7 @@ TSBot 是一个基于 TeamSpeak（与可选 Discord）的多音源音乐机器�
   ```bash
   ./scripts/update.sh
   ```
-- **独立网易云 API 一键启动**：详见 [deploy/ncm-api/README.md](deploy/ncm-api/README.md)（上游仓库：`NeteaseCloudMusicApiEnhanced/api-enhanced` 默认镜像 `moefurina/ncm-api:latest`，以及 `Binaryify/NeteaseCloudMusicApi` 镜像 `binaryify/netease_cloud_music_api:latest`）。
+- **独立网易云 API 一键启动**：详见 [deploy/ncm-api/README.md](deploy/ncm-api/README.md)（上游活跃仓库：[MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi)，默认双架构镜像 `moefurina/neteasecloudmusicapi:latest`，以及原版备用 `Binaryify/NeteaseCloudMusicApi` 镜像 `binaryify/netease_cloud_music_api:latest`）。
 - **自动持久化加密密钥**：新部署若未设置 `TSBOT_COOKIE_KEY` 或仍保留占位符，后端首次启动会自动生成 256-bit 随机密钥并持久化写入 `./data/.cookie_key`（权限 `0600`）；已有旧部署升级时会优先检测并兼容原密文，请始终保留原密钥与 `data/`。
 
 ## 系统要求
@@ -219,7 +219,7 @@ npm.cmd --prefix web run dev
 - `docker-compose.prebuilt.yml`
 - `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
 - `docker-compose.aio.yml` 与 `docker/Dockerfile.aio`（All-in-One 单容器双架构镜像 `yumi118/neteasetsbot-aio:latest`，仅暴露 `8080`，支持 `-e TSBOT_ENABLE_NCM_API=true` 一键启停内置网易云 API 与 `-e TSBOT_VOICE_DRIVER=discord`）
-- `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/ncm-api:latest`，已清空代理环境变量）
+- `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/neteasecloudmusicapi:latest`，已清空代理环境变量）
 - `deploy/compose/`（离线便携 `docker-compose.portable.yml` 与本机回环 gRPC 调试覆盖 `docker-compose.voice-debug.yml`）
 - `docker/Dockerfile.backend`
 - `docker/Dockerfile.voice-service`
@@ -278,7 +278,7 @@ docker compose -f docker-compose.prebuilt.yml -f deploy/compose/docker-compose.v
 # Docker Hub（默认 latest；内置 restart: unless-stopped 与 json-file 日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 可选：同时启动内网网易云 API 容器（默认 moefurina/ncm-api:latest，来自 NeteaseCloudMusicApiEnhanced/api-enhanced）
+# 可选：同时启动内网网易云 API 容器（默认 moefurina/neteasecloudmusicapi:latest，来自 MFC-Creations/NeteaseCloudMusicApi）
 # 若 Web 端网易云 API 地址保持默认，后端启动后会自动探测并对接到 http://ncm-api:3000/；
 # 也可通过 TSBOT_NCM_API_IMAGE=binaryify/netease_cloud_music_api:latest 切换原版镜像
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d

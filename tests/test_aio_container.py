@@ -49,7 +49,7 @@ class AioContainerTests(unittest.TestCase):
         self.assertEqual(["ncm-api", "voice-service", "backend", "nginx"], names)
         ncm = specs[0]
         self.assertEqual("node", ncm.cmd[0])
-        self.assertIn("@neteasecloudmusicapienhanced/api/app.js", ncm.cmd[1])
+        self.assertIn("@mf-creations/neteasecloudmusicapi/app.js", ncm.cmd[1])
         self.assertEqual("127.0.0.1", ncm.env["HOST"])
         self.assertEqual("3000", ncm.env["PORT"])
         for var in aio.PROXY_ENV_VARS:
@@ -77,7 +77,8 @@ class AioContainerTests(unittest.TestCase):
         self.assertIn("TSBOT_ENABLE_NCM_API", svc["environment"])
 
         dockerfile = (ROOT / "docker" / "Dockerfile.aio").read_text(encoding="utf-8")
-        self.assertIn("@neteasecloudmusicapienhanced/api", dockerfile)
+        self.assertIn("@mf-creations/neteasecloudmusicapi", dockerfile)
+        self.assertIn("node:22-bookworm-slim", dockerfile)
         self.assertIn("nginx -t", dockerfile)
         self.assertIn("aio-entrypoint.py", dockerfile)
 

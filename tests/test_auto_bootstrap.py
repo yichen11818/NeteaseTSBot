@@ -167,7 +167,7 @@ class AutoBootstrapTests(unittest.IsolatedAsyncioTestCase):
     def test_prebuilt_compose_ncm_api_uses_enhanced_image_and_clears_proxy_env(self):
         compose = yaml.safe_load((ROOT / "docker-compose.prebuilt.yml").read_text(encoding="utf-8"))
         ncm = compose["services"]["ncm-api"]
-        self.assertIn("moefurina/ncm-api:latest", ncm["image"])
+        self.assertIn("moefurina/neteasecloudmusicapi:latest", ncm["image"])
         env = ncm["environment"]
         for var in ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
             self.assertIn(var, env)

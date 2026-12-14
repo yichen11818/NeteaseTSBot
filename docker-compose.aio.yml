@@ -1,6 +1,6 @@
 # All-in-One single-container deployment for NeteaseTSBot.
 # Bundles Web UI (8080), FastAPI backend, Rust TS3/TS6 (or Discord) voice engine,
-# and optional built-in NetEase Cloud Music API (@neteasecloudmusicapienhanced/api).
+# and optional built-in NetEase Cloud Music API (@mf-creations/neteasecloudmusicapi).
 #
 # Quick start:
 #   docker compose -f docker-compose.aio.yml up -d

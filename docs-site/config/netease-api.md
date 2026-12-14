@@ -7,7 +7,7 @@ NeteaseTSBot 的 **QQ 音乐、酷狗直连、B 站、YouTube (`yt-dlp`)、Spoti
 
 | 发行版本 | 上游 GitHub 仓库 | 推荐 Docker 镜像 | npm 一键运行 | 说明 |
 | --- | --- | --- | --- | --- |
-| **Enhanced 增强版（默认推荐）** | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `moefurina/ncm-api:latest` | `npx @neteasecloudmusicapienhanced/api` | 长期跟进接口修复，NeteaseTSBot 默认采用 |
+| **Re-Enhanced 活跃增强版（默认推荐）** | [MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi) | `moefurina/neteasecloudmusicapi:latest`（`amd64/arm64`） | `npx @mf-creations/neteasecloudmusicapi`（Node ≥ 22） | 活跃续更维护（MFC-Creations & MoeFurina），NeteaseTSBot 默认采用 |
 | **Binaryify 原版** | [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | `binaryify/netease_cloud_music_api:latest` | `npx NeteaseCloudMusicApi@latest` | 经典原版实现（已归档，仍可作为备用镜像） |
 
 ::: info 说明
@@ -82,11 +82,11 @@ docker run -d --name tsbot-ncm-api --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e http_proxy= -e https_proxy= -e no_proxy= \
   -e HTTP_PROXY= -e HTTPS_PROXY= -e NO_PROXY= \
-  moefurina/ncm-api:latest
+  moefurina/neteasecloudmusicapi:latest
 ```
 
-```bash [本机 Node.js（无需 Docker）]
-npx @neteasecloudmusicapienhanced/api
+```bash [本机 Node.js（无需 Docker，需 Node ≥ 22）]
+npx @mf-creations/neteasecloudmusicapi
 ```
 
 :::

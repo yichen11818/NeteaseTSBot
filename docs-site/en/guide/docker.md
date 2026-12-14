@@ -38,7 +38,7 @@ docker compose up -d --build
 
 ## All-in-One Single Container (One `docker run`, No Compose Needed)
 
-Bundles Nginx Web UI (`8080`), FastAPI backend, Rust TS3/TS6 & Discord DAVE voice drivers, and an optional built-in NetEase Cloud Music API (`@neteasecloudmusicapienhanced/api`) in one multi-arch (`amd64` / `arm64`) image:
+Bundles Nginx Web UI (`8080`), FastAPI backend, Rust TS3/TS6 & Discord DAVE voice drivers, and an optional built-in NetEase Cloud Music API (`@mf-creations/neteasecloudmusicapi`) in one multi-arch (`amd64` / `arm64`) image:
 
 ```bash
 docker run -d --name tsbot --restart unless-stopped \

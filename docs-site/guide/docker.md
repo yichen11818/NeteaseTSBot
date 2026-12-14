@@ -31,7 +31,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 ```
 
-- 自动拉起 `ncm-api`（默认 `moefurina/ncm-api:latest`），仅在 Docker 内网通信，不对外暴露 `3000` 端口。
+- 自动拉起 `ncm-api`（默认 `moefurina/neteasecloudmusicapi:latest`），仅在 Docker 内网通信，不对外暴露 `3000` 端口。
 - 当数据库内「网易云 API 地址」仍为默认值 `http://127.0.0.1:3000/` 时，后端启动后会自动探测并对接为 `http://ncm-api:3000/`。
 
 ### 3. Discord 语音驱动（支持强制 DAVE E2EE）
@@ -92,7 +92,7 @@ docker compose -f docker-compose.yml -f docker-compose.discord.yml up -d --build
 
 ## 方案 C：All-in-One 单容器部署（一条 `docker run`，免 Compose）
 
-适合喜欢「单容器一把梭」的新手、轻量云主机、群晖/绿联/Portainer 单容器面板或只开放一个 `8080` 端口的场景。镜像同时内置 **Web 控制台 + FastAPI 后端 + Rust TS3/TS6 与 Discord DAVE 语音引擎 + 可选网易云 API（`@neteasecloudmusicapienhanced/api`）**，支持 `linux/amd64` 与 `linux/arm64`：
+适合喜欢「单容器一把梭」的新手、轻量云主机、群晖/绿联/Portainer 单容器面板或只开放一个 `8080` 端口的场景。镜像同时内置 **Web 控制台 + FastAPI 后端 + Rust TS3/TS6 与 Discord DAVE 语音引擎 + 可选网易云 API（`@mf-creations/neteasecloudmusicapi`）**，支持 `linux/amd64` 与 `linux/arm64`：
 
 ::: code-group
 

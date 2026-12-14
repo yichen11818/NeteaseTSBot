@@ -166,7 +166,7 @@ cp tsbot.env.example tsbot.env
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 ```
 
-- 网易云 API 独立部署与上游仓库（`NeteaseCloudMusicApiEnhanced/api-enhanced` / `Binaryify/NeteaseCloudMusicApi`）：详见 **[网易云 API 专页](https://yichen11818.github.io/NeteaseTSBot/config/netease-api)** 或 [`deploy/ncm-api/`](deploy/ncm-api/README.md)。
+- 网易云 API 独立部署与上游仓库（[MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi) / `Binaryify/NeteaseCloudMusicApi`）：详见 **[网易云 API 专页](https://yichen11818.github.io/NeteaseTSBot/config/netease-api)** 或 [`deploy/ncm-api/`](deploy/ncm-api/README.md)。
 - NAS / 面板用户（1Panel、CasaOS / ZimaOS、飞牛 fnOS、群晖、绿联、Unraid）：详见 **[NAS 与面板部署](https://yichen11818.github.io/NeteaseTSBot/guide/nas)** 或 [`deploy/appstores/`](deploy/appstores/README.md)。
 
 ---

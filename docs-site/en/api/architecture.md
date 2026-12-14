@@ -20,4 +20,4 @@ flowchart LR
 - `web`: Vue 3 + TypeScript + Vite SPA served by Nginx (`8080`).
 - `backend`: Python FastAPI service (`8009`) handling search, queue, auth, encrypted secrets, chat commands, WebSockets, and `/external/*` API.
 - `voice-service` / `discord-voice`: Swappable gRPC voice engines implementing `proto/voice.proto` over internal port `50051`.
-- `ncm-api`: Optional NetEase Cloud Music API container (`moefurina/ncm-api:latest`) on internal port `3000`.
+- `ncm-api`: Optional NetEase Cloud Music API container (`moefurina/neteasecloudmusicapi:latest`) on internal port `3000`.

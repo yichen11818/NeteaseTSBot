@@ -248,7 +248,7 @@ if [ -z "$WITH_NETEASE" ]; then
   if [ "$NON_INTERACTIVE" -eq 1 ]; then
     WITH_NETEASE="true"
   else
-    printf '\n是否同时一键启动网易云音乐 API 容器（moefurina/ncm-api:latest）？\n' > /dev/tty 2>/dev/null || true
+    printf '\n是否同时一键启动网易云音乐 API 容器（moefurina/neteasecloudmusicapi:latest）？\n' > /dev/tty 2>/dev/null || true
     printf '  注：QQ 音乐、B 站、酷狗直连、YouTube、Jellyfin 均无需此容器；开启后将自动对接 http://ncm-api:3000/。\n' > /dev/tty 2>/dev/null || true
     ans="$(prompt_read "同时启动网易云 API？[Y/n]: " "Y")"
     case "$ans" in
@@ -344,7 +344,7 @@ else
     fi
     if [ "$WITH_NETEASE" = "true" ]; then
       printf 'TSBOT_NETEASE_API_BASE=http://ncm-api:3000/\n'
-      printf 'TSBOT_NCM_API_IMAGE=moefurina/ncm-api:latest\n'
+      printf 'TSBOT_NCM_API_IMAGE=moefurina/neteasecloudmusicapi:latest\n'
     fi
   } > "./tsbot.env"
   chmod 600 "./tsbot.env" 2>/dev/null || true

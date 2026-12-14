@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scrip
 1. **环境预检**：检测 `docker`、`docker compose`（v2）、Docker 守护进程权限，以及 `8080` / `8009` 端口是否被占用。
 2. **安装目录**：默认 `./neteasetsbot`（若当前目录已有 `docker-compose.prebuilt.yml` 则直接使用当前目录）。
 3. **语音驱动**：`1) TeamSpeak 3/6` 或 `2) Discord (DAVE E2EE)`。
-4. **网易云音乐 API**：询问是否同时拉起 `moefurina/ncm-api:latest` 容器，选择「是」后会自动写入 `TSBOT_NETEASE_API_BASE=http://ncm-api:3000/` 并随栈启动。
+4. **网易云音乐 API**：询问是否同时拉起 `moefurina/neteasecloudmusicapi:latest` 容器，选择「是」后会自动写入 `TSBOT_NETEASE_API_BASE=http://ncm-api:3000/` 并随栈启动。
 5. **镜像源选择**：支持 Docker Hub（`docker.io/yumi118`）、GHCR（`ghcr.io/yichen11818`）或自定义国内 Docker Hub 镜像加速域名（如 `docker.1ms.run`）。
 6. **自动启动并打印凭据**：等待后端 `/health` 就绪后，直接展示 Web 访问地址与 `logs/initial-admin-password.txt` 里的初始密码。
 

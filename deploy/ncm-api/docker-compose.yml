@@ -1,9 +1,9 @@
 # Standalone NetEase Cloud Music API launcher for NeteaseTSBot.
 #
 # Upstream repositories:
-# - Enhanced (recommended, default): https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced
-#   Docker image: moefurina/ncm-api:latest
-# - Original (archived):             https://github.com/Binaryify/NeteaseCloudMusicApi
+# - Re-Enhanced (active, default): https://github.com/MFC-Creations/NeteaseCloudMusicApi
+#   Docker image: moefurina/neteasecloudmusicapi:latest (linux/amd64 + linux/arm64)
+# - Original (archived):           https://github.com/Binaryify/NeteaseCloudMusicApi
 #   Docker image: binaryify/netease_cloud_music_api:latest
 #
 # Quick start:
@@ -20,7 +20,7 @@ x-logging: &default-logging
 
 services:
   ncm-api:
-    image: ${NCM_API_IMAGE:-moefurina/ncm-api:latest}
+    image: ${NCM_API_IMAGE:-moefurina/neteasecloudmusicapi:latest}
     container_name: tsbot-ncm-api
     restart: unless-stopped
     logging: *default-logging

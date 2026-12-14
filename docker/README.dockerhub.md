@@ -48,7 +48,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 # Optional: switch voice driver to Discord (DAVE E2EE)
 # docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
 
-# Optional: also start bundled NetEase API (moefurina/ncm-api:latest; auto-wired to http://ncm-api:3000/)
+# Optional: also start bundled NetEase API (moefurina/neteasecloudmusicapi:latest; auto-wired to http://ncm-api:3000/)
 # docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 ```
 

@@ -5,7 +5,7 @@ Supervises:
 - voice-service (Rust TS3/TS6) or discord_voice (Python Discord DAVE) on loopback 127.0.0.1:50051
 - FastAPI backend on TSBOT_HOST:TSBOT_PORT (default 127.0.0.1:8009)
 - Nginx web console + /api reverse proxy on port 8080
-- Optional NetEase Cloud Music API (@neteasecloudmusicapienhanced/api) on 127.0.0.1:3000
+- Optional NetEase Cloud Music API (@mf-creations/neteasecloudmusicapi) on 127.0.0.1:3000
   when TSBOT_ENABLE_NCM_API=true (with inherited proxy env vars cleared).
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ PROXY_ENV_VARS = (
     "NO_PROXY",
 )
 
-NCM_API_ENTRY = "/opt/ncm-api/node_modules/@neteasecloudmusicapienhanced/api/app.js"
+NCM_API_ENTRY = "/opt/ncm-api/node_modules/@mf-creations/neteasecloudmusicapi/app.js"
 TRUTHY = {"1", "true", "yes", "on"}
 
 

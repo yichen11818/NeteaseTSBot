@@ -128,7 +128,7 @@ if ($null -eq $WithNetease) {
         $WithNetease = $true
     } else {
         Write-Host ""
-        Write-Host "是否同时一键启动网易云音乐 API 容器（moefurina/ncm-api:latest）？"
+        Write-Host "是否同时一键启动网易云音乐 API 容器（moefurina/neteasecloudmusicapi:latest）？"
         Write-Host "  注：QQ 音乐、B 站、酷狗直连、YouTube、Jellyfin 均无需此容器；开启后将自动对接 http://ncm-api:3000/。"
         $ans = Read-Default "同时启动网易云 API？[Y/n]" "Y"
         $WithNetease = -not ($ans -in @("n", "N", "no", "NO", "false"))
@@ -205,7 +205,7 @@ try {
         }
         if ($WithNetease) {
             $lines += "TSBOT_NETEASE_API_BASE=http://ncm-api:3000/"
-            $lines += "TSBOT_NCM_API_IMAGE=moefurina/ncm-api:latest"
+            $lines += "TSBOT_NCM_API_IMAGE=moefurina/neteasecloudmusicapi:latest"
         }
         Write-Utf8NoBom $envPath (($lines -join "`n") + "`n")
         Write-Ok "已生成 tsbot.env（包含随机 256-bit 加密密钥）"

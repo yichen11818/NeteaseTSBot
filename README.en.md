@@ -166,7 +166,7 @@ cp tsbot.env.example tsbot.env
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 ```
 
-- Standalone NetEase API & upstream repos (`NeteaseCloudMusicApiEnhanced/api-enhanced` / `Binaryify/NeteaseCloudMusicApi`): see **[NetEase API Guide](https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api)** or [`deploy/ncm-api/`](deploy/ncm-api/README.md).
+- Standalone NetEase API & upstream repos ([MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi) / `Binaryify/NeteaseCloudMusicApi`): see **[NetEase API Guide](https://yichen11818.github.io/NeteaseTSBot/en/config/netease-api)** or [`deploy/ncm-api/`](deploy/ncm-api/README.md).
 - NAS & Panel Users (1Panel, CasaOS / ZimaOS, fnOS, Synology, Unraid): see **[NAS & App Stores](https://yichen11818.github.io/NeteaseTSBot/en/guide/nas)** or [`deploy/appstores/`](deploy/appstores/README.md).
 
 ---

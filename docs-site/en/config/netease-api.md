@@ -6,7 +6,7 @@ QQ Music, Kugou Direct, Bilibili, YouTube (`yt-dlp`), Spotify link bridge, Jelly
 
 | Variant | Upstream GitHub Repo | Docker Image | npm One-Liner | Notes |
 | --- | --- | --- | --- | --- |
-| **Enhanced (Recommended Default)** | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `moefurina/ncm-api:latest` | `npx @neteasecloudmusicapienhanced/api` | Actively maintained endpoints; default in NeteaseTSBot |
+| **Re-Enhanced (Active Default)** | [MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi) | `moefurina/neteasecloudmusicapi:latest` (`amd64/arm64`) | `npx @mf-creations/neteasecloudmusicapi` (Node ≥ 22) | Actively maintained revival (MFC-Creations & MoeFurina); default in NeteaseTSBot |
 | **Original (Archived)** | [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | `binaryify/netease_cloud_music_api:latest` | `npx NeteaseCloudMusicApi@latest` | Classic upstream image (fallback option) |
 
 ## Four One-Click Launch Options
@@ -48,7 +48,7 @@ docker run -d --name tsbot-ncm-api --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e http_proxy= -e https_proxy= -e no_proxy= \
   -e HTTP_PROXY= -e HTTPS_PROXY= -e NO_PROXY= \
-  moefurina/ncm-api:latest
+  moefurina/neteasecloudmusicapi:latest
 ```
 
 ## Address Mapping & Pitfalls

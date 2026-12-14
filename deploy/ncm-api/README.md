@@ -9,8 +9,8 @@ NeteaseTSBot 的 **QQ 音乐、B 站、酷狗直连、YouTube (`yt-dlp`)、Jelly
 
 | 版本 | 上游 GitHub 仓库 | Docker 镜像 | npm 一键运行 | 说明 |
 | --- | --- | --- | --- | --- |
-| **Enhanced 增强版（默认推荐）** | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `moefurina/ncm-api:latest` | `npx @neteasecloudmusicapienhanced/api` | 接口更新较新，推荐默认使用 |
-| **Binaryify 原版** | [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | `binaryify/netease_cloud_music_api:latest` | `npx NeteaseCloudMusicApi@latest` | 经典原版仓库（已归档） |
+| **Re-Enhanced 活跃增强版（默认推荐）** | [MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi) | `moefurina/neteasecloudmusicapi:latest`（`amd64/arm64`） | `npx @mf-creations/neteasecloudmusicapi`（需 Node ≥ 22） | 活跃续更版（由 MFC-Creations & MoeFurina 维护），推荐默认使用 |
+| **Binaryify 原版** | [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | `binaryify/netease_cloud_music_api:latest` | `npx NeteaseCloudMusicApi@latest` | 经典原版仓库（已归档，可作备用） |
 
 > 提示：两个上游仓库均为第三方开源项目，与 NeteaseTSBot 相互独立。
 
@@ -63,13 +63,13 @@ docker run -d --name tsbot-ncm-api --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e http_proxy= -e https_proxy= -e no_proxy= \
   -e HTTP_PROXY= -e HTTPS_PROXY= -e NO_PROXY= \
-  moefurina/ncm-api:latest
+  moefurina/neteasecloudmusicapi:latest
 ```
 
-**本机 Node.js（无需 Docker）：**
+**本机 Node.js（无需 Docker，需 Node.js ≥ 22）：**
 
 ```bash
-npx @neteasecloudmusicapienhanced/api
+npx @mf-creations/neteasecloudmusicapi
 ```
 
 ---

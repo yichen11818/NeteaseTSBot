@@ -50,7 +50,7 @@ class InstallScriptsAndNcmApiTests(unittest.TestCase):
                 self.assertIn("yumi118", text)
                 self.assertIn("yichen11818", text)
                 self.assertIn("ghcr.io", text)
-                self.assertIn("moefurina/ncm-api:latest", text)
+                self.assertIn("moefurina/neteasecloudmusicapi:latest", text)
                 self.assertIn("http://ncm-api:3000/", text)
                 self.assertIn("docker-compose.prebuilt.yml", text)
                 self.assertIn("docker-compose.discord.yml", text)
@@ -64,14 +64,14 @@ class InstallScriptsAndNcmApiTests(unittest.TestCase):
 
         data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
         ncm = data["services"]["ncm-api"]
-        self.assertIn("moefurina/ncm-api:latest", ncm["image"])
+        self.assertIn("moefurina/neteasecloudmusicapi:latest", ncm["image"])
         self.assertIn("healthcheck", ncm)
         env = ncm["environment"]
         for var in ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
             self.assertEqual("", env[var])
 
         readme = readme_path.read_text(encoding="utf-8")
-        self.assertIn("NeteaseCloudMusicApiEnhanced/api-enhanced", readme)
+        self.assertIn("MFC-Creations/NeteaseCloudMusicApi", readme)
         self.assertIn("Binaryify/NeteaseCloudMusicApi", readme)
 
     def test_powershell_install_script_syntax_valid(self):
