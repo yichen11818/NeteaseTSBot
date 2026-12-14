@@ -1,0 +1,40 @@
+# All-in-One single-container deployment for NeteaseTSBot.
+# Bundles Web UI (8080), FastAPI backend, Rust TS3/TS6 (or Discord) voice engine,
+# and optional built-in NetEase Cloud Music API (@neteasecloudmusicapienhanced/api).
+#
+# Quick start:
+#   docker compose -f docker-compose.aio.yml up -d
+#
+# Enable built-in NetEase Cloud Music API (binds loopback 127.0.0.1:3000 inside container):
+#   TSBOT_ENABLE_NCM_API=true docker compose -f docker-compose.aio.yml up -d
+#
+# Switch voice driver to Discord (DAVE E2EE):
+#   TSBOT_VOICE_DRIVER=discord docker compose -f docker-compose.aio.yml up -d
+
+services:
+  tsbot:
+    image: ${TSBOT_IMAGE_REGISTRY:-docker.io}/${TSBOT_IMAGE_NAMESPACE:-yumi118}/${TSBOT_IMAGE_REPO:-neteasetsbot}-aio:${TSBOT_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.aio
+    container_name: tsbot-aio
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "${TSBOT_WEB_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # Set to true to enable the built-in NetEase Cloud Music API on internal 127.0.0.1:3000
+      TSBOT_ENABLE_NCM_API: ${TSBOT_ENABLE_NCM_API:-false}
+      # Choose teamspeak (default) or discord
+      TSBOT_VOICE_DRIVER: ${TSBOT_VOICE_DRIVER:-teamspeak}
+      # Leaving TSBOT_COOKIE_KEY empty auto-generates and persists /app/data/.cookie_key
+      TSBOT_COOKIE_KEY: ${TSBOT_COOKIE_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./music:/app/music:ro

@@ -33,9 +33,17 @@ docker compose up -d
 NCM_API_BIND=0.0.0.0 NCM_API_PORT=3000 docker compose up -d
 ```
 
-### 4. One-Line Docker / `npx`
+### 4. All-in-One Single Container (Built-in Toggle) or Standalone `docker run`
 
 ```bash
+# Single-container AIO with built-in NetEase API (loopback 127.0.0.1:3000 inside container)
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data -v ./logs:/app/logs -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+
+# Or run standalone ncm-api container
 docker run -d --name tsbot-ncm-api --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e http_proxy= -e https_proxy= -e no_proxy= \

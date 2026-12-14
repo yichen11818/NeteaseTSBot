@@ -193,7 +193,22 @@ curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scrip
 irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
 ```
 
-### Option 2: Manual Docker Compose (Prebuilt `amd64/arm64` Images)
+### Option 2: All-in-One Single Container (One `docker run`, Optional Built-in NetEase API)
+
+```bash
+# Multi-arch linux/amd64 + linux/arm64; exposes only port 8080 with auto-persisted encryption key
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
+> Or via single-service Compose: `TSBOT_ENABLE_NCM_API=true docker compose -f docker-compose.aio.yml up -d` (also on `ghcr.io/yichen11818/neteasetsbot-aio:latest`; pass `-e TSBOT_VOICE_DRIVER=discord` for Discord).
+
+### Option 3: Manual Multi-Container Docker Compose (Prebuilt `amd64/arm64` Images)
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git

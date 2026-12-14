@@ -218,6 +218,7 @@ npm.cmd --prefix web run dev
 - `docker-compose.yml`
 - `docker-compose.prebuilt.yml`
 - `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
+- `docker-compose.aio.yml` 与 `docker/Dockerfile.aio`（All-in-One 单容器双架构镜像 `yumi118/neteasetsbot-aio:latest`，仅暴露 `8080`，支持 `-e TSBOT_ENABLE_NCM_API=true` 一键启停内置网易云 API 与 `-e TSBOT_VOICE_DRIVER=discord`）
 - `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/ncm-api:latest`，已清空代理环境变量）
 - `Dockerfile.backend`
 - `Dockerfile.voice-service`

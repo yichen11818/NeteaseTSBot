@@ -67,6 +67,16 @@ curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scrip
 irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
 ```
 
+```bash [Docker 单容器 All-in-One（内置可选网易云 API）]
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
 ```bash [Docker Compose 手动（含网易云 API）]
 git clone https://github.com/yichen11818/NeteaseTSBot.git
 cd NeteaseTSBot

@@ -90,6 +90,45 @@ docker compose -f docker-compose.yml -f docker-compose.discord.yml up -d --build
 
 ---
 
+## 方案 C：All-in-One 单容器部署（一条 `docker run`，免 Compose）
+
+适合喜欢「单容器一把梭」的新手、轻量云主机、群晖/绿联/Portainer 单容器面板或只开放一个 `8080` 端口的场景。镜像同时内置 **Web 控制台 + FastAPI 后端 + Rust TS3/TS6 与 Discord DAVE 语音引擎 + 可选网易云 API（`@neteasecloudmusicapienhanced/api`）**，支持 `linux/amd64` 与 `linux/arm64`：
+
+::: code-group
+
+```bash [docker run 一行启动（含内置网易云 API）]
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
+```bash [docker-compose.aio.yml 单服务编排]
+TSBOT_ENABLE_NCM_API=true docker compose -f docker-compose.aio.yml up -d
+```
+
+```bash [GHCR 镜像 + Discord 语音驱动]
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_VOICE_DRIVER=discord \
+  -e TSBOT_ENABLE_NCM_API=true \
+  ghcr.io/yichen11818/neteasetsbot-aio:latest
+```
+
+:::
+
+- `TSBOT_ENABLE_NCM_API` 默认 `false`；设为 `true` 时自动在容器内部 `127.0.0.1:3000` 拉起增强版网易云 API（自动清空代理变量），后端默认地址 `http://127.0.0.1:3000/` 直接连通，无需额外配置。
+- 未配置 `TSBOT_COOKIE_KEY` 时自动在 `/app/data/.cookie_key` 生成并持久化随机 256-bit 密钥。
+- 多服务器统一管理或独立扩缩容场景，仍推荐使用多容器方案 A 或 [多服务器指南](/guide/multi-server)。
+
+---
+
 ## 默认端口、挂载卷与安全网络设计
 
 | 服务 | 默认暴露端口 | 说明 |

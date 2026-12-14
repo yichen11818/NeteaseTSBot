@@ -36,6 +36,22 @@ TSBOT_IMAGE_TAG=v1.4.1 docker compose -f docker-compose.prebuilt.yml up -d
 docker compose up -d --build
 ```
 
+## All-in-One Single Container (One `docker run`, No Compose Needed)
+
+Bundles Nginx Web UI (`8080`), FastAPI backend, Rust TS3/TS6 & Discord DAVE voice drivers, and an optional built-in NetEase Cloud Music API (`@neteasecloudmusicapienhanced/api`) in one multi-arch (`amd64` / `arm64`) image:
+
+```bash
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
+Or via single-service Compose: `TSBOT_ENABLE_NCM_API=true docker compose -f docker-compose.aio.yml up -d` (also published at `ghcr.io/yichen11818/neteasetsbot-aio:latest`; set `-e TSBOT_VOICE_DRIVER=discord` for Discord).
+
 ## Network & Ports
 
 - `web`: `8080:8080` (Nginx + Web UI + `/api/*` reverse proxy)

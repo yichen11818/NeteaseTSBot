@@ -193,7 +193,22 @@ curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scrip
 irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
 ```
 
-### 方式二：手动 Docker Compose（预构建双架构 `amd64/arm64` 镜像）
+### 方式二：All-in-One 单容器一条命令启动（免 Compose，含可选内置网易云 API）
+
+```bash
+# 双架构 linux/amd64 + linux/arm64；仅暴露 8080 端口，自动生成持久化加密密钥
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
+  -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
+> 也可用单服务编排 `TSBOT_ENABLE_NCM_API=true docker compose -f docker-compose.aio.yml up -d`（支持 `-e TSBOT_VOICE_DRIVER=discord` 切换 Discord 驱动，GHCR 地址 `ghcr.io/yichen11818/neteasetsbot-aio:latest`）。
+
+### 方式三：手动多容器 Docker Compose（预构建双架构 `amd64/arm64` 镜像）
 
 ```bash
 git clone https://github.com/yichen11818/NeteaseTSBot.git

@@ -65,11 +65,19 @@ docker compose up -d
 NCM_API_BIND=0.0.0.0 NCM_API_PORT=3000 docker compose up -d
 ```
 
-### 方式四：单行命令启动（Docker / Node.js）
+### 方式四：单行命令启动（Docker / Node.js / AIO 单容器内置）
 
 ::: code-group
 
-```bash [Docker 单行启动]
+```bash [AIO 单容器内置开启（最省事）]
+docker run -d --name tsbot --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data -v ./logs:/app/logs -v ./music:/app/music:ro \
+  -e TSBOT_ENABLE_NCM_API=true \
+  yumi118/neteasetsbot-aio:latest
+```
+
+```bash [Docker 独立容器单行启动]
 docker run -d --name tsbot-ncm-api --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e http_proxy= -e https_proxy= -e no_proxy= \
