@@ -11,6 +11,7 @@ TSBot 是一个基于 TeamSpeak（与可选 Discord）的多音源音乐机器�
   ```bash
   curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
   ```
+- **Windows 免 Docker 绿色一键包**（解压双击 `启动TSBot.bat` 即用，内置嵌入式 Python、`voice-service.exe`、`ffmpeg.exe` 与单端口 Web 控制台）：前往 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases/latest) 下载 `tsbot-v*-windows-x64-full.zip`（含内置网易云 API）或 `tsbot-v*-windows-x64-portable.zip`（标准轻量版），详见 [Windows 绿色一键包指南](https://yichen11818.github.io/NeteaseTSBot/guide/windows-portable)。
 - **Windows PowerShell 一键安装**（需已启动 Docker Desktop）：
   ```powershell
   irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex

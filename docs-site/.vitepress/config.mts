@@ -92,6 +92,7 @@ export default defineConfig({
               text: '开始使用',
               items: [
                 { text: '5 分钟快速上手', link: '/guide/getting-started' },
+                { text: 'Windows 绿色一键包与下载', link: '/guide/windows-portable' },
                 { text: '一键脚本部署（推荐）', link: '/guide/install-script' },
                 { text: 'Docker Compose 部署', link: '/guide/docker' },
                 { text: 'NAS / 面板应用商店', link: '/guide/nas' },
@@ -172,6 +173,7 @@ export default defineConfig({
               text: 'Getting Started',
               items: [
                 { text: '5-Minute Quick Start', link: '/en/guide/getting-started' },
+                { text: 'Windows Portable & Downloads', link: '/en/guide/windows-portable' },
                 { text: 'One-Click Install Script', link: '/en/guide/install-script' },
                 { text: 'Docker Compose Guide', link: '/en/guide/docker' },
                 { text: 'NAS & App Stores', link: '/en/guide/nas' },

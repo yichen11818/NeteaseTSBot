@@ -382,9 +382,17 @@ jobs:
           short-description: ${{ matrix.short_desc }}
           readme-filepath: ./docker/README.dockerhub.md
 
-  package:
+  package-linux:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout source
@@ -395,6 +403,7 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
         run: |
           if [ "$REF_TYPE" = 'tag' ]; then
             raw_version="$REF_NAME"
@@ -404,7 +413,7 @@ jobs:
             raw_version="manual-${GITHUB_SHA::7}"
           fi
           version="$(echo "$raw_version" | sed 's#[^A-Za-z0-9._-]#-#g')"
-          bundle="tsbot-${version}-linux-amd64"
+          bundle="tsbot-${version}-linux-${ARCH}"
           archive="${bundle}.tar.gz"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "bundle=${bundle}" >> "$GITHUB_OUTPUT"
@@ -413,7 +422,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -431,9 +440,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build voice-service
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: cargo build --manifest-path voice-service/Cargo.toml --release
 
-      - name: Create release bundle
+      - name: Create Linux release bundle
         run: |
           bundle_dir="$RUNNER_TEMP/${{ steps.pkg.outputs.bundle }}"
           mkdir -p "$bundle_dir/bin" "$bundle_dir/web"
@@ -442,39 +453,172 @@ jobs:
           git archive HEAD | tar -x -C "$bundle_dir"
           rsync -a web/dist/ "$bundle_dir/web/dist/"
           install -m 755 voice-service/target/release/voice-service "$bundle_dir/bin/voice-service"
+          install -m 755 scripts/release/linux-start.sh "$bundle_dir/start.sh"
+          install -m 755 scripts/release/linux-stop.sh "$bundle_dir/stop.sh"
           mkdir -p dist
           tar -C "$RUNNER_TEMP" -czf "dist/${{ steps.pkg.outputs.archive }}" "${{ steps.pkg.outputs.bundle }}"
-          (cd dist && sha256sum "${{ steps.pkg.outputs.archive }}" > SHA256SUMS.txt)
 
-      - name: Upload package artifacts
+      - name: Upload Linux bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.pkg.outputs.bundle }}
+          name: release-linux-${{ matrix.arch }}
+          path: dist/${{ steps.pkg.outputs.archive }}
+          retention-days: 14
+
+  package-windows:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Compute package metadata
+        id: pkg
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          if ($env:REF_TYPE -eq 'tag') {
+            $raw = $env:REF_NAME
+          } elseif ($env:REF_TYPE -eq 'branch') {
+            $raw = "$($env:REF_NAME)-$($env:SHA.Substring(0, 7))"
+          } else {
+            $raw = "manual-$($env:SHA.Substring(0, 7))"
+          }
+          $ver = $raw -replace '[^A-Za-z0-9._-]', '-'
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web assets
+        shell: pwsh
+        run: |
+          npm ci --prefix web
+          npm --prefix web run build
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build voice-service.exe
+        shell: pwsh
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: cargo build --manifest-path voice-service/Cargo.toml --release
+
+      - name: Build Windows portable Standard and Full bundles
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release/build_windows_portable.ps1 -Version "${{ steps.pkg.outputs.version }}"
+
+      - name: Upload Windows bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
           path: |
-            dist/${{ steps.pkg.outputs.archive }}
-            dist/SHA256SUMS.txt
+            dist/tsbot-*-windows-x64-portable.zip
+            dist/tsbot-*-windows-x64-full.zip
+          retention-days: 14
+
+  package-deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build lightweight Docker & NAS deploy bundle
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = 'tag' ]; then
+            raw_version="$REF_NAME"
+          elif [ "$REF_TYPE" = 'branch' ]; then
+            raw_version="$REF_NAME-${GITHUB_SHA::7}"
+          else
+            raw_version="manual-${GITHUB_SHA::7}"
+          fi
+          version="$(echo "$raw_version" | sed 's#[^A-Za-z0-9._-]#-#g')"
+          bundle="tsbot-${version}-deploy-bundle"
+          stage="$RUNNER_TEMP/${bundle}"
+          mkdir -p "$stage/scripts" "$stage/deploy"
+          cp docker-compose.prebuilt.yml docker-compose.discord.yml docker-compose.aio.yml tsbot.env.example servers.example.json HOWTOSTART.md LICENSE "$stage/"
+          cp scripts/install.sh scripts/install.ps1 scripts/update.sh scripts/multi_server.py "$stage/scripts/"
+          cp -r deploy/ncm-api deploy/appstores deploy/compose "$stage/deploy/"
+          mkdir -p dist
+          python3 -c '
+          import os, sys, zipfile
+          src, dst = sys.argv[1], sys.argv[2]
+          parent = os.path.dirname(os.path.abspath(src))
+          with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for root, dirs, files in os.walk(src):
+                  dirs.sort(); files.sort()
+                  for fn in files:
+                      full = os.path.join(root, fn)
+                      zf.write(full, os.path.relpath(full, parent))
+          ' "$stage" "dist/${bundle}.zip"
+
+      - name: Upload deploy bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-deploy-bundle
+          path: dist/tsbot-*-deploy-bundle.zip
           retention-days: 14
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name != 'pull_request'
-    needs: [publish, package]
+    needs: [publish, package-linux, package-windows, package-deploy]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release notes
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Download release bundle
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: tsbot-*
+          pattern: release-*
           path: dist
           merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd dist
+          LC_ALL=C ls -1 *.zip *.tar.gz | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Render standardized GitHub Release notes
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          ns="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
+          if [ -z "$ns" ]; then ns="${GITHUB_REPOSITORY_OWNER}"; fi
+          python3 scripts/render_release_notes.py \
+            --tag "${GITHUB_REF_NAME}" \
+            --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
+            --assets-dir dist \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dockerhub-namespace "$ns" \
+            --output /tmp/release-body.md
 
       - name: Publish release assets and notes
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            dist/*.zip
             dist/*.tar.gz
             dist/SHA256SUMS.txt
-          body_path: docs/releases/${{ github.ref_name }}.md
+          body_path: /tmp/release-body.md
           fail_on_unmatched_files: true

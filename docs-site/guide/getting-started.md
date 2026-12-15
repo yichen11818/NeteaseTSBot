@@ -17,6 +17,7 @@
 | 部署场景 | 推荐方式 | 难度 | 入口 |
 | --- | --- | --- | --- |
 | Linux VPS / 云服务器 / macOS | 一键安装脚本 `install.sh` | ⭐ 最简单 | [一键脚本部署](/guide/install-script) |
+| Windows 10/11（免 Docker 双击即用） | Windows 绿色一键包（标准版 / 含网易云全功能版） | ⭐ 最简单 | [Windows 绿色一键包](/guide/windows-portable) |
 | Windows 10/11（已装 Docker Desktop） | PowerShell 脚本 `install.ps1` | ⭐ 最简单 | [一键脚本部署](/guide/install-script) |
 | 已有 Docker 环境、想手动掌控 Compose | `docker-compose.prebuilt.yml` | ⭐⭐ 简单 | [Docker Compose 部署](/guide/docker) |
 | 1Panel / CasaOS / 飞牛 fnOS / 群晖 / Unraid | 应用商店模板或零 clone Compose | ⭐ 简单 | [NAS 与面板部署](/guide/nas) |

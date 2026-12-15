@@ -37,6 +37,7 @@ Once the voice indicator turns green, open **Search** and play any track, or typ
 
 ## Next Steps
 
+- [Windows Portable One-Click Bundles & Downloads](/en/guide/windows-portable)
 - [One-Click Install Script](/en/guide/install-script)
 - [NetEase API Repositories & One-Click Launch](/en/config/netease-api)
 - [Music Sources & Quality](/en/config/sources)
