@@ -25,6 +25,10 @@ _DESKTOP_PLAYBACK_USER_AGENT = (
 class NeteaseClient:
     def __init__(self) -> None:
         self._base = settings.netease_api_base.rstrip("/")
+        self._random_cn_ip = bool(getattr(settings, "netease_random_cn_ip", False))
+
+    def set_random_cn_ip(self, enabled: bool) -> None:
+        self._random_cn_ip = bool(enabled)
 
     def _ensure_pc_os_cookie(self, cookie: str | None) -> str | None:
         if not cookie:
@@ -39,6 +43,9 @@ class NeteaseClient:
 
     async def _get(self, path: str, *, params: dict[str, Any] | None = None, cookie: str | None = None) -> dict[str, Any]:
         headers: dict[str, str] = {}
+        query = dict(params) if params is not None else {}
+        if self._random_cn_ip and "randomCNIP" not in query:
+            query["randomCNIP"] = "true"
         if cookie:
             # httpx will reject header values containing newlines/control chars.
             c = cookie.strip()
@@ -47,11 +54,25 @@ class NeteaseClient:
             c = c.replace("\r", "").replace("\n", "")
             headers["Cookie"] = c
         async with httpx.AsyncClient(timeout=20, headers=headers) as client:
-            r = await client.get(f"{self._base}{path}", params=params)
+            r = await client.get(f"{self._base}{path}", params=query or None)
             r.raise_for_status()
             return r.json()
 
+    async def cloudsearch(self, keywords: str, limit: int = 20, offset: int = 0, type_: int = 1) -> dict[str, Any]:
+        """新版云搜索（直接返回专辑封面 al.picUrl、VIP 标识 fee 等完整字段）"""
+        return await self._get(
+            "/cloudsearch",
+            params={"keywords": keywords, "limit": limit, "offset": offset, "type": type_},
+        )
+
     async def search(self, keywords: str, limit: int = 20, offset: int = 0, type_: int = 1) -> dict[str, Any]:
+        """优先使用 /cloudsearch，遇到旧版 API 不兼容或异常时自动回退 /search"""
+        try:
+            data = await self.cloudsearch(keywords=keywords, limit=limit, offset=offset, type_=type_)
+            if isinstance(data, dict) and data.get("code") in (None, 200) and isinstance(data.get("result"), dict):
+                return data
+        except Exception:
+            pass
         return await self._get(
             "/search",
             params={"keywords": keywords, "limit": limit, "offset": offset, "type": type_},
@@ -72,11 +93,36 @@ class NeteaseClient:
         }
         return await self._get("/song/url/v1", params=params, cookie=self._ensure_pc_os_cookie(cookie))
 
+    async def song_url_match(
+        self,
+        song_id: str,
+        sources: str | None = None,
+        cookie: str | None = None,
+    ) -> dict[str, Any]:
+        """灰歌 / VIP 试听解灰接口（MFC-Creations/NeteaseCloudMusicApi 内置 UnblockNeteaseMusic）"""
+        params: dict[str, Any] = {"id": song_id, "timestamp": int(time.time() * 1000)}
+        cleaned = ",".join(part.strip() for part in str(sources or "").split(",") if part.strip())
+        if cleaned:
+            params["source"] = cleaned
+        return await self._get("/song/url/match", params=params, cookie=cookie)
+
     async def song_detail(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:
         return await self._get("/song/detail", params={"ids": song_id}, cookie=cookie)
 
     async def lyric(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:
         return await self._get("/lyric", params={"id": song_id}, cookie=cookie)
+
+    async def lyric_new(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:
+        """新版逐字歌词接口（返回 yrc / ytlrc / romalrc），旧版 API 自动回退 /lyric"""
+        try:
+            data = await self._get("/lyric/new", params={"id": song_id}, cookie=cookie)
+            if isinstance(data, dict) and data.get("code") in (None, 200) and (
+                data.get("yrc") or data.get("lrc") or data.get("tlyric")
+            ):
+                return data
+        except Exception:
+            pass
+        return await self.lyric(song_id, cookie=cookie)
 
     async def playlist_detail(self, playlist_id: str, cookie: str | None = None) -> dict[str, Any]:
         return await self._get("/playlist/detail", params={"id": playlist_id}, cookie=cookie)
@@ -185,11 +231,31 @@ class NeteaseClient:
 
     async def recommend_songs(self, cookie: str) -> dict[str, Any]:
         """每日推荐歌曲"""
-        return await self._get("/recommend/songs", cookie=cookie)
+        return await self._get(
+            "/recommend/songs",
+            params={"timestamp": int(time.time() * 1000)},
+            cookie=cookie,
+        )
 
     async def recommend_resource(self, cookie: str) -> dict[str, Any]:
         """每日推荐歌单"""
-        return await self._get("/recommend/resource", cookie=cookie)
+        return await self._get(
+            "/recommend/resource",
+            params={"timestamp": int(time.time() * 1000)},
+            cookie=cookie,
+        )
+
+    async def toplist(self) -> dict[str, Any]:
+        """官方排行榜列表"""
+        return await self._get("/toplist")
+
+    async def personal_fm(self, cookie: str) -> dict[str, Any]:
+        """私人 FM"""
+        return await self._get(
+            "/personal_fm",
+            params={"timestamp": int(time.time() * 1000)},
+            cookie=cookie,
+        )
 
     # 歌手相关功能
     async def artist_top_song(self, artist_id: str) -> dict[str, Any]:

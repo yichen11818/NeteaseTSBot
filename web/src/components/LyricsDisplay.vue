@@ -2,13 +2,28 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { apiGet } from '../api'
 import { useI18n } from '../i18n'
+import { hostStorageKey } from '../hostRuntime'
+import {
+  hasTimedWords,
+  wordSweepProgress,
+  type LyricLine,
+  type LyricLineState,
+  type LyricWord,
+} from '../utils/lyricsWord'
+
+export type { LyricLine, LyricWord }
 
 const { bi } = useI18n()
 
-export interface LyricLine {
-  time: number
-  text: string
-  trans?: string
+const ROMAJI_STORAGE_KEY = hostStorageKey('tsbot:lyrics:show-romaji')
+const showRomaji = ref<boolean>(
+  typeof localStorage === 'undefined' ? true : localStorage.getItem(ROMAJI_STORAGE_KEY) !== '0',
+)
+function toggleRomaji() {
+  showRomaji.value = !showRomaji.value
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(ROMAJI_STORAGE_KEY, showRomaji.value ? '1' : '0')
+  }
 }
 
 const props = defineProps<{
@@ -59,13 +74,38 @@ const currentLineIndex = computed(() => {
   return index
 })
 
+const hasRomaji = computed(() => lyrics.value.some((line) => Boolean(line.romaji && line.romaji.trim())))
+
+function getLineState(index: number): LyricLineState {
+  if (index < currentLineIndex.value) return 'past'
+  if (index === currentLineIndex.value) return 'active'
+  return 'upcoming'
+}
+
+function getWordStyle(word: LyricWord, lineIndex: number): Record<string, string> {
+  const progress = wordSweepProgress(word, safeCurrentTime.value, getLineState(lineIndex))
+  return {
+    '--word-sweep': progress.toFixed(4),
+  }
+}
+
+function isWordSinging(word: LyricWord, lineIndex: number): boolean {
+  if (lineIndex !== currentLineIndex.value) return false
+  const p = wordSweepProgress(word, safeCurrentTime.value, 'active')
+  return p > 0 && p < 1
+}
+
 function lineSweepProgress(index: number): number {
   if (index < currentLineIndex.value) return 1
   if (index > currentLineIndex.value || currentLineIndex.value < 0) return 0
   const line = lyrics.value[index]
   if (!line) return 0
   const nextLine = lyrics.value[index + 1]
-  const span = nextLine ? Math.max(0.8, nextLine.time - line.time) : 6
+  const span = line.end_time && line.end_time > line.time
+    ? Math.max(0.5, line.end_time - line.time)
+    : nextLine
+      ? Math.max(0.8, nextLine.time - line.time)
+      : 6
   return Math.max(0, Math.min(1, (safeCurrentTime.value - line.time) / span))
 }
 
@@ -332,6 +372,25 @@ function getLineStyle(index: number) {
         class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-16 bg-gradient-to-t from-black/50 to-transparent"
       />
 
+      <button
+        v-if="hasRomaji && !loading && !error && lyrics.length"
+        type="button"
+        @click="toggleRomaji"
+        :title="showRomaji ? bi('隐藏罗马音', 'Hide Romaji') : bi('显示罗马音', 'Show Romaji')"
+        class="absolute right-3 top-3 z-20 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide backdrop-blur-md transition-all border"
+        :class="
+          isDarkSurface
+            ? showRomaji
+              ? 'bg-white/20 text-white border-white/30'
+              : 'bg-white/10 text-white/60 border-white/15 hover:text-white'
+            : showRomaji
+              ? 'bg-black/10 text-gray-900 border-black/15'
+              : 'bg-black/5 text-gray-500 border-black/10 hover:text-gray-800'
+        "
+      >
+        {{ bi('音', 'RO') }}
+      </button>
+
       <div v-if="loading" class="flex h-full items-center justify-center">
         <div
           class="h-8 w-8 animate-spin rounded-full border-b-2"
@@ -386,10 +445,34 @@ function getLineStyle(index: number) {
             @click="handleLineClick(line)"
           >
             <span
+              v-if="index === currentLineIndex && hasTimedWords(line)"
+              class="block lyric-word-line"
+              :class="isDarkSurface ? 'lyric-word-line--dark' : 'lyric-word-line--light'"
+            >
+              <span
+                v-for="(word, wIdx) in line.words"
+                :key="`${index}-w-${wIdx}`"
+                class="lyric-word"
+                :class="{ 'lyric-word--singing': isAmll && isWordSinging(word, index) }"
+                :style="getWordStyle(word, index)"
+              >{{ word.text }}</span>
+            </span>
+            <span
+              v-else
               class="block"
               :class="isAmll && index === currentLineIndex ? 'amll-sweep-text' : ''"
             >
               {{ line.text }}
+            </span>
+            <span
+              v-if="showRomaji && line.romaji"
+              class="mt-1 block font-normal tracking-wide"
+              :class="[
+                isAmll ? 'text-xs md:text-sm' : 'text-[11px] md:text-xs',
+                isDarkSurface ? 'text-white/50' : 'text-[#2A2622]/50',
+              ]"
+            >
+              {{ line.romaji }}
             </span>
             <span
               v-if="line.trans"
@@ -444,5 +527,34 @@ function getLineStyle(index: number) {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent !important;
+}
+
+.lyric-word-line--dark {
+  --word-lit: var(--amll-lit, #ffffff);
+  --word-unlit: var(--amll-unlit, rgba(255, 255, 255, 0.42));
+}
+
+.lyric-word-line--light {
+  --word-lit: var(--amll-lit, #2563eb);
+  --word-unlit: var(--amll-unlit, rgba(42, 38, 34, 0.36));
+}
+
+.lyric-word {
+  display: inline;
+  white-space: pre-wrap;
+  background-image: linear-gradient(
+    90deg,
+    var(--word-lit, #ffffff) calc(var(--word-sweep, 0) * 100%),
+    var(--word-unlit, rgba(255, 255, 255, 0.42)) calc(var(--word-sweep, 0) * 100% + 4%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent !important;
+  transition: transform 0.18s ease-out, filter 0.18s ease-out;
+}
+
+.lyric-word--singing {
+  filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.25));
 }
 </style>

@@ -14,6 +14,7 @@ export const NETEASE_QUALITY_OPTIONS = [
   { value: 'sky', label: '沉浸环绕声' },
   { value: 'dolby', label: '杜比全景声' },
   { value: 'jymaster', label: '超清母带' },
+  { value: 'vivid', label: '臻音全景声' },
 ] as const
 
 export type NeteaseQualityLevel = typeof NETEASE_QUALITY_OPTIONS[number]['value']

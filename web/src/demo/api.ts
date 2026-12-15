@@ -1,4 +1,5 @@
 import snapshot from './snapshot.json'
+import { synthesizeDemoWords } from '../utils/lyricsWord'
 
 // All demo changes live in this tab's memory. This module never makes network requests.
 const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
@@ -565,8 +566,11 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.api_tokens': '',
   // 音乐平台 (music_netease / music_qqmusic / music_kugou / music_jellyfin / music / music_universal)
   'backend.netease_enabled': true,
-  'backend.netease_api_base': 'http://netease-api:3000/',
+  'backend.netease_api_base': 'http://ncm-api:3000/',
   'backend.netease_default_quality': 'auto',
+  'backend.netease_random_cn_ip': false,
+  'backend.netease_unblock_enabled': false,
+  'backend.netease_unblock_sources': '',
   'backend.qqmusic_enabled': true,
   'backend.qqmusic_default_quality': '320',
   'backend.qqmusic_auto_renew_enabled': true,
@@ -688,6 +692,9 @@ const labels: Record<string, string> = {
   'backend.netease_enabled': '启用网易云音乐音源',
   'backend.netease_api_base': '网易云 API 地址',
   'backend.netease_default_quality': '默认请求音质',
+  'backend.netease_random_cn_ip': '海外防风控：随机国内 IP（randomCNIP）',
+  'backend.netease_unblock_enabled': '灰歌与 30 秒 VIP 试听自动解灰',
+  'backend.netease_unblock_sources': '解灰音源优先级（可选）',
   'backend.qqmusic_enabled': '启用 QQ 音乐音源',
   'backend.qqmusic_default_quality': '默认请求音质',
   'backend.qqmusic_auto_renew_enabled': 'QQ 音乐自动续期',
@@ -788,7 +795,10 @@ const demoSettingHelp: Record<string, string> = {
   'backend.playback_exhausted_action': 'SKIP：本轮暂时跳过，保留队列条目；WAIT：保留当前目标，冷却后开启下一轮重试。',
   'backend.playback_cooldown_seconds': '触发冷却后暂停重试恢复的时长（30–3600 秒）。',
   'backend.playback_failed_tracks_before_cooldown': '达到此数量后先冷却，防止音乐源整体异常时快速遍历队列。',
-  'backend.netease_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
+  'backend.netease_default_quality': '支持标准至超清母带 / 臻音全景声（vivid）；平台权限与试听限制仍适用。',
+  'backend.netease_random_cn_ip': '开启后向网易云 API 附加 randomCNIP=true，可缓解海外 VPS 触发 -460/-462 风控。',
+  'backend.netease_unblock_enabled': '开启后遇灰歌或 30 秒 VIP 试听时自动调用 /song/url/match 匹配完整播放源。',
+  'backend.netease_unblock_sources': '逗号分隔的匹配音源，例如 pyncmd,kuwo,kugou,qq,migu；留空使用服务端默认顺序。',
   'backend.qqmusic_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
   'backend.qqmusic_auto_renew_enabled': '扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。',
   'backend.kugou_default_quality': '128/320 为 MP3，flac/high 为无损（需酷狗 VIP 权限）。',
@@ -827,6 +837,7 @@ const qualityOptions: Record<string, string[]> = {
     'sky',
     'dolby',
     'jymaster',
+    'vivid',
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
   'backend.kugou_default_quality': ['128', '320', 'flac', 'high'],
@@ -1274,18 +1285,31 @@ function formatLrcTag(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${secs}`
 }
 
-function resolveLyricsForItem(itemId: number): SnapshotLyricLine[] {
+function enrichDemoLyricsWithWords(lines: SnapshotLyricLine[]) {
+  return lines.map((line, idx) => {
+    const next = lines[idx + 1]
+    const span = next ? Math.max(0.8, next.time - line.time) : 4.0
+    const words = synthesizeDemoWords(line.text, line.time, span)
+    return {
+      ...line,
+      end_time: Number((line.time + span).toFixed(3)),
+      ...(words.length ? { words } : {}),
+    }
+  })
+}
+
+function resolveLyricsForItem(itemId: number) {
   const queued = queue.find((item) => item.id === itemId)
   if (queued) {
     const neteaseMatch = /^netease:(\d+)$/.exec(queued.track_id)
     if (neteaseMatch) {
       const lines = data.lyricsBySongId[neteaseMatch[1]]
-      if (lines?.length) return lines
+      if (lines?.length) return enrichDemoLyricsWithWords(lines)
     }
     return [{ time: 0, text: `${queued.title} · 暂无离线演示歌词` }]
   }
   const bySong = data.lyricsBySongId[String(itemId)]
-  if (bySong?.length) return bySong
+  if (bySong?.length) return enrichDemoLyricsWithWords(bySong)
   return [{ time: 0, text: '欢迎来到 TSBot 在线体验' }]
 }
 
@@ -1766,6 +1790,35 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         : data.playlists
     const playlists = (filtered.length ? filtered : data.playlists).map(toPlaylistPayload)
     result = { playlists, result: playlists }
+  } else if (route === '/netease/toplist') {
+    const freqs = ['刚刚更新', '每天更新', '每周四更新', '每周五更新']
+    result = {
+      list: data.playlists.slice(0, 8).map((pl, idx) => ({
+        id: String(pl.id),
+        name: pl.name,
+        coverImgUrl: pl.cover || fallbackCover,
+        updateFrequency: freqs[idx % freqs.length],
+        description: pl.description,
+        playCount: pl.playCount,
+        trackCount: pl.trackCount || pl.trackIds.length,
+      })),
+    }
+  } else if (route === '/netease/recommend/songs') {
+    const reasons = ['根据你的红心推荐', '超 78% 人单曲循环', '近期热门好评', '与你常听风格契合']
+    result = {
+      requires_login: false,
+      songs: data.songs.slice(0, 12).map((s, idx) => ({
+        ...toNeteaseSong(s),
+        fee: idx % 3 === 0 ? 1 : 0,
+        reason: reasons[idx % reasons.length],
+      })),
+    }
+  } else if (route === '/netease/personal-fm') {
+    const offset = Math.floor(Math.random() * Math.max(1, data.songs.length - 4))
+    result = {
+      requires_login: false,
+      songs: data.songs.slice(offset, offset + 5).map(toNeteaseSong),
+    }
   } else if (route === '/netease/likes') {
     result = {
       songs: data.songs.slice(0, 12).map(toNeteaseSong),

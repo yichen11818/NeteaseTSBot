@@ -91,10 +91,10 @@ npx @mf-creations/neteasecloudmusicapi
 
 1. **为什么本 Compose 清空了 `http_proxy` / `https_proxy`？**  
    NeteaseCloudMusicApi 底层依赖的 Node `request` 库会自动继承系统代理环境变量；如果宿主机或 Docker 配置了全局代理，极易导致接口返回超时或异常错误。本模板已默认清空这些变量。
-2. **海外 VPS 报 `-462` / 风控 / 无法搜索？**  
+2. **海外 VPS 报 `-460` / `-462` / 风控 / 无法搜索？**  
    网易云对常见海外机房 IP 存在严格风控，建议：
-   - 优先将 `ncm-api` 部署在中国大陆网络环境（或家庭宽带/NAS），由 TSBot 远程指向该地址；
-   - 在 TSBot Web 控制台 **「系统配置 → 音乐会员登录」** 扫码登录网易云账号。
+   - 使用默认的 `moefurina/neteasecloudmusicapi:latest` 时，可在启动命令附加 `ENABLE_RANDOM_CN_IP=true docker compose up -d`，或在 TSBot Web 控制台 **「系统配置 → 网易云音乐」** 开启 **「海外防风控：随机国内 IP（randomCNIP）」**；
+   - 如仍受限，优先将 `ncm-api` 部署在中国大陆网络环境（或家庭宽带/NAS），并在 TSBot Web 控制台 **「系统配置 → 音乐会员登录」** 扫码登录网易云账号。
 3. **验证服务是否正常：**
 
 ```bash

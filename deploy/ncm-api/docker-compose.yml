@@ -35,6 +35,8 @@ services:
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       NO_PROXY: ""
+      # Optional: set ENABLE_RANDOM_CN_IP=true on overseas VPS to mitigate NetEase -460/-462 risk control.
+      ENABLE_RANDOM_CN_IP: "${ENABLE_RANDOM_CN_IP:-false}"
     healthcheck:
       test:
         [

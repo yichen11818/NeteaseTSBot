@@ -13,6 +13,6 @@ NeteaseTSBot supports **aggregated multi-source search** and **share-link resolu
 | **Direct URL / Radio** | Built-in | MP3/FLAC/OGG/HLS/Icecast streams with SSRF private-IP protection by default |
 | **Local Audio Library** | Built-in | Read-only `./music:/app/music:ro` mount with sidecar `.lrc` lyrics |
 | **Drag-and-Drop Temp Upload** | Built-in (toggleable) | Upload local audio/video files from browser; auto-extracts audio and cleans up after playback |
-| **NetEase Cloud Music** | Optional `ncm-api` | Bundled via `--profile netease` with auto-wiring, QR login, lossless/Hi-Res quality & likes |
+| **NetEase Cloud Music** | Optional `ncm-api` | Bundled via `--profile netease` with auto-wiring, QR login, lossless/Hi-Res/**Vivid Surround (`vivid`)**, **YRC word-by-word lyrics + romaji**, **`randomCNIP`**, **auto-unblock (`/song/url/match`)**, and **Charts / Daily Picks / Personal FM** |
 
 Manage all platform QR logins under **System Settings → Music Membership Login**. Playback recovery retries and cooldown policies are configurable under **System Settings → Playback Recovery**.

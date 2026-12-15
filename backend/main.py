@@ -92,6 +92,7 @@ from .runtime_config import (
 from .managed_assets import ASSET_BY_KEY, asset_path, asset_payload, delete_asset, detect_image_type, save_asset, MAX_IMAGE_BYTES
 from .netease import NeteaseClient
 from .netease_likes import fetch_likes
+from .netease_lyrics import parse_netease_lyric_payload
 from .netease_errors import LEGACY_AUTO_BITRATE, is_risk_response, risk_response_or_raise
 from .netease_cookie import extract_netease_auth_cookie, has_netease_auth_cookie
 from .qqmusic import QQMusicClient
@@ -253,6 +254,7 @@ def _sync_provider_runtime_configs() -> None:
     )
     kugou.set_quality(str(settings.kugou_default_quality or "320"))
     qq_managed_session.set_auto_renew_enabled(bool(settings.qqmusic_auto_renew_enabled))
+    netease.set_random_cn_ip(bool(settings.netease_random_cn_ip))
 
 
 def _load_persisted_provider_sessions() -> None:
@@ -441,6 +443,7 @@ _NETEASE_QUALITY_LEVELS = (
     "sky",
     "dolby",
     "jymaster",
+    "vivid",
 )
 _NETEASE_QUEUE_META_PREFIX = "__netease_level__:"
 
@@ -1987,6 +1990,7 @@ def _normalize_netease_quality_level(value: object, *, default: str = "auto", st
         "dolby": "dolby",
         "jymaster": "jymaster",
         "master": "jymaster",
+        "vivid": "vivid",
     }
     normalized = aliases.get(raw)
     if normalized is not None:
@@ -4075,9 +4079,19 @@ class SeekRequest(BaseModel):
     time: float
 
 
+class LyricWord(BaseModel):
+    start: float
+    duration: float
+    text: str
+
+
 class LyricLine(BaseModel):
     time: float
     text: str
+    end_time: float | None = None
+    trans: str | None = None
+    romaji: str | None = None
+    words: list[LyricWord] | None = None
 
 
 class LyricsResponse(BaseModel):
@@ -4167,6 +4181,46 @@ async def voice_repeat(req: RepeatRequest) -> dict:
     return {"ok": True, "mode": _repeat_mode}
 
 
+def _mirror_netease_song_fields(song: dict) -> dict:
+    """Ensure NetEase song dicts carry both /cloudsearch (ar/al/dt) and legacy (artists/album/duration) keys."""
+    if not isinstance(song, dict):
+        return song
+    ar = song.get("ar") or song.get("artists")
+    if isinstance(ar, list) and ar:
+        if not song.get("ar"):
+            song["ar"] = ar
+        if not song.get("artists"):
+            song["artists"] = ar
+
+    al = song.get("al")
+    album = song.get("album")
+    if isinstance(al, dict) and not isinstance(album, dict):
+        song["album"] = dict(al)
+    elif isinstance(album, dict) and not isinstance(al, dict):
+        song["al"] = dict(album)
+    elif isinstance(al, dict) and isinstance(album, dict):
+        pic = al.get("picUrl") or al.get("pic_url") or album.get("picUrl") or album.get("pic_url")
+        name = al.get("name") or album.get("name")
+        if pic:
+            if not al.get("picUrl"):
+                al["picUrl"] = pic
+            if not album.get("picUrl"):
+                album["picUrl"] = pic
+        if name:
+            if not al.get("name"):
+                al["name"] = name
+            if not album.get("name"):
+                album["name"] = name
+
+    dt = song.get("dt") or song.get("duration")
+    if dt is not None:
+        if not song.get("dt"):
+            song["dt"] = dt
+        if not song.get("duration"):
+            song["duration"] = dt
+    return song
+
+
 @app.get("/search", response_model=SearchResponse)
 async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchResponse:
     _require_source_enabled(settings.netease_enabled, "网易云音乐")
@@ -4174,10 +4228,22 @@ async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchRespo
     try:
         songs = (((data or {}).get("result") or {}).get("songs") or [])
         if isinstance(songs, list) and songs:
-            ids = [str((s or {}).get("id") or "").strip() for s in songs if isinstance(s, dict)]
-            ids = [i for i in ids if i]
-            if ids:
-                detail = await netease.song_detail(song_id=",".join(ids))
+            missing_ids: list[str] = []
+            for s in songs:
+                if not isinstance(s, dict):
+                    continue
+                _mirror_netease_song_fields(s)
+                sid = str(s.get("id") or "").strip()
+                if not sid:
+                    continue
+                al = s.get("al") if isinstance(s.get("al"), dict) else {}
+                has_pic = bool(al.get("picUrl") or al.get("pic_url"))
+                has_ar = bool(s.get("ar"))
+                if not has_pic or not has_ar:
+                    missing_ids.append(sid)
+
+            if missing_ids:
+                detail = await netease.song_detail(song_id=",".join(missing_ids))
                 dsongs = (detail or {}).get("songs") or []
                 by_id: dict[str, dict] = {}
                 if isinstance(dsongs, list):
@@ -4220,14 +4286,13 @@ async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchRespo
                                     al2["name"] = name
                             else:
                                 s["al"] = {"picUrl": pic, "name": name or ""}
-                        else:
-                            if name:
-                                album = s.get("album")
-                                if isinstance(album, dict) and not album.get("name"):
-                                    album["name"] = name
-                                al2 = s.get("al")
-                                if isinstance(al2, dict) and not al2.get("name"):
-                                    al2["name"] = name
+                        elif name:
+                            album = s.get("album")
+                            if isinstance(album, dict) and not album.get("name"):
+                                album["name"] = name
+                            al2 = s.get("al")
+                            if isinstance(al2, dict) and not al2.get("name"):
+                                al2["name"] = name
 
                     ar = d.get("ar") or []
                     if isinstance(ar, list) and ar:
@@ -4273,7 +4338,7 @@ def _parse_lrc_to_lines(lrc: str) -> list[LyricLine]:
     return lines
 
 
-@app.get("/lyrics/{queue_item_id}", response_model=LyricsResponse)
+@app.get("/lyrics/{queue_item_id}", response_model=LyricsResponse, response_model_exclude_none=True)
 async def lyrics(queue_item_id: int) -> LyricsResponse:
     session = new_session()
     try:
@@ -4287,7 +4352,7 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
         session.close()
 
     if track_id.startswith("netease:"):
-        # 网易云音乐歌词
+        # 网易云音乐歌词（优先 /lyric/new 解析逐字 yrc + 翻译 + 罗马音，自动回退普通 LRC）
         song_id = track_id.split(":", 1)[1]
         cookie = None
         try:
@@ -4300,9 +4365,9 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
         except Exception:
             cookie = None
 
-        data = await netease.lyric(song_id=song_id, cookie=cookie)
-        lrc = (((data or {}).get("lrc") or {}).get("lyric") or "")
-        return LyricsResponse(lyrics=_parse_lrc_to_lines(str(lrc)))
+        data = await netease.lyric_new(song_id=song_id, cookie=cookie)
+        parsed = parse_netease_lyric_payload(data)
+        return LyricsResponse(lyrics=[LyricLine(**row) for row in parsed])
     
     elif track_id.startswith("qqmusic:"):
         # QQ 音乐歌词
@@ -4536,6 +4601,98 @@ async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level:
     )
 
 
+def _is_netease_free_trial_item(item: dict | None) -> bool:
+    if not isinstance(item, dict):
+        return False
+    info = item.get("freeTrialInfo")
+    if not isinstance(info, dict):
+        return False
+    if not info:
+        return False
+    end = info.get("end")
+    start = info.get("start")
+    if isinstance(end, (int, float)) and end > 0:
+        return True
+    if isinstance(start, (int, float)) and start >= 0 and end is not None:
+        return True
+    return len(info) > 0
+
+
+def _extract_unblock_match_url(payload: object) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    if payload.get("code") not in (None, 200):
+        return ""
+    proxy_url = payload.get("proxyUrl")
+    if isinstance(proxy_url, str) and proxy_url.strip().lower().startswith(("http://", "https://")):
+        return proxy_url.strip()
+    raw_data = payload.get("data")
+    if isinstance(raw_data, str) and raw_data.strip().lower().startswith(("http://", "https://")):
+        return raw_data.strip()
+    if isinstance(raw_data, dict):
+        nested = raw_data.get("proxyUrl") or raw_data.get("url")
+        if isinstance(nested, str) and nested.strip().lower().startswith(("http://", "https://")):
+            return nested.strip()
+    return ""
+
+
+async def _try_netease_unblock_url(song_id: str, cookie: str) -> str:
+    if not settings.netease_unblock_enabled:
+        return ""
+    try:
+        matched = await netease.song_url_match(
+            song_id=song_id,
+            sources=settings.netease_unblock_sources,
+            cookie=cookie,
+        )
+    except Exception as exc:
+        logger.warning("网易云解灰请求 (/song/url/match) 失败: song_id=%s err=%s", song_id, type(exc).__name__)
+        return ""
+    url = _extract_unblock_match_url(matched)
+    if url:
+        logger.info("网易云曲目 %s 已通过 /song/url/match 匹配到完整音频链接", song_id)
+    return url
+
+
+async def _resolve_netease_url_with_fallback(
+    *,
+    song_id: str,
+    cookie: str,
+    data: dict,
+) -> tuple[str, bool, bool, dict]:
+    """Resolve playable NetEase URL, applying optional /song/url/match unblock and 128k trial fallback.
+
+    Returns (url, is_trial, is_unblocked, effective_data).
+    """
+    item: dict | None = None
+    try:
+        item = _extract_netease_song_url_item(data)
+    except HTTPException:
+        item = None
+
+    try:
+        url = _resolve_netease_song_url(data)
+    except HTTPException as e:
+        if e.status_code in (402, 403, 404) and settings.netease_unblock_enabled:
+            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            if matched_url:
+                return matched_url, False, True, data
+        if e.status_code == 402:
+            trial_data = await netease.song_url(song_id=song_id, cookie=cookie, br=128000)
+            trial_url = _resolve_netease_song_url(trial_data)
+            return trial_url, True, False, trial_data
+        raise
+
+    if _is_netease_free_trial_item(item):
+        if settings.netease_unblock_enabled:
+            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            if matched_url:
+                return matched_url, False, True, data
+        return url, True, False, data
+
+    return url, False, False, data
+
+
 async def _resolve_netease_playback_payload(
     *,
     song_id: str,
@@ -4568,16 +4725,15 @@ async def _resolve_netease_playback_payload(
             notice = _netease_notice_for_duration(resolved_duration_ms)
 
     data = await _request_netease_song_url(song_id=song_id, cookie=cookie, quality_level=quality_level)
-    trial = False
-    try:
-        url = _resolve_netease_song_url(data)
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=song_id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            trial = True
-        else:
-            raise
+    url, trial, unblocked, _effective = await _resolve_netease_url_with_fallback(
+        song_id=song_id,
+        cookie=cookie,
+        data=data,
+    )
+    if unblocked:
+        notice = ""
+    elif trial and not notice:
+        notice = "该曲为试听版(≤30秒)，可能需要会员"
 
     return url, trial, notice, resolved_duration_ms, resolved_artist, resolved_album, resolved_artwork_url
 
@@ -4586,27 +4742,19 @@ async def _resolve_netease_playback_payload(
 async def song_url(id: str, level: str = "auto", session: Session = Depends(get_session)) -> dict:
     cookie = _get_admin_cookie(session)
     data = await _request_netease_song_url(song_id=id, cookie=cookie, quality_level=level)
-    try:
-        url = _resolve_netease_song_url(data)
-        return {
-            "url": url,
-            "trial": False,
-            "requested_level": _normalize_netease_quality_level(level, strict=True),
-            "level": _resolve_netease_song_url_level(data),
-            "br": _resolve_netease_song_url_br(data),
-        }
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            return {
-                "url": url,
-                "trial": True,
-                "requested_level": _normalize_netease_quality_level(level, strict=True),
-                "level": _resolve_netease_song_url_level(trial_data),
-                "br": _resolve_netease_song_url_br(trial_data),
-            }
-        raise
+    url, trial, unblocked, effective = await _resolve_netease_url_with_fallback(
+        song_id=id,
+        cookie=cookie,
+        data=data,
+    )
+    return {
+        "url": url,
+        "trial": trial,
+        "unblocked": unblocked,
+        "requested_level": _normalize_netease_quality_level(level, strict=True),
+        "level": _resolve_netease_song_url_level(effective),
+        "br": _resolve_netease_song_url_br(effective),
+    }
 
 
 
@@ -7400,22 +7548,18 @@ async def admin_debug_song_url(request: Request, id: str, level: str = "auto", s
 
     requested_level = _normalize_netease_quality_level(level, strict=True)
     data = await _request_netease_song_url(song_id=id, cookie=cookie, quality_level=requested_level)
-    trial = False
-    try:
-        url = _resolve_netease_song_url(data)
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            trial = True
-        else:
-            raise
+    url, trial, unblocked, effective = await _resolve_netease_url_with_fallback(
+        song_id=id,
+        cookie=cookie,
+        data=data,
+    )
 
-    it = _extract_netease_song_url_item(data)
+    it = _extract_netease_song_url_item(effective)
 
     return {
         "song_id": id,
         "trial": trial,
+        "unblocked": unblocked,
         "duration_ms": dt,
         "url": url,
         "requested_level": requested_level,
@@ -9123,10 +9267,10 @@ async def netease_playlist_detail(playlist_id: str) -> dict:
 
 @app.get("/netease/song/{song_id}/lyric")
 async def netease_song_lyric(song_id: str) -> dict:
-    """获取歌词"""
+    """获取歌词（优先 /lyric/new 返回 yrc 逐字歌词，旧版自动回退 /lyric）"""
     try:
         cookie = _get_admin_cookie_or_none()
-        result = await netease.lyric(song_id, cookie=cookie)
+        result = await netease.lyric_new(song_id, cookie=cookie)
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -9141,6 +9285,91 @@ async def netease_recommend_playlists(limit: int = 30) -> dict:
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _resolve_netease_discovery_cookie(request: Request) -> str | None:
+    if (request.headers.get("x-netease-cookie") or "").strip():
+        try:
+            return _get_netease_cookie_from_header(request)
+        except HTTPException:
+            return None
+    return _get_admin_cookie_or_none()
+
+
+@app.get("/netease/toplist")
+async def netease_toplist(limit: int = 12) -> dict:
+    """网易云官方排行榜"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    try:
+        raw = await netease.toplist()
+        items = (raw or {}).get("list") or []
+        result: list[dict] = []
+        if isinstance(items, list):
+            for entry in items[: max(1, min(limit, 50))]:
+                if not isinstance(entry, dict):
+                    continue
+                pid = entry.get("id")
+                if not pid:
+                    continue
+                result.append(
+                    {
+                        "id": str(pid),
+                        "name": str(entry.get("name") or pid),
+                        "coverImgUrl": str(entry.get("coverImgUrl") or ""),
+                        "updateFrequency": str(entry.get("updateFrequency") or ""),
+                        "description": str(entry.get("description") or ""),
+                        "playCount": int(entry.get("playCount") or 0),
+                        "trackCount": int(entry.get("trackCount") or 0),
+                    }
+                )
+        return {"list": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/netease/recommend/songs")
+async def netease_recommend_songs(request: Request) -> dict:
+    """网易云每日推荐歌曲（需登录网易云账号 Cookie）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    cookie = _resolve_netease_discovery_cookie(request)
+    if not cookie:
+        return {"requires_login": True, "songs": []}
+    try:
+        raw = await netease.recommend_songs(cookie=cookie)
+        code = (raw or {}).get("code")
+        if code in (301, 302, 401):
+            return {"requires_login": True, "songs": []}
+        data_block = (raw or {}).get("data")
+        daily = (data_block.get("dailySongs") if isinstance(data_block, dict) else None) or (raw or {}).get("recommend") or []
+        songs = [_mirror_netease_song_fields(dict(s)) for s in daily if isinstance(s, dict) and s.get("id")]
+        return {"requires_login": False, "songs": songs}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/netease/personal-fm")
+async def netease_personal_fm(request: Request) -> dict:
+    """网易云私人 FM 推荐曲目（需登录网易云账号 Cookie）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    cookie = _resolve_netease_discovery_cookie(request)
+    if not cookie:
+        return {"requires_login": True, "songs": []}
+    try:
+        raw = await netease.personal_fm(cookie=cookie)
+        code = (raw or {}).get("code")
+        if code in (301, 302, 401):
+            return {"requires_login": True, "songs": []}
+        fm_items = (raw or {}).get("data") or []
+        songs = [_mirror_netease_song_fields(dict(s)) for s in fm_items if isinstance(s, dict) and s.get("id")]
+        return {"requires_login": False, "songs": songs}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 def _get_admin_cookie_or_none() -> str | None:

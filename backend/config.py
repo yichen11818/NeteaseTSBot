@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     cookie_key: str = "dev-cookie-key"
     netease_api_base: str = "http://127.0.0.1:3000/"
     netease_default_quality: str = "auto"
+    netease_random_cn_ip: bool = False
+    netease_unblock_enabled: bool = False
+    netease_unblock_sources: str = ""
     qqmusic_default_quality: str = "320"
     
     # 日志配置

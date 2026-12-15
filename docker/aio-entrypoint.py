@@ -75,6 +75,8 @@ def build_service_specs(env: Mapping[str, str] | None = None) -> list[ServiceSpe
         ncm_port = (base_env.get("TSBOT_NCM_API_PORT") or "3000").strip() or "3000"
         ncm_env["HOST"] = "127.0.0.1"
         ncm_env["PORT"] = ncm_port
+        if _is_truthy(base_env.get("TSBOT_NETEASE_RANDOM_CN_IP")) and not ncm_env.get("ENABLE_RANDOM_CN_IP"):
+            ncm_env["ENABLE_RANDOM_CN_IP"] = "true"
         specs.append(
             ServiceSpec(
                 name="ncm-api",

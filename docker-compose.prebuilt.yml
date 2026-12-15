@@ -66,6 +66,8 @@ services:
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       NO_PROXY: ""
+      # 可选：海外 VPS 可在 tsbot.env 中设置 TSBOT_NETEASE_RANDOM_CN_IP=true，或直接在 Web 控制台开启。
+      ENABLE_RANDOM_CN_IP: "${TSBOT_NETEASE_RANDOM_CN_IP:-false}"
 
 volumes:
   voicetmp:

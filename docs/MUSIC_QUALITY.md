@@ -4,7 +4,7 @@
 
 | 来源 | 当前适配器支持的请求值 | 兼容默认 |
 | --- | --- | --- |
-| 网易云 | auto, standard, higher, exhigh, lossless, hires, jyeffect, sky, dolby, jymaster | auto |
+| 网易云 | auto, standard, higher, exhigh, lossless, hires, jyeffect, sky, dolby, jymaster, vivid | auto |
 | QQ 音乐 | m4a（C400）、128（M500）、320（M800） | 320 |
 
 这些是请求档位。QQ 当前没有实现 FLAC/Hi-Res，不将 M4A 标为未经确认的固定码率；平台资源、会员权限、风控和试听仍会影响实际返回。网易云 `auto` 仍表示自动最高（请求 jymaster），遇到 `-460` 风控时回退标准音质一次；标准音质仍被风控时，再尝试旧 `/song/url` 接口按 320000 bps 取流。仅 `auto` 启用该流程，显式档位不降级。旧接口仍被风控返回 503，其他 HTTP 错误返回保留状态码的安全 502 诊断，不回显响应正文、请求 URL 或 Cookie。

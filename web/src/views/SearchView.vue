@@ -29,6 +29,7 @@ import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
 import ExtendedSourcesPanel from '../components/ExtendedSourcesPanel.vue'
+import NeteaseDiscoveryPanel from '../components/NeteaseDiscoveryPanel.vue'
 import { detectSharePlatform, isSharePlatformEnabled, type ShareSourceFlags } from '../utils/shareDetect'
 import {
   canUseAggregatedSearch,
@@ -1554,6 +1555,13 @@ onMounted(async () => {
             </button>
           </div>
         </div>
+
+        <!-- NetEase Discovery (Official Charts / Daily Picks / Personal FM) -->
+        <NeteaseDiscoveryPanel
+          v-if="selectedPlatform === 'netease' && neteaseApiReachable !== false"
+          @status="onUniversalStatus"
+          @error="onUniversalError"
+        />
       </div>
 
       <!-- Aggregated multi-source results -->
@@ -1955,11 +1963,19 @@ onMounted(async () => {
                 </div>
 
                 <div class="min-w-0 flex-1">
-                  <div
-                    class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
-                    :title="getSongTitle(song)"
-                  >
-                    {{ getSongTitle(song) }}
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <div
+                      class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
+                      :title="getSongTitle(song)"
+                    >
+                      {{ getSongTitle(song) }}
+                    </div>
+                    <span
+                      v-if="selectedPlatform === 'netease' && Number(song?.fee) === 1"
+                      class="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-500/30 leading-none"
+                    >
+                      VIP
+                    </span>
                   </div>
                   <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
                     {{ getSongArtist(song) }}

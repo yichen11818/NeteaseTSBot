@@ -30,7 +30,7 @@ describe('provider quality preferences', () => {
   })
 
   it('keeps valid legacy preferences and discards unknown or cross-provider preferences', () => {
-    for (const value of ['standard', 'hires', 'jymaster'] as const) {
+    for (const value of ['standard', 'hires', 'jymaster', 'vivid'] as const) {
       localStorage.setItem(NETEASE_QUALITY_STORAGE_KEY, value)
       expect(getNeteaseQualityLevel()).toBe(value)
     }

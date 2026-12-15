@@ -116,9 +116,20 @@ curl -s http://127.0.0.1:3000/search/default | head -c 200
 
 若返回包含 `"code":200` 和 `"data":{...}` 的 JSON，即说明服务运行正常。之后进入 Web 控制台 **系统配置 → 音乐会员登录**，使用网易云手机 App 扫码登录即可解锁完整曲库与高音质。
 
-## 常见避坑：代理环境变量与风控
+## 常见避坑：代理环境变量、海外风控与增强特性
 
 1. **为什么我们的 Compose 显式清空了 `http_proxy` / `https_proxy`？**  
    NeteaseCloudMusicApi 底层使用的 Node `request` 库会自动继承系统代理环境变量；宿主机存在全局代理时，极易出现 `502` / 超时 / 证书错误。我们的 `docker-compose.prebuilt.yml` 与 `deploy/ncm-api/docker-compose.yml` 均已自动清空全部 6 个大小写代理变量。
-2. **海外 VPS 频繁报 `-462` / 风控拦截？**  
-   网易云对 AWS / GCP / Oracle / 常见海外机房 IP 风控较严。推荐把 `ncm-api` 单独跑在中国大陆服务器或家中 NAS 上，再在海外 TSBot 的 Web 控制台指向它，并登录自己的网易云账号。
+2. **海外 VPS 频繁报 `-460` / `-462` 风控拦截？**  
+   使用默认的 `MFC-Creations/NeteaseCloudMusicApi` 镜像时，可直接进入 Web 控制台 **系统配置 → 网易云音乐** 开启 **「海外防风控：随机国内 IP（`randomCNIP`）」**（或在环境变量中设置 `TSBOT_NETEASE_RANDOM_CN_IP=true` / `ENABLE_RANDOM_CN_IP=true`）；如仍受限，可将 `ncm-api` 单独跑在中国大陆服务器或家中 NAS 上，并登录自己的网易云账号。
+
+## 搭配 `MFC-Creations/NeteaseCloudMusicApi` 专享增强能力
+
+当后端对接 `MFC-Creations/NeteaseCloudMusicApi`（`moefurina/neteasecloudmusicapi:latest` 或 AIO 单容器内置）时，NeteaseTSBot 会自动启用以下增强特性（旧版 API 自动平滑回退，不破坏兼容性）：
+
+- **海外防风控（`randomCNIP`）**：在 **系统配置 → 网易云音乐** 一键开启，请求自动携带 `randomCNIP=true`。
+- **灰歌与 30 秒 VIP 试听自动解灰（`/song/url/match`）**：在 **系统配置 → 网易云音乐** 开启「灰歌与 30 秒 VIP 试听自动解灰」，可选填解灰音源优先级（如 `pyncmd,kuwo,kugou,qq,migu`）。遇无版权灰歌或 30 秒试听片段时自动匹配完整可播音源。
+- **逐字卡拉 OK 歌词 + 罗马音 / 翻译（`/lyric/new`）**：自动解析网易云 YRC 逐字时间戳、`romalrc` 罗马音与 `tlyric` 双语翻译，并在全景播放页（AMLL Liquid Glass 等）呈现逐字推进效果与一键开关罗马音。
+- **云搜索（`/cloudsearch`）**：搜索结果直接携带高清专辑封面、完整歌手与 VIP 徽章，显著减少二次详情请求并降低限流风险。
+- **臻音全景声（`vivid`）**：音质选择器与服务器默认音质新增 `vivid`（臻音全景声）档位。
+- **官方排行榜 / 每日推荐 / 私人 FM**：在搜索页「网易云音乐」标签页首页即可直接浏览官方榜单（点击进入歌单详情）、一键导入每日推荐或播放私人 FM。

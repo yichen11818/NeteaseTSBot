@@ -61,4 +61,15 @@ docker run -d --name tsbot-ncm-api --restart unless-stopped \
 | Remote host / residential NAS | `http://<host-ip>:3000/` |
 
 - **Proxy env trap**: Node's `request` client honors `http_proxy` / `https_proxy`; our Compose templates explicitly clear all 6 proxy env vars to prevent random request failures.
-- **Overseas VPS risk control (`-462`)**: Hosting `ncm-api` on a residential/Mainland China host and scanning QR login under **System Settings → Music Membership Login** minimizes risk-control blocks.
+- **Overseas VPS risk control (`-460` / `-462`)**: With `MFC-Creations/NeteaseCloudMusicApi`, enable **Random Mainland CN IP (`randomCNIP`)** under **System Settings → NetEase Cloud Music** (or set `TSBOT_NETEASE_RANDOM_CN_IP=true` / `ENABLE_RANDOM_CN_IP=true`). Hosting `ncm-api` on a residential/Mainland host and scanning QR login under **Music Membership Login** further minimizes blocks.
+
+## Enhanced Capabilities with `MFC-Creations/NeteaseCloudMusicApi`
+
+All features below work automatically with `moefurina/neteasecloudmusicapi:latest` (and the AIO container's built-in API) while gracefully falling back on older API servers:
+
+- **Random CN IP Anti-Risk (`randomCNIP`)**: One-click toggle in **System Settings → NetEase Cloud Music** to mitigate `-460`/`-462` blocks on overseas VPS hosts.
+- **Grey Track & 30s VIP Trial Auto-Unblock (`/song/url/match`)**: Opt-in toggle (with optional source priority such as `pyncmd,kuwo,kugou,qq,migu`) that resolves full playable streams when NetEase returns a blocked track or 30s VIP preview.
+- **Word-by-Word YRC Lyrics + Romaji & Translations (`/lyric/new`)**: Renders karaoke per-word progression, bilingual translations, and a toggleable romaji line across fullscreen player themes (including AMLL Liquid Glass).
+- **Cloud Search (`/cloudsearch`)**: Richer covers, artist metadata, and VIP indicators with fewer follow-up requests (auto-falls back to `/search`).
+- **Vivid Surround (`vivid`) Audio Quality**: Added to both server defaults and per-user quality selectors.
+- **Official Charts, Daily Picks & Personal FM**: Built-in NetEase Discovery panel on the Search view for browsing official Toplists, queuing Daily Recommendations, and refreshing Personal FM.
