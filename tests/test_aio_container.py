@@ -29,7 +29,7 @@ class AioContainerTests(unittest.TestCase):
             "TSBOT_ENABLE_NCM_API": "false",
         })
         names = [s.name for s in specs]
-        self.assertEqual(["voice-service", "backend", "nginx"], names)
+        self.assertEqual(["voice-service", "backend", "bot-manager", "nginx"], names)
         voice = specs[0]
         self.assertEqual(("/usr/local/bin/voice-service", "127.0.0.1:50051"), voice.cmd)
 
@@ -46,7 +46,7 @@ class AioContainerTests(unittest.TestCase):
             "NO_PROXY": "localhost",
         })
         names = [s.name for s in specs]
-        self.assertEqual(["ncm-api", "voice-service", "backend", "nginx"], names)
+        self.assertEqual(["ncm-api", "voice-service", "backend", "bot-manager", "nginx"], names)
         ncm = specs[0]
         self.assertEqual("node", ncm.cmd[0])
         self.assertIn("@mf-creations/neteasecloudmusicapi/app.js", ncm.cmd[1])
@@ -85,6 +85,8 @@ class AioContainerTests(unittest.TestCase):
         nginx_conf = (ROOT / "docker" / "nginx-aio.conf").read_text(encoding="utf-8")
         self.assertIn("http://127.0.0.1:8009/", nginx_conf)
         self.assertIn("http://127.0.0.1:8009/events", nginx_conf)
+        self.assertIn("http://127.0.0.1:8008/api/manager/", nginx_conf)
+        self.assertIn("http://127.0.0.1:8008/servers.json", nginx_conf)
 
         workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "docker-publish.yml").read_text(encoding="utf-8"))
         pr_services = {item["service"] for item in workflow["jobs"]["build-pr"]["strategy"]["matrix"]["include"]}

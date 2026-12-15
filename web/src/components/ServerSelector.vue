@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/vue'
-import { Check, ChevronDown, Server } from 'lucide-vue-next'
+import { Check, ChevronDown, Plus, Server } from 'lucide-vue-next'
 import { serverPageUrl, type ServerEntry } from '../servers'
 import { useI18n } from '../i18n'
 
 const { bi } = useI18n()
+const router = useRouter()
 const props = defineProps<{ servers: readonly ServerEntry[]; selected: string }>()
 const selectedName = computed(() => props.servers.find(server => server.id === props.selected)?.name || bi('选择服务器', 'Select server'))
 
@@ -13,6 +15,10 @@ function selectServer(id: string) {
   if (id === props.selected) return
   // Reload the document to release the previous player's timers and UI state.
   window.location.assign(serverPageUrl(id))
+}
+
+function openBotManager() {
+  void router.push({ path: '/settings', query: { group: 'bots' } })
 }
 </script>
 
@@ -48,6 +54,16 @@ function selectServer(id: string) {
             <Check v-if="isSelected" :size="16" class="shrink-0 text-blue-500" aria-hidden="true" />
           </li>
         </ListboxOption>
+        <div class="mt-1 border-t border-gray-100 pt-1">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-blue-600 hover:bg-blue-50 transition-colors"
+            @click="openBotManager"
+          >
+            <Plus :size="14" aria-hidden="true" />
+            <span>{{ bi('管理 / 新增机器人实例', 'Manage / Add Bot Instances') }}</span>
+          </button>
+        </div>
       </ListboxOptions>
     </Transition>
   </Listbox>

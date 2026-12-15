@@ -14,6 +14,7 @@ import ChatCommandsEditor from '../components/ChatCommandsEditor.vue'
 import CacheStatusCard from '../components/CacheStatusCard.vue'
 import DiagnosticsCenter from '../components/DiagnosticsCenter.vue'
 import SetupWizardCard from '../components/SetupWizardCard.vue'
+import BotInstancesManager from '../components/BotInstancesManager.vue'
 import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN, formatSettingOption } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
@@ -59,6 +60,7 @@ interface ManagedAsset {
 const GROUPS = [
   { id: 'teamspeak', label: 'TeamSpeak 连接', section: 'common', summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
   { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、斜杠指令、卡片与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
+  { id: 'bots', label: '多机器人管理', section: 'common', summary: 'Web 热增删 TS3 / TS6 / Discord 实例', description: '无需修改 Docker Compose，直接在网页新增、启动、停止、重启与删除独立机器人实例（内置于 AIO 单容器与 Windows / Linux 绿色一键包）。' },
   { id: 'diagnostics', label: '连接诊断与试音', section: 'common', summary: '一键健康检查、3 秒测试音与报告', description: '检查后端、加密密钥、Voice 服务、TeamSpeak/Discord 连接与可选网易云 API 状态，发送 3 秒测试音验证真实出声，并支持一键导出脱敏诊断报告。' },
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ、酷狗与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
@@ -544,6 +546,7 @@ onBeforeUnmount(() => {
               @select-group="selectGroup"
               @notify="showToast($event.message, $event.type)"
             />
+            <BotInstancesManager v-else-if="activeGroup === 'bots'" />
             <p v-else-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
             <ChatCommandsEditor v-else-if="activeGroup === 'commands'" @saved="refreshSettingsSilently" />

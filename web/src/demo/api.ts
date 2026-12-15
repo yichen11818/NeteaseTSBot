@@ -518,6 +518,53 @@ let savedQueues: SavedQueueDemo[] = [
 ]
 let nextSavedQueueId = 2
 
+interface DemoManagedBot {
+  id: string
+  name: string
+  is_default: boolean
+  driver: 'teamspeak' | 'discord'
+  auto_start: boolean
+  status: 'running' | 'starting' | 'stopped' | 'error'
+  backend_port: number
+  grpc_port: number
+  teamspeak_connected: boolean
+  playback_state: string
+  now_playing_title: string
+  console_url: string
+}
+
+let demoManagedBots: DemoManagedBot[] = [
+  {
+    id: 'default',
+    name: '主机器人 (TS6 音乐厅)',
+    is_default: true,
+    driver: 'teamspeak',
+    auto_start: true,
+    status: 'running',
+    backend_port: 8009,
+    grpc_port: 50051,
+    teamspeak_connected: true,
+    playback_state: 'STATE_PLAYING',
+    now_playing_title: '晴天',
+    console_url: '/s/default/search',
+  },
+  {
+    id: 'squad-room',
+    name: '开黑二号房 (Discord DAVE)',
+    is_default: false,
+    driver: 'discord',
+    auto_start: true,
+    status: 'running',
+    backend_port: 8101,
+    grpc_port: 50101,
+    teamspeak_connected: true,
+    playback_state: 'STATE_IDLE',
+    now_playing_title: '',
+    console_url: '/s/squad-room/search',
+  },
+]
+let nextDemoBotPortOffset = 2
+
 const DEMO_SENSITIVE_KEYS = new Set([
   'backend.api_tokens',
   'backend.jellyfin_api_key',
@@ -1976,6 +2023,81 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       demo: true,
       duration_s: 3.0,
       title: 'TSBot 3s Test Tone (Demo)',
+    }
+  } else if (route === '/api/manager/capabilities' && method === 'GET') {
+    result = {
+      enabled: true,
+      mode: 'aio',
+      bot_count: demoManagedBots.length,
+      max_bots: 20,
+    }
+  } else if (route === '/api/manager/auth' && method === 'GET') {
+    result = { authenticated: true, must_change_password: false, csrf_token: 'demo-manager-csrf' }
+  } else if (route === '/api/manager/bots' && method === 'GET') {
+    result = {
+      mode: 'aio',
+      max_bots: 20,
+      bots: demoManagedBots.map((b) => ({ ...b })),
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
+    }
+  } else if (route === '/api/manager/bots' && method === 'POST') {
+    const name = String(body.name || '').trim()
+    if (!name) throw new Error('机器人名称不能为空')
+    const rawId = String(body.id || '').trim().toLowerCase()
+    const slug = rawId || `bot-${nextDemoBotPortOffset}`
+    if (demoManagedBots.some((b) => b.id === slug)) throw new Error(`机器人 ID '${slug}' 已存在`)
+    const offset = nextDemoBotPortOffset++
+    const created: DemoManagedBot = {
+      id: slug,
+      name,
+      is_default: false,
+      driver: body.driver === 'discord' ? 'discord' : 'teamspeak',
+      auto_start: body.auto_start !== false,
+      status: body.start_now === false ? 'stopped' : 'running',
+      backend_port: 8100 + offset,
+      grpc_port: 50100 + offset,
+      teamspeak_connected: body.start_now !== false,
+      playback_state: 'STATE_IDLE',
+      now_playing_title: '',
+      console_url: `/s/${slug}/search`,
+    }
+    demoManagedBots.push(created)
+    result = {
+      ok: true,
+      bot: { ...created },
+      cloned_admin_password: body.clone_admin_password !== false,
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
+    }
+  } else if (/^\/api\/manager\/bots\/[^/]+$/.test(route) && method === 'PATCH') {
+    const bid = decodeURIComponent(route.split('/')[4] || '')
+    const found = demoManagedBots.find((b) => b.id === bid)
+    if (!found) throw new Error('未找到机器人实例')
+    if (typeof body.name === 'string' && body.name.trim()) found.name = body.name.trim()
+    if (typeof body.auto_start === 'boolean' && !found.is_default) found.auto_start = body.auto_start
+    result = { ok: true, bot: { ...found } }
+  } else if (/^\/api\/manager\/bots\/[^/]+\/(start|stop|restart)$/.test(route) && method === 'POST') {
+    const parts = route.split('/')
+    const bid = decodeURIComponent(parts[4] || '')
+    const action = parts[5]
+    const found = demoManagedBots.find((b) => b.id === bid)
+    if (!found || found.is_default) throw new Error('该实例不支持此操作')
+    if (action === 'stop') {
+      found.status = 'stopped'
+      found.teamspeak_connected = false
+    } else {
+      found.status = 'running'
+      found.teamspeak_connected = true
+    }
+    result = { ok: true, bot: { ...found } }
+  } else if (/^\/api\/manager\/bots\/[^/]+$/.test(route) && method === 'DELETE') {
+    const bid = decodeURIComponent(route.split('/')[4] || '')
+    if (bid === 'default') throw new Error('主机器人实例不可删除')
+    demoManagedBots = demoManagedBots.filter((b) => b.id !== bid)
+    result = {
+      ok: true,
+      deleted: bid,
+      purged: url.searchParams.get('purge_data') === 'true',
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
     }
   } else if (route === '/admin/version' && method === 'GET') {
     result = {

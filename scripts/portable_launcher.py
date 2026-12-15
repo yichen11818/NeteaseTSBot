@@ -215,14 +215,35 @@ def build_portable_services(
         voice_cmd = (str(voice_bin), grpc_addr)
     specs.append(ManagedService(name="voice-service", cmd=voice_cmd, env=voice_env, cwd=root, critical=True))
 
+    backend_port = (merged.get("TSBOT_INTERNAL_BACKEND_PORT") or "8009").strip() or "8009"
+    if backend_port == port:
+        backend_port = "8009" if port != "8009" else "8019"
+
     backend_env = dict(merged)
-    backend_env["TSBOT_HOST"] = host
-    backend_env["TSBOT_PORT"] = port
+    backend_env["TSBOT_HOST"] = "127.0.0.1"
+    backend_env["TSBOT_PORT"] = backend_port
     specs.append(
         ManagedService(
             name="backend",
-            cmd=(py, "-m", "uvicorn", "backend.standalone_app:app", "--host", host, "--port", port),
+            cmd=(py, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", backend_port),
             env=backend_env,
+            cwd=root,
+            critical=True,
+        )
+    )
+
+    manager_env = dict(merged)
+    manager_env["TSBOT_MANAGER_MODE"] = "portable"
+    manager_env["TSBOT_MANAGER_ROOT"] = str(root)
+    manager_env["TSBOT_MANAGER_DEFAULT_BACKEND"] = f"http://127.0.0.1:{backend_port}"
+    manager_env["TSBOT_MANAGER_DEFAULT_DB"] = str(root / "data" / "tsbot.db")
+    manager_env["TSBOT_MANAGER_DEFAULT_LOGS"] = str(root / "logs")
+    manager_env["TSBOT_MANAGER_SERVE_WEB"] = "true"
+    specs.append(
+        ManagedService(
+            name="bot-manager",
+            cmd=(py, "-m", "uvicorn", "backend.bot_manager:app", "--host", host, "--port", port),
+            env=manager_env,
             cwd=root,
             critical=True,
         )

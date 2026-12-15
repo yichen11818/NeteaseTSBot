@@ -97,7 +97,7 @@ Get-ChildItem -Path $PyDir -Recurse -Directory -Filter "__pycache__" -ErrorActio
 Write-Host "==> Verifying embedded Python imports"
 $env:DATABASE_URL = "sqlite:///:memory:"
 $env:TSBOT_COOKIE_KEY = "ci-portable-smoke-test-key"
-& $PyExe -c "import backend.standalone_app, discord_voice, yt_dlp, davey; print('Embedded Python smoke check OK')"
+& $PyExe -c "import backend.standalone_app, backend.bot_manager, discord_voice, yt_dlp, davey; print('Embedded Python smoke check OK')"
 if ($LASTEXITCODE -ne 0) { throw "Embedded Python import smoke check failed" }
 
 Write-Host "==> Downloading FFmpeg static Windows binary (essentials)"

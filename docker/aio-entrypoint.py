@@ -107,6 +107,21 @@ def build_service_specs(env: Mapping[str, str] | None = None) -> list[ServiceSpe
         )
     )
 
+    manager_port = (base_env.get("TSBOT_MANAGER_PORT") or "8008").strip() or "8008"
+    manager_env = dict(base_env)
+    manager_env["TSBOT_MANAGER_MODE"] = "aio"
+    manager_env["TSBOT_MANAGER_ROOT"] = "/app"
+    manager_env["TSBOT_MANAGER_DEFAULT_BACKEND"] = f"http://127.0.0.1:{port}"
+    manager_env["TSBOT_MANAGER_SERVE_WEB"] = "false"
+    specs.append(
+        ServiceSpec(
+            name="bot-manager",
+            cmd=(sys.executable, "-m", "uvicorn", "backend.bot_manager:app", "--host", "127.0.0.1", "--port", manager_port),
+            env=manager_env,
+            critical=False,
+        )
+    )
+
     specs.append(
         ServiceSpec(
             name="nginx",

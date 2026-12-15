@@ -372,6 +372,11 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
     summary: 'Online time tracking & auto server groups',
     description: 'Poll online clients via TeamSpeak 6 WebQuery to track cumulative active hours and automatically grant server groups by threshold.',
   },
+  bots: {
+    label: 'Multi-Bot Instances',
+    summary: 'Add, start, stop & delete bots in WebUI',
+    description: 'Dynamically create and manage isolated TS3/TS6/Discord bot instances directly from the browser without editing Docker Compose (built into All-in-One Docker & Portable bundles).',
+  },
 }
 
 export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }> = {

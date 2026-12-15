@@ -100,10 +100,12 @@ class PortableLauncherTests(unittest.TestCase):
                 python_exe=r"C:\tsbot\runtime\python\python.exe",
                 is_windows=True,
             )
-            self.assertEqual(["voice-service", "backend"], [s.name for s in specs])
+            self.assertEqual(["voice-service", "backend", "bot-manager"], [s.name for s in specs])
             self.assertEqual("9090", meta["port"])
             self.assertEqual("false", meta["ncm_enabled"])
             self.assertIn(str(root / "bin"), specs[0].env["PATH"])
+            self.assertEqual("true", specs[2].env.get("TSBOT_MANAGER_SERVE_WEB"))
+            self.assertEqual("portable", specs[2].env.get("TSBOT_MANAGER_MODE"))
 
             # Full edition (adds bundled node.exe + @mf-creations/neteasecloudmusicapi)
             (root / "runtime" / "node").mkdir(parents=True)
@@ -122,7 +124,7 @@ class PortableLauncherTests(unittest.TestCase):
                 python_exe=r"C:\tsbot\runtime\python\python.exe",
                 is_windows=True,
             )
-            self.assertEqual(["ncm-api", "voice-service", "backend"], [s.name for s in specs_full])
+            self.assertEqual(["ncm-api", "voice-service", "backend", "bot-manager"], [s.name for s in specs_full])
             self.assertEqual("true", meta_full["ncm_enabled"])
             ncm = specs_full[0]
             self.assertNotIn("HTTP_PROXY", ncm.env)
@@ -140,7 +142,7 @@ class PortableLauncherTests(unittest.TestCase):
                 python_exe=r"C:\tsbot\runtime\python\python.exe",
                 is_windows=True,
             )
-            self.assertEqual(["voice-service", "backend"], [s.name for s in specs_dc])
+            self.assertEqual(["voice-service", "backend", "bot-manager"], [s.name for s in specs_dc])
             self.assertEqual("discord", meta_dc["driver"])
             self.assertEqual("-m", specs_dc[0].cmd[1])
             self.assertEqual("discord_voice", specs_dc[0].cmd[2])
