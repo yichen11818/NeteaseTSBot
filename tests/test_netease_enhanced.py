@@ -364,9 +364,11 @@ class NeteaseEnhancedFeaturesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(403, ctx.exception.status_code)
 
     def test_aio_entrypoint_forwards_random_cn_ip_env(self):
+        import sys
         spec = importlib.util.spec_from_file_location("aio_entrypoint", Path("docker/aio-entrypoint.py"))
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
+        sys.modules["aio_entrypoint"] = mod
         spec.loader.exec_module(mod)
         specs = mod.build_service_specs({"TSBOT_ENABLE_NCM_API": "true", "TSBOT_NETEASE_RANDOM_CN_IP": "true"})
         ncm = next(s for s in specs if s.name == "ncm-api")

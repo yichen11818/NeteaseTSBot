@@ -129,7 +129,7 @@
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
 
-> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.4.1 7 语种 i18n、全平台聚合搜索、Web 效率套件与设置开关补齐](docs/releases/v1.4.1.md) · [v1.4.0 语音行为、Jellyfin/酷狗/Spotify、Web 指令自定义、Discord 深度升级与一键预设](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS 模板修复](docs/releases/v1.3.1.md) · [v1.3.0 通用音源、中英双语、Discord 驱动与 ARM64](docs/releases/v1.3.0.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.4.2 Windows 绿色一键包、网易云 6 项增强、AIO 单容器与新手开箱体系](docs/releases/v1.4.2.md) · [v1.4.1 7 语种 i18n、全平台聚合搜索、Web 效率套件与设置开关补齐](docs/releases/v1.4.1.md) · [v1.4.0 语音行为、Jellyfin/酷狗/Spotify、Web 指令自定义、Discord 深度升级与一键预设](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS 模板修复](docs/releases/v1.3.1.md) · [v1.3.0 通用音源、中英双语、Discord 驱动与 ARM64](docs/releases/v1.3.0.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
 
 ## 对比传统方案
 

@@ -2,6 +2,12 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.2](docs/releases/v1.4.2.md) - 2026-12-15
+
+- **Windows 绿色免安装一键包 & 全平台发行体系**：新增单端口独立 ASGI 模式（`backend/standalone_app.py`）与跨平台守护启动器（`scripts/portable_launcher.py`），自动发布 Windows 64 位 **全功能版（内置便携 Node 22 + 网易云 API）** 与 **标准轻量版** 免 Docker 双击一键包、`linux-amd64` / `linux-arm64` 预编译包、轻量 `deploy-bundle.zip`、多架构 All-in-One 单容器镜像（`yumi118/neteasetsbot-aio`）及自动生成的标准化 Release 下载导航页
+- **网易云音乐上游升级与 6 项深度适配**：默认上游切换至活跃维护的 `MFC-Creations/NeteaseCloudMusicApi`（`moefurina/neteasecloudmusicapi:latest`），新增海外防风控 `randomCNIP` 开关、灰歌与 30 秒 VIP 试听自动解灰（`/song/url/match`）、逐字 YRC 卡拉 OK 歌词 + 罗马音/翻译（`/lyric/new`）、`/cloudsearch` 云搜索与 VIP 徽章、`vivid` 臻音全景声音质，以及官方排行榜 / 每日推荐 / 私人 FM 发现面板
+- **零门槛新手体验、双语文档站与架构整理**：新增首次启动自动生成持久化 `TSBOT_COOKIE_KEY`、`--profile netease` 自动探测对接、`install.sh`/`install.ps1`/`update.sh` 一键脚本、VitePress 中英双语文档站、3 步新手向导 + 3 秒测试音 + 脱敏诊断报告、群公告指令速查表一键复制、`hostRuntime.ts` 嵌入式宿主适配、QQ 音乐托管续期加固与仓库目录规范化
+
 ## [v1.4.1](docs/releases/v1.4.1.md) - 2026-12-12
 
 - **全平台「聚合搜索」与搜索列表布局重构**：当已启用 ≥ 2 个可搜索音源时，搜索页首位展示 **聚合搜索**，一次搜索并行检索所有已启用音源（网易云 / QQ 音乐 / 酷狗 / Jellyfin / B 站 / yt-dlp / 本地音频），支持轮询混排、彩色来源徽章、按平台数量筛选胶囊与一键播控/收藏；搜索列表重构为固定比例自适应行布局，彻底解决长标题截断与右侧留白问题
