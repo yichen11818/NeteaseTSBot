@@ -79,14 +79,14 @@ async function detectManager() {
       return
     }
     const res = await fetch('/api/manager/capabilities', { credentials: 'include' })
-    if (!res.ok) return
+    if (!res.ok || !(res.headers.get('content-type') || '').includes('application/json')) return
     const caps = await res.json()
     if (caps?.enabled) {
       managerEnabled.value = true
       managerBotCount.value = Number(caps.bot_count || 1)
       exportScope.value = 'multi'
       const authRes = await fetch('/api/manager/auth', { credentials: 'include' })
-      if (authRes.ok) {
+      if (authRes.ok && (authRes.headers.get('content-type') || '').includes('application/json')) {
         const auth = await authRes.json()
         managerCsrf.value = String(auth?.csrf_token || '')
       }
@@ -305,9 +305,8 @@ onMounted(detectManager)
           </label>
         </div>
 
-        <label class="flex items-start gap-2.5 cursor-pointer">
-          <input v-model="includeSecrets" type="checkbox" class="mt-0.5 w-4 h-4 accent-blue-600" />
-          <div class="text-xs leading-5">
+        <label class="flex items-start justify-between gap-4 cursor-pointer rounded-lg border border-gray-200/80 bg-white px-3.5 py-3">
+          <div class="text-xs leading-5 min-w-0">
             <span class="font-medium text-gray-800">
               {{ bi('包含敏感凭证、音乐平台 Cookie、TS 身份与加密密钥（跨设备完整迁移推荐）', 'Include credentials, music cookies, TS identity & encryption key (recommended for migration)') }}
             </span>
@@ -318,6 +317,7 @@ onMounted(detectManager)
               }}
             </p>
           </div>
+          <input v-model="includeSecrets" type="checkbox" class="fx-switch mt-0.5 shrink-0" />
         </label>
 
         <div>

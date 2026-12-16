@@ -821,6 +821,80 @@ body[data-theme] .theme-settings-shell .text-blue-700 {
   color: var(--t-accent) !important;
 }
 
+.settings-dependent-row {
+  position: relative;
+  background-color: rgb(249 250 251 / 0.55);
+}
+
+.settings-dependent-row::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 9999px;
+  background-color: rgb(229 231 235);
+}
+
+body.theme-dark .settings-dependent-row {
+  background-color: rgb(39 39 42 / 0.35);
+}
+
+body.theme-dark .settings-dependent-row::before {
+  background-color: rgb(63 63 70 / 0.9);
+}
+
+body[data-theme] .settings-dependent-row {
+  background-color: color-mix(in srgb, var(--t-subtle) 45%, transparent);
+}
+
+body[data-theme] .settings-dependent-row::before {
+  background-color: var(--t-border);
+}
+
+/* Keep translucent light-mode inset panels crisp across dark & custom themes */
+body.theme-dark .theme-settings-panel [class~="bg-gray-50/80"],
+body.theme-dark .theme-settings-panel [class~="bg-gray-50/70"],
+body.theme-dark .theme-settings-panel [class~="bg-gray-50/60"],
+body.theme-dark .theme-settings-panel [class~="bg-gray-50/50"],
+body.theme-dark .theme-settings-panel .theme-wizard-header,
+body.theme-dark .theme-settings-panel .theme-settings-subtle {
+  background-color: rgb(32 32 37) !important;
+  border-color: rgb(63 63 70 / 0.85) !important;
+}
+
+body[data-theme] .theme-settings-panel [class~="bg-gray-50/80"],
+body[data-theme] .theme-settings-panel [class~="bg-gray-50/70"],
+body[data-theme] .theme-settings-panel [class~="bg-gray-50/60"],
+body[data-theme] .theme-settings-panel [class~="bg-gray-50/50"],
+body[data-theme] .theme-settings-panel .theme-wizard-header,
+body[data-theme] .theme-settings-panel .theme-settings-subtle {
+  background-color: var(--t-subtle) !important;
+  border-color: var(--t-border) !important;
+}
+
+body[data-theme] .theme-settings-panel [class~="bg-white/80"],
+body[data-theme] .theme-settings-panel [class~="bg-white/60"],
+body[data-theme] .theme-settings-actions {
+  background-color: var(--t-panel) !important;
+  border-color: var(--t-border) !important;
+}
+
+.settings-field-row .fx-switch {
+  width: 36px;
+  height: 20px;
+}
+
+.settings-field-row .fx-switch::after {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-field-row .fx-switch:checked::after {
+  transform: translateX(16px);
+}
+
 
 /* UI chrome should not drag-select as if it were prose. */
 button,

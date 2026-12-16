@@ -30,10 +30,10 @@
             <User :size="200" class="text-black" />
           </div>
           
-          <div class="p-5 md:p-8 relative z-10">
-            <div class="flex items-center justify-between mb-6 md:mb-8">
+          <div :class="embedded ? 'p-4 md:p-5 relative z-10' : 'p-5 md:p-8 relative z-10'">
+            <div :class="embedded ? 'flex items-center justify-between mb-4' : 'flex items-center justify-between mb-6 md:mb-8'">
               <div>
-                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                <h2 :class="embedded ? 'text-base font-semibold text-gray-900 flex items-center gap-2.5' : 'text-xl font-bold text-gray-900 flex items-center gap-3'">
                   {{ bi('用户登录', 'User Login') }}
                   <span 
                     :class="[
@@ -100,10 +100,10 @@
             <Shield :size="200" class="text-black" />
           </div>
 
-          <div class="p-5 md:p-8 relative z-10">
-            <div class="flex items-center justify-between mb-6 md:mb-8">
+          <div :class="embedded ? 'p-4 md:p-5 relative z-10' : 'p-5 md:p-8 relative z-10'">
+            <div :class="embedded ? 'flex items-center justify-between mb-4' : 'flex items-center justify-between mb-6 md:mb-8'">
               <div>
-                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                <h2 :class="embedded ? 'text-base font-semibold text-gray-900 flex items-center gap-2.5' : 'text-xl font-bold text-gray-900 flex items-center gap-3'">
                   {{ bi('后台播放授权', 'Netease Server Authorization') }}
                   <span 
                     :class="[
@@ -153,7 +153,7 @@
               </div>
 
               <!-- Manual Cookie Input -->
-              <div class="pt-8 border-t border-gray-100">
+              <div :class="embedded ? 'pt-5 border-t border-gray-100' : 'pt-8 border-t border-gray-100'">
                 <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
                   <Terminal :size="16" class="text-gray-400" />
                   {{ bi('手动配置', 'Manual Configuration') }}
@@ -184,10 +184,10 @@
             <Shield :size="200" class="text-black" />
           </div>
 
-          <div class="p-5 md:p-8 relative z-10">
-            <div class="flex items-center justify-between mb-6 md:mb-8">
+          <div :class="embedded ? 'p-4 md:p-5 relative z-10' : 'p-5 md:p-8 relative z-10'">
+            <div :class="embedded ? 'flex items-center justify-between mb-4' : 'flex items-center justify-between mb-6 md:mb-8'">
               <div>
-                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                <h2 :class="embedded ? 'text-base font-semibold text-gray-900 flex items-center gap-2.5' : 'text-xl font-bold text-gray-900 flex items-center gap-3'">
                   {{ bi('QQ音乐后台授权', 'QQ Music Server Authorization') }}
                   <span
                     :class="[
@@ -319,7 +319,7 @@
               </div>
 
               <!-- Manual Cookie Input -->
-              <div class="pt-8 border-t border-gray-100">
+              <div :class="embedded ? 'pt-5 border-t border-gray-100' : 'pt-8 border-t border-gray-100'">
                 <h3 class="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
                   <Terminal :size="16" class="text-gray-400" />
                   {{ bi('手动配置', 'Manual Configuration') }}
@@ -350,10 +350,10 @@
             <Shield :size="200" class="text-black" />
           </div>
 
-          <div class="p-5 md:p-8 relative z-10">
-            <div class="flex items-center justify-between mb-6 md:mb-8">
+          <div :class="embedded ? 'p-4 md:p-5 relative z-10' : 'p-5 md:p-8 relative z-10'">
+            <div :class="embedded ? 'flex items-center justify-between mb-4' : 'flex items-center justify-between mb-6 md:mb-8'">
               <div>
-                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                <h2 :class="embedded ? 'text-base font-semibold text-gray-900 flex items-center gap-2.5' : 'text-xl font-bold text-gray-900 flex items-center gap-3'">
                   {{ bi('B站后台授权', 'Bilibili Server Authorization') }}
                   <span
                     :class="[
@@ -498,10 +498,10 @@
             <Shield :size="200" class="text-black" />
           </div>
 
-          <div class="p-5 md:p-8 relative z-10">
-            <div class="flex items-center justify-between mb-6 md:mb-8">
+          <div :class="embedded ? 'p-4 md:p-5 relative z-10' : 'p-5 md:p-8 relative z-10'">
+            <div :class="embedded ? 'flex items-center justify-between mb-4' : 'flex items-center justify-between mb-6 md:mb-8'">
               <div>
-                <h2 class="text-xl font-bold text-gray-900 flex items-center gap-3">
+                <h2 :class="embedded ? 'text-base font-semibold text-gray-900 flex items-center gap-2.5' : 'text-xl font-bold text-gray-900 flex items-center gap-3'">
                   {{ bi('酷狗音乐后台授权（可选）', 'Kugou Music Server Authorization (Optional)') }}
                   <span
                     :class="[
@@ -696,35 +696,35 @@ function getAdminHeaders(): Record<string, string> {
 async function load() {
   status.value = ''
   userCookie.value = readServerStorage(USER_COOKIE_KEY)
-  const st = await apiGet<{ admin_cookie_set: boolean }>('/admin/status')
-  if (isUnmounted) return
-  adminStatus.value = !!st?.admin_cookie_set
 
-  try {
-    const qst = await apiGet<{ admin_cookie_set: boolean; session?: any }>('/admin/qqmusic/status', getAdminHeaders())
-    if (isUnmounted) return
-    qqAdminStatus.value = !!qst?.admin_cookie_set
-    qqSession.value = qst?.session || null
-  } catch {
-    if (isUnmounted) return
+  const [neteaseRes, qqRes, kugouRes, biliRes] = await Promise.allSettled([
+    apiGet<{ admin_cookie_set: boolean }>('/admin/status'),
+    apiGet<{ admin_cookie_set: boolean; session?: any }>('/admin/qqmusic/status', getAdminHeaders()),
+    apiGet<any>('/admin/kugou/status', getAdminHeaders()),
+    apiGet<any>('/admin/bilibili/status', getAdminHeaders()),
+  ])
+  if (isUnmounted) return
+
+  adminStatus.value = neteaseRes.status === 'fulfilled' && !!neteaseRes.value?.admin_cookie_set
+
+  if (qqRes.status === 'fulfilled') {
+    qqAdminStatus.value = !!qqRes.value?.admin_cookie_set
+    qqSession.value = qqRes.value?.session || null
+  } else {
     qqAdminStatus.value = false
     qqSession.value = null
   }
 
-  try {
-    const kst = await apiGet<any>('/admin/kugou/status', getAdminHeaders())
-    if (isUnmounted) return
-    kugouAdminStatus.value = !!kst?.admin_cookie_set || !!kst?.logged_in
-    kugouNickname.value = String(kst?.nickname || '')
-  } catch {
-    if (isUnmounted) return
+  if (kugouRes.status === 'fulfilled') {
+    kugouAdminStatus.value = !!kugouRes.value?.admin_cookie_set || !!kugouRes.value?.logged_in
+    kugouNickname.value = String(kugouRes.value?.nickname || '')
+  } else {
     kugouAdminStatus.value = false
     kugouNickname.value = ''
   }
 
-  try {
-    const bst = await apiGet<any>('/admin/bilibili/status', getAdminHeaders())
-    if (isUnmounted) return
+  if (biliRes.status === 'fulfilled') {
+    const bst = biliRes.value
     bilibiliAdminStatus.value = !!bst?.admin_cookie_set
     bilibiliPlaywrightDependencyInstalled.value = !!bst?.playwright_dependency_installed
     bilibiliPlaywrightBrowserInstalled.value = !!bst?.playwright_browser_installed
@@ -733,8 +733,7 @@ async function load() {
     bilibiliPlaywrightInstallMessage.value = String(bst?.playwright_install_message || '')
     bilibiliPlaywrightLog.value = String(bst?.playwright_install_log_tail || '')
     if (bilibiliPlaywrightInstalling.value) startPlaywrightInstallPoll()
-  } catch {
-    if (isUnmounted) return
+  } else {
     bilibiliAdminStatus.value = false
     bilibiliPlaywrightDependencyInstalled.value = false
     bilibiliPlaywrightBrowserInstalled.value = false

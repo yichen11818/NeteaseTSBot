@@ -20,6 +20,7 @@ const props = defineProps<{
   draft: Record<string, any>
   applying: boolean
   demoMode?: boolean
+  modal?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,13 +54,24 @@ const builtInSources = computed(() => [
 ])
 
 function goSearch() {
+  if (props.modal) emit('dismiss')
   void router.push('/search')
+}
+
+function jumpToGroup(groupId: string) {
+  emit('select-group', groupId)
+  if (props.modal) emit('dismiss')
 }
 </script>
 
 <template>
-  <section class="theme-settings-panel mb-6 rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/70 via-white to-indigo-50/50 shadow-sm overflow-hidden">
-    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100/80 px-4 py-3.5 md:px-5">
+  <section
+    :class="[
+      'theme-settings-panel overflow-hidden border border-gray-200 bg-white',
+      props.modal ? 'rounded-2xl shadow-2xl' : 'mb-6 rounded-xl border-blue-200/80 shadow-sm',
+    ]"
+  >
+    <header class="theme-wizard-header flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 bg-gray-50/80 px-4 py-3.5 md:px-5">
       <div class="flex items-center gap-2.5 min-w-0">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm">
           <Rocket :size="17" />
@@ -96,7 +108,7 @@ function goSearch() {
     </header>
 
     <!-- Stepper tabs -->
-    <div class="grid grid-cols-3 border-b border-blue-100/70 bg-white/60 text-xs font-medium">
+    <div class="theme-settings-subtle grid grid-cols-3 border-b border-gray-100 bg-gray-50/60 text-xs font-medium">
       <button
         type="button"
         :class="['flex items-center justify-center gap-1.5 px-3 py-2.5 border-b-2 transition-colors', step === 1 ? 'border-blue-600 text-blue-700 bg-white' : 'border-transparent text-gray-500 hover:text-gray-800']"
@@ -124,7 +136,7 @@ function goSearch() {
     </div>
 
     <!-- Step 1: Voice connection -->
-    <div v-if="step === 1" class="p-4 md:p-5 space-y-4 bg-white/80">
+    <div v-if="step === 1" class="p-4 md:p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-xs text-gray-600">
           {{
@@ -136,7 +148,7 @@ function goSearch() {
         <button
           type="button"
           class="text-xs font-medium text-blue-600 hover:underline"
-          @click="emit('select-group', isDiscord ? 'discord' : 'teamspeak')"
+          @click="jumpToGroup(isDiscord ? 'discord' : 'teamspeak')"
         >
           {{ bi('展开全部高级字段 →', 'All voice options →') }}
         </button>
@@ -196,7 +208,7 @@ function goSearch() {
     </div>
 
     <!-- Step 2: Music Sources Overview -->
-    <div v-else-if="step === 2" class="p-4 md:p-5 space-y-4 bg-white/80">
+    <div v-else-if="step === 2" class="p-4 md:p-5 space-y-4">
       <div>
         <div class="text-xs font-semibold text-gray-800 mb-2 flex items-center gap-1.5">
           <CheckCircle2 :size="14" class="text-emerald-600" />
@@ -240,11 +252,11 @@ function goSearch() {
           </code>
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
-          <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs" @click="emit('select-group', 'authorization')">
+          <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs" @click="jumpToGroup('authorization')">
             <SlidersHorizontal :size="13" />
             {{ bi('扫码登录网易云 / QQ / 酷狗 / B 站', 'QR Login Music Accounts') }}
           </button>
-          <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs" @click="emit('select-group', 'music_netease')">
+          <button type="button" class="btn-secondary !px-2.5 !py-1 text-xs" @click="jumpToGroup('music_netease')">
             {{ bi('修改网易云 API 地址', 'Edit NetEase API URL') }}
           </button>
         </div>
@@ -262,10 +274,10 @@ function goSearch() {
     </div>
 
     <!-- Step 3: Diagnostics & Test Tone -->
-    <div v-else class="p-4 md:p-5 space-y-4 bg-white/80">
+    <div v-else class="p-4 md:p-5 space-y-4">
       <DiagnosticsCenter
         compact
-        @select-group="emit('select-group', $event)"
+        @select-group="jumpToGroup($event)"
         @notify="emit('notify', $event)"
       />
       <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -273,7 +285,7 @@ function goSearch() {
           {{ bi('上一步', 'Back') }}
         </button>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="emit('select-group', 'diagnostics')">
+          <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="jumpToGroup('diagnostics')">
             <Volume2 :size="14" />
             {{ bi('完整诊断与导出报告', 'Full Diagnostics & Report') }}
           </button>

@@ -192,7 +192,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=["*"],
 )
@@ -458,10 +458,13 @@ _NETEASE_QUALITY_LEVELS = (
 )
 _NETEASE_QUEUE_META_PREFIX = "__netease_level__:"
 
-# Add OPTIONS handler for CORS preflight requests
-@app.options("/{full_path:path}")
-async def options_handler():
-    return {"message": "OK"}
+# Standalone fallback for the AIO/Portable Bot Manager capability probe.
+# In AIO and Portable deployments, the gateway/nginx handles /api/manager/*
+# before requests reach this backend, so this route is only hit in standalone
+# (systemd / multi-container Compose / Vite preview) setups.
+@app.get("/manager/capabilities")
+def manager_capabilities_fallback() -> dict[str, Any]:
+    return {"enabled": False, "mode": "standalone", "bot_count": 1, "max_bots": 1}
 
 
 def _normalize_request_path(path: str) -> str:
@@ -7604,11 +7607,11 @@ async def admin_update_settings(
         _sync_provider_runtime_configs()
         if "backend.voice_grpc_addr" in req.values:
             await voice.close()
-        if "voice" in effects and any(key.startswith("voice.description_") for key in req.values):
+        if "voice" in effects and (not req.values or any(key.startswith("voice.description_") for key in req.values)):
             _schedule_ts_description_update()
-        if any(key.startswith("backend.levels_") for key in req.values):
+        if not req.values or any(key.startswith("backend.levels_") for key in req.values):
             await _reconcile_levels_service()
-        if any(key.startswith("backend.radio_") for key in req.values):
+        if not req.values or any(key.startswith("backend.radio_") for key in req.values):
             radio_controller.reset_failures()
             radio_controller.clear_playlist_cache()
         if "voice.ts3_dynamic_cover_avatar" in req.values and not settings.ts3_dynamic_cover_avatar:

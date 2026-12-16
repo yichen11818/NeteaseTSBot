@@ -126,12 +126,19 @@ async function managerFetch<T>(path: string, init: RequestInit = {}): Promise<T>
     err.status = res.status
     throw err
   }
+  const contentType = res.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    const err = new Error('Bot Manager API unavailable') as Error & { status?: number }
+    err.status = 404
+    throw err
+  }
   return (await res.json()) as T
 }
 
 async function refreshManager() {
   loading.value = true
   error.value = ''
+  capabilities.value = null
   managerUnavailable.value = false
   requiresDefaultLogin.value = false
 
@@ -155,7 +162,7 @@ async function refreshManager() {
     const data = await managerFetch<{ bots: ManagedBot[]; max_bots?: number }>('/api/manager/bots')
     bots.value = Array.isArray(data?.bots) ? data.bots : []
   } catch (e: any) {
-    if (e?.status === 404 || e?.status === 502 || e?.status === 503) {
+    if (e?.status === 404 || e?.status === 405 || e?.status === 501 || e?.status === 502 || e?.status === 503) {
       managerUnavailable.value = true
     } else if (e?.status === 401 || e?.status === 403) {
       requiresDefaultLogin.value = true
@@ -441,8 +448,34 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Fatal Load Error (never render a bogus 0/20 interactive panel) -->
+    <div
+      v-else-if="error && !capabilities?.enabled"
+      class="theme-settings-panel rounded-xl border border-red-200 bg-red-50/70 p-5 space-y-3 text-sm text-red-900"
+    >
+      <div class="flex items-start gap-3">
+        <AlertCircle :size="20" class="mt-0.5 shrink-0 text-red-600" />
+        <div class="space-y-1 min-w-0">
+          <div class="font-semibold">
+            {{ bi('无法连接多机器人管理控制面', 'Failed to Reach Bot Instance Manager') }}
+          </div>
+          <p class="text-xs leading-5 opacity-90 break-words">{{ error }}</p>
+        </div>
+      </div>
+      <div class="pl-8">
+        <button
+          type="button"
+          class="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1.5"
+          @click="refreshManager"
+        >
+          <RefreshCw :size="13" />
+          {{ bi('重新检查', 'Retry') }}
+        </button>
+      </div>
+    </div>
+
     <!-- Main Interactive Bot Manager -->
-    <template v-else>
+    <template v-else-if="capabilities?.enabled">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
           <span class="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700 border border-indigo-200">

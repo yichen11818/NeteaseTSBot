@@ -1,9 +1,9 @@
 import { getCsrfToken } from './session'
 import { DEMO_MODE } from './demoMode'
 import { currentServerId } from './servers'
-import { parseApiErrorMessage } from './utils/apiError'
+import { createApiError, parseApiErrorMessage } from './utils/apiError'
 
-export { parseApiErrorMessage }
+export { createApiError, parseApiErrorMessage }
 
 const RAW_API_BASE = import.meta.env?.VITE_API_BASE || '/api'
 const DEFAULT_API_BASE = String(RAW_API_BASE).replace(/\/+$/, '')
@@ -57,7 +57,7 @@ async function requestJson<T>(
   const r = await fetch(`${apiBase()}${path}`, { ...init, credentials: 'include' })
   if (!r.ok) {
     const text = await r.text()
-    throw new Error(parseApiErrorMessage(r.status, text))
+    throw createApiError(r.status, text)
   }
   return (await r.json()) as T
 }
@@ -152,7 +152,7 @@ export async function apiPostFile<T>(
         }
         return
       }
-      reject(new Error(parseApiErrorMessage(xhr.status, text)))
+      reject(createApiError(xhr.status, text))
     }
     xhr.onerror = () => reject(new Error('Network error during upload'))
     xhr.onabort = () => reject(new Error('Upload aborted'))

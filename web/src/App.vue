@@ -474,7 +474,7 @@ function toggleSidebar() {
           <main class="flex-1 min-h-0 relative z-0">
             <RouterView v-if="!isLyricsRoute" v-slot="{ Component, route: currentRoute }">
               <Transition name="route-shell" mode="out-in">
-                <div :key="currentRoute.fullPath" class="route-shell-stage h-full min-h-0">
+                <div :key="currentRoute.path" class="route-shell-stage h-full min-h-0">
                   <component :is="Component" />
                 </div>
               </Transition>

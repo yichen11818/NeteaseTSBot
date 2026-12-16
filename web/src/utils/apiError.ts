@@ -21,6 +21,38 @@ function humanizeHtmlHttpError(status: number): string {
   return bi(`服务器返回了异常页面 (HTTP ${status})`, `Server returned an error page (HTTP ${status})`)
 }
 
+export interface ApiError extends Error {
+  status?: number
+  fields?: Record<string, string>
+}
+
+export function extractApiErrorFields(rawText: string): Record<string, string> | undefined {
+  const text = (rawText || '').trim()
+  if (!text) return undefined
+  try {
+    const obj = JSON.parse(text)
+    const fields = obj?.detail?.fields
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      const out: Record<string, string> = {}
+      for (const [k, v] of Object.entries(fields)) {
+        out[String(k)] = String(v)
+      }
+      return Object.keys(out).length ? out : undefined
+    }
+  } catch {
+    // Non-JSON error body
+  }
+  return undefined
+}
+
+export function createApiError(status: number, rawText: string): ApiError {
+  const err = new Error(parseApiErrorMessage(status, rawText)) as ApiError
+  err.status = status
+  const fields = extractApiErrorFields(rawText)
+  if (fields) err.fields = fields
+  return err
+}
+
 export function parseApiErrorMessage(status: number, rawText: string): string {
   const text = (rawText || '').trim()
   let msg = ''

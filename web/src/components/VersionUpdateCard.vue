@@ -93,14 +93,48 @@ const publishedDate = computed(() => {
   }
 })
 
-const noteLines = computed(() => {
+interface NoteLine {
+  kind: 'heading' | 'bullet' | 'text'
+  text: string
+}
+
+function cleanMarkdownInline(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim()
+}
+
+const noteLines = computed<NoteLine[]>(() => {
   const raw = (info.value?.release_notes || '').trim()
   if (!raw) return []
-  return raw
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('<!--'))
-    .slice(0, 40)
+  const out: NoteLine[] = []
+  let inCodeFence = false
+  for (const rawLine of raw.split('\n')) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('<!--') || line === '---' || line === '***') continue
+    if (line.startsWith('```')) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence) continue
+    // Skip raw markdown table rows (e.g. download matrices already shown below as clickable assets)
+    if (line.startsWith('|') && line.endsWith('|')) continue
+    if (line.startsWith('#')) {
+      const heading = cleanMarkdownInline(line.replace(/^#+\s*/, ''))
+      if (heading) out.push({ kind: 'heading', text: heading })
+    } else if (line.startsWith('- ') || line.startsWith('* ')) {
+      const bullet = cleanMarkdownInline(line.slice(2))
+      if (bullet) out.push({ kind: 'bullet', text: bullet })
+    } else {
+      const text = cleanMarkdownInline(line)
+      if (text) out.push({ kind: 'text', text })
+    }
+    if (out.length >= 36) break
+  }
+  return out
 })
 
 const upgradeHint = computed(() => {
@@ -260,14 +294,14 @@ defineExpose({ checkVersion })
           </div>
           <div class="max-h-56 overflow-y-auto space-y-1 text-xs leading-5 text-gray-600 pr-1">
             <template v-for="(line, idx) in noteLines" :key="idx">
-              <p v-if="line.startsWith('#')" class="font-semibold text-gray-800 pt-1.5 first:pt-0">
-                {{ line.replace(/^#+\s*/, '') }}
+              <p v-if="line.kind === 'heading'" class="font-semibold text-gray-800 pt-2 first:pt-0">
+                {{ line.text }}
               </p>
-              <p v-else-if="line.startsWith('- ') || line.startsWith('* ')" class="pl-3 relative">
+              <p v-else-if="line.kind === 'bullet'" class="pl-3 relative">
                 <span class="absolute left-0 text-gray-400">•</span>
-                {{ line.slice(2) }}
+                {{ line.text }}
               </p>
-              <p v-else>{{ line }}</p>
+              <p v-else>{{ line.text }}</p>
             </template>
           </div>
         </div>

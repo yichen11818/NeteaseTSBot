@@ -232,5 +232,31 @@ class BotManagerApiTests(unittest.TestCase):
         self.assertEqual({"servers": []}, self.client.get("/servers.json").json())
 
 
+class StandaloneBackendManagerFallbackTests(unittest.TestCase):
+    def test_standalone_backend_returns_disabled_capabilities_and_404_not_405(self) -> None:
+        from backend.main import app as standalone_app
+
+        client = TestClient(standalone_app)
+        res = client.get("/manager/capabilities")
+        self.assertEqual(200, res.status_code)
+        body = res.json()
+        self.assertIs(body.get("enabled"), False)
+        self.assertEqual("standalone", body.get("mode"))
+
+        # Unknown paths must return 404 (never 405 from a catch-all OPTIONS route)
+        missing = client.get("/nonexistent-route-check")
+        self.assertEqual(404, missing.status_code)
+
+        # CORS preflight OPTIONS continues to be handled cleanly by CORSMiddleware
+        preflight = client.options(
+            "/features",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        self.assertEqual(200, preflight.status_code)
+
+
 if __name__ == "__main__":
     unittest.main()
