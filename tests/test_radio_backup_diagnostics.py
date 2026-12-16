@@ -477,6 +477,25 @@ class RadioBackupDiagnosticsTests(unittest.TestCase):
             tips = portable_launcher.diagnose_service_exit("voice-service", 1, tmp_path, meta)
             self.assertTrue(any("voice-service" in t for t in tips))
 
+    def test_webui_embedded_host_import_hygiene(self) -> None:
+        """Guard against imports that break embedded hosts like webspeak-plugin-tsbot (no src/demo & overlay api.ts)."""
+        import re
+
+        src_root = Path(__file__).resolve().parent.parent / "web" / "src"
+        offenders: list[str] = []
+        for path in src_root.rglob("*"):
+            if not path.is_file() or path.suffix not in {".ts", ".vue"}:
+                continue
+            rel = path.relative_to(src_root).as_posix()
+            if rel == "api.ts" or rel.startswith("demo/") or rel.endswith(".test.ts"):
+                continue
+            content = path.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"""from\s+['"][^'"]*demo/api['"]|import\(['"][^'"]*demo/api['"]\)""", content):
+                offenders.append(f"{rel}: direct demo/api import")
+            if re.search(r"""import\s*\{[^}]*\bparseApiErrorMessage\b[^}]*\}\s*from\s*['"]\.\.?/api['"]""", content):
+                offenders.append(f"{rel}: imports parseApiErrorMessage from api.ts instead of utils/apiError")
+        self.assertEqual(offenders, [])
+
 
 if __name__ == "__main__":
     unittest.main()
