@@ -296,6 +296,7 @@ describe('Web UI i18n (7 locales)', () => {
       'backend.ytdlp_enabled',
       'backend.direct_url_enabled',
       'backend.local_music_enabled',
+      'backend.remove_played_from_queue',
       'backend.spotify_bridge_enabled',
       'backend.spotify_bridge_target',
       'backend.ytdlp_sponsorblock_enabled',

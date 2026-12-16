@@ -1713,6 +1713,8 @@ async def _delete_queue_item(item_id: int) -> int | None:
     if removed_track_id and removed_track_id.startswith("upload:"):
         _cleanup_unreferenced_uploads(force_track_ids={removed_track_id})
     _schedule_ts_description_update()
+    if removed_rank is not None:
+        _broadcast_sse("queue", {"reason": "removed", "item_id": item_id})
     return removed_rank
 
 
@@ -3985,6 +3987,12 @@ async def voice_stop() -> dict:
 
 
 
+def _should_remove_played_item() -> bool:
+    if _repeat_mode == "none":
+        return True
+    return bool(settings.remove_played_from_queue) and _repeat_mode not in ("all", "one")
+
+
 @app.post("/voice/next")
 async def voice_next() -> dict:
     async with _playback_lock:
@@ -3992,7 +4000,7 @@ async def voice_next() -> dict:
     pos_s = await _current_playback_elapsed_s()
     request_generation = await _invalidate_play_requests()
     removed_rank = None
-    if active_item_id and _repeat_mode == "none":
+    if active_item_id and _should_remove_played_item():
         removed_rank = await _remove_queue_item_internal(active_item_id)
     await _set_now_playing_queue_item(None)
     _fire_jellyfin_report(jellyfin.report_track_stop(position_s=pos_s))
@@ -6896,13 +6904,13 @@ async def _handle_playback_finished(source_url: str) -> None:
         has_pending_request = _pending_play_request_generation is not None
         has_recovery = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
     if has_pending_request or has_recovery:
-        if _repeat_mode == "none":
+        if _should_remove_played_item():
             await _delete_queue_item(item_id)
         _cleanup_unreferenced_uploads()
         return
     if _sleep_timer_mode == "after_track":
         _cancel_sleep_timer(broadcast=False)
-        if _repeat_mode == "none":
+        if _should_remove_played_item():
             await _delete_queue_item(item_id)
         _schedule_restore_static_avatar()
         _cleanup_unreferenced_uploads()
@@ -6939,7 +6947,7 @@ async def _auto_play_continuation_attempt(
                 recovery.failed_item_id = item_id
                 recovery.preferred_item_id = item_id
                 raise
-    if repeat_finished and (_repeat_mode == "none" or (_repeat_mode == "one" and item_id not in recovery.excluded_ids)):
+    if repeat_finished and (_should_remove_played_item() or (_repeat_mode == "one" and item_id not in recovery.excluded_ids)):
         rank = await _delete_queue_item(item_id)
         if rank is not None:
             recovery.removed_cursor = (item_id, rank)
@@ -7241,6 +7249,7 @@ def _public_features_payload() -> dict[str, Any]:
     return {
         "saved_queues_enabled": bool(settings.saved_queues_enabled),
         "auto_resume_queue_on_startup": bool(settings.auto_resume_queue_on_startup),
+        "remove_played_from_queue": bool(settings.remove_played_from_queue),
         "radio_enabled": bool(settings.radio_enabled),
         "radio_mode": str(settings.radio_mode or "similar_song"),
         "upload_media_enabled": bool(settings.upload_media_enabled),

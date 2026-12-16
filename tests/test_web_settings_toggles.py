@@ -11,11 +11,14 @@ from sqlalchemy.pool import StaticPool
 
 from backend.config import settings
 from backend.main import (
+    _QueueRecovery,
+    _auto_play_continuation_attempt,
     _handle_chat_command,
     _handle_playback_error,
     _public_features_payload,
     _reconcile_levels_service,
     _schedule_ts_description_update,
+    _should_remove_played_item,
     app,
 )
 from backend.models import Base
@@ -63,6 +66,7 @@ class RuntimeSettingsTogglesTests(unittest.TestCase):
             "backend.ytdlp_enabled": True,
             "backend.direct_url_enabled": True,
             "backend.local_music_enabled": True,
+            "backend.remove_played_from_queue": False,
             "backend.levels_enabled": False,
             "backend.levels_server_id": 1,
             "backend.levels_poll_seconds": 60,
@@ -123,6 +127,7 @@ class SourceAndBehaviorTogglesHttpTests(unittest.TestCase):
             self.assertTrue(features["local_music_enabled"])
             self.assertTrue(features["levels_enabled"])
             self.assertFalse(features["chat_announce_enabled"])
+            self.assertIn("remove_played_from_queue", features)
 
     def test_disabled_sources_return_403_on_endpoints_and_share_resolve(self):
         client = TestClient(app)
@@ -247,6 +252,45 @@ class DynamicCoverAndBehaviorAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(settings, "levels_enabled", False):
             await _reconcile_levels_service()
+
+    async def test_remove_played_from_queue_respects_repeat_modes(self):
+        import backend.main as main_mod
+
+        with patch.object(main_mod, "_repeat_mode", "once"):
+            with patch.object(settings, "remove_played_from_queue", False):
+                self.assertFalse(_should_remove_played_item())
+            with patch.object(settings, "remove_played_from_queue", True):
+                self.assertTrue(_should_remove_played_item())
+
+        with patch.object(settings, "remove_played_from_queue", True):
+            with patch.object(main_mod, "_repeat_mode", "all"):
+                self.assertFalse(_should_remove_played_item())
+            with patch.object(main_mod, "_repeat_mode", "one"):
+                self.assertFalse(_should_remove_played_item())
+            with patch.object(main_mod, "_repeat_mode", "none"):
+                self.assertTrue(_should_remove_played_item())
+
+        # End-to-end continuation hook deletes finished item only when enabled in non-loop mode
+        delete_mock = AsyncMock(return_value=10)
+        next_mock = AsyncMock(return_value=True)
+        with patch.object(main_mod, "_repeat_mode", "once"), \
+             patch.object(settings, "remove_played_from_queue", True), \
+             patch.object(main_mod, "_delete_queue_item", delete_mock), \
+             patch.object(main_mod, "_auto_play_next_from_queue", next_mock):
+            rec = _QueueRecovery()
+            ok = await _auto_play_continuation_attempt(42, repeat_finished=True, recovery=rec)
+            self.assertTrue(ok)
+            delete_mock.assert_awaited_once_with(42)
+            self.assertEqual((42, 10), rec.removed_cursor)
+
+        delete_mock.reset_mock()
+        with patch.object(main_mod, "_repeat_mode", "all"), \
+             patch.object(settings, "remove_played_from_queue", True), \
+             patch.object(main_mod, "_delete_queue_item", delete_mock), \
+             patch.object(main_mod, "_auto_play_next_from_queue", next_mock):
+            rec = _QueueRecovery()
+            await _auto_play_continuation_attempt(42, repeat_finished=True, recovery=rec)
+            delete_mock.assert_not_awaited()
 
 
 if __name__ == "__main__":

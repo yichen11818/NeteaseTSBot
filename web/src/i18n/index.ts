@@ -334,8 +334,8 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
   },
   queue_behavior: {
     label: 'Queue & Uploads',
-    summary: 'Saved queues, auto-resume & drag-and-drop uploads',
-    description: 'Enable saved queue presets, automatic queue resume after restart, and temporary audio/video uploads from the browser.',
+    summary: 'Auto-remove played, saved queues, resume & uploads',
+    description: 'Configure auto-removal of finished tracks, saved queue presets, automatic queue resume after restart, and browser drag-and-drop media uploads.',
   },
   radio: {
     label: 'Endless Radio',
@@ -423,6 +423,7 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }>
   'voice.auto_pause_empty_channel': { label: 'Auto-Pause Empty Channel', help: 'Automatically pause when no listeners remain in the channel and resume when someone returns.' },
   'voice.loudnorm_enabled': { label: 'Loudness Normalization (Loudnorm)', help: 'Automatically balance perceived volume across tracks and sources (EBU R128) to prevent sudden loudness jumps.' },
   'backend.chat_announce_enabled': { label: 'Automated Channel Announcements', help: 'Enable automated channel text broadcasts (track notices, unplayable or error skip notifications); direct replies to user chat commands still respond.' },
+  'backend.remove_played_from_queue': { label: 'Remove Track from Queue After Playback', help: 'Automatically remove each track from the queue after it finishes or is skipped (preserved in Repeat All / Repeat One modes; still recorded in History).' },
   'backend.saved_queues_enabled': { label: 'Enable Saved Queues', help: 'Save, replace, or append named queue presets from the Queue view or chat (!save / !load / !queues).' },
   'backend.auto_resume_queue_on_startup': { label: 'Auto-Resume Queue on Restart', help: 'Resume playback from the head of the persisted queue after a service restart.' },
   'backend.upload_media_enabled': { label: 'Enable Web Media Uploads', help: 'Allow drag-and-drop audio/video uploads for temporary playback (video audio tracks are auto-extracted).' },

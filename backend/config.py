@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     playback_failed_tracks_before_cooldown: int = 3
     saved_queues_enabled: bool = False
     auto_resume_queue_on_startup: bool = False
+    remove_played_from_queue: bool = False
     radio_enabled: bool = False
     radio_mode: str = "similar_song"
     radio_fallback_playlist: str = ""

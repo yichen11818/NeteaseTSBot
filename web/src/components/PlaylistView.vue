@@ -125,6 +125,14 @@
               <Clock :size="13" class="shrink-0 opacity-75" />
               <span>{{ bi(`剩余总时长 ${formattedTotalDuration}`, `Total: ${formattedTotalDuration}`) }}</span>
             </span>
+            <RouterLink
+              v-if="removePlayedFromQueue"
+              to="/settings?group=queue_behavior"
+              class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+              :title="bi('歌曲播完或切歌后将自动移出队列（点击前往设置调整）', 'Finished/skipped tracks are automatically removed from the queue (click to configure)')"
+            >
+              <span>{{ bi('播完自动移出', 'Auto-remove played') }}</span>
+            </RouterLink>
           </div>
 
           <div class="flex flex-wrap items-center gap-2 ml-auto">
@@ -376,6 +384,7 @@ const toastMessage = ref('')
 const toastType = ref<'success' | 'error' | 'info'>('info')
 let toastTimer: number | null = null
 const savedQueuesEnabled = ref(false)
+const removePlayedFromQueue = ref(false)
 const showSavedQueues = ref(false)
 const searchQuery = ref('')
 const selectedTracks = ref<Set<number>>(new Set())
@@ -690,8 +699,10 @@ async function loadFeatureFlags() {
   try {
     const res = await apiGet<any>('/features')
     savedQueuesEnabled.value = Boolean(res?.saved_queues_enabled)
+    removePlayedFromQueue.value = Boolean(res?.remove_played_from_queue)
   } catch {
     savedQueuesEnabled.value = false
+    removePlayedFromQueue.value = false
   }
 }
 

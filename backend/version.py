@@ -10,7 +10,7 @@ import wave
 
 import httpx
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/yichen11818/NeteaseTSBot/releases/latest"
 GITHUB_RELEASES_WEB_URL = "https://github.com/yichen11818/NeteaseTSBot/releases"
 _VERSION_CACHE_TTL_S = 6 * 3600

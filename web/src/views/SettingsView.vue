@@ -100,7 +100,7 @@ const GROUPS = [
   { id: 'commands', icon: Terminal, label: '聊天指令', section: 'playback' as NavSectionId, summary: '前缀、别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名、每条指令的启停状态，并支持一键复制群公告点歌速查表。' },
   { id: 'voice_behavior', icon: Mic, label: '语音行为', section: 'playback' as NavSectionId, summary: '响度均衡、人声闪避与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
   { id: 'audio', icon: Sliders, label: '输出音效', section: 'playback' as NavSectionId, summary: '预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
-  { id: 'queue_behavior', icon: ListMusic, label: '队列与上传', section: 'playback' as NavSectionId, summary: '队列清单、续播与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
+  { id: 'queue_behavior', icon: ListMusic, label: '队列与上传', section: 'playback' as NavSectionId, summary: '播完移出、队列清单、续播与上传', description: '配置歌曲播放完成后自动移出队列、保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
   { id: 'radio', icon: Radio, label: '永不断歌电台', section: 'playback' as NavSectionId, summary: '队空自动接管续播', description: '默认关闭。开启后，当播放队列自然放空时自动按网易云私人 FM、相似歌曲或指定兜底歌单接管续播，保持频道永不断歌。' },
   { id: 'recovery', icon: RotateCcw, label: '播放恢复', section: 'playback' as NavSectionId, summary: '重试、跳过与冷却策略', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
 
@@ -174,6 +174,7 @@ const FIELD_HELP: Record<string, string> = {
   'backend.spotify_bridge_target': '指定 Spotify 链接桥接时优先使用的目标音源；auto 按可用性自动匹配。',
   'backend.ytdlp_sponsorblock_enabled': '借助 SponsorBlock 自动跳过 YouTube 音频中的非音乐片段（广告、片头片尾、闲聊等）。',
   'backend.ytdlp_sponsorblock_categories': '逗号分隔的 SponsorBlock 跳过分类，例如 music_offtopic,sponsor,intro,outro。',
+  'backend.remove_played_from_queue': '开启后，歌曲自然播完或切歌后自动从播放队列中删除（列表循环与单曲循环模式下自动保留；已播曲目仍记录在「最近播放」中）。',
   'backend.levels_enabled': '开启后按轮询间隔通过 TS6 WebQuery 统计成员在线时长并自动授予等级服务器组。',
   'backend.levels_webquery_url': 'TeamSpeak 6 WebQuery HTTP 接口地址，例如 http://127.0.0.1:10080。',
   'backend.levels_api_key': 'TeamSpeak 6 WebQuery 访问密钥，用于轮询在线成员与更新服务器组。',

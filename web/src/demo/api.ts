@@ -665,6 +665,7 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.chat_announce_enabled': true,
   'backend.bot_locale': 'zh-CN',
   // 队列与上传 (queue_behavior)
+  'backend.remove_played_from_queue': false,
   'backend.saved_queues_enabled': true,
   'backend.auto_resume_queue_on_startup': false,
   'backend.upload_media_enabled': false,
@@ -791,6 +792,7 @@ const labels: Record<string, string> = {
   'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
   'backend.chat_announce_enabled': '启用频道自动播报',
   'backend.bot_locale': '机器人回复语言',
+  'backend.remove_played_from_queue': '播放完成后自动移出队列',
   'backend.saved_queues_enabled': '启用保存/加载队列清单',
   'backend.auto_resume_queue_on_startup': '重启后自动恢复队列播放',
   'backend.radio_enabled': '启用永不断歌电台模式',
@@ -868,6 +870,7 @@ const demoSettingHelp: Record<string, string> = {
   'voice.ducking_hold_ms': '说话停顿后保持低音量的缓冲时长，避免句间抖动，默认 700ms。',
   'voice.ducking_release_ms': '无人说话后平滑恢复到原音量的时长，默认 500ms。',
   'voice.auto_pause_empty_channel': '机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复手动暂停的曲目。',
+  'backend.remove_played_from_queue': '开启后，歌曲自然播完或切歌后自动从播放队列中删除（列表循环与单曲循环模式下自动保留）。',
   'backend.saved_queues_enabled': '开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。',
   'backend.auto_resume_queue_on_startup': '开启后，服务重启且队列非空时自动从队首恢复播放。',
   'backend.radio_enabled': '默认关闭。开启后，当队列自然放空时自动接管续播（按所选电台来源挑选下一首）。',
@@ -1175,6 +1178,20 @@ function updateClock() {
 
 function advance(direction: number) {
   const index = queue.findIndex((item) => item.id === currentId)
+  const shouldConsume =
+    direction > 0 &&
+    index >= 0 &&
+    (repeat === 'none' || (Boolean(settings['backend.remove_played_from_queue']) && repeat !== 'all' && repeat !== 'one'))
+  if (shouldConsume) {
+    queue.splice(index, 1)
+    if (!queue.length) {
+      choose(null)
+      return
+    }
+    const nextIdx = shuffled && queue.length > 1 ? Math.floor(Math.random() * queue.length) : Math.min(index, queue.length - 1)
+    choose(queue[nextIdx]?.id ?? null)
+    return
+  }
   let next = index + direction
   if (shuffled && queue.length > 1) {
     next = (index + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
@@ -1189,6 +1206,7 @@ function demoSettingGroup(key: string): string {
   if (key.startsWith('backend.playback_')) return 'recovery'
   if (key.startsWith('backend.radio_')) return 'radio'
   if (
+    key === 'backend.remove_played_from_queue' ||
     key === 'backend.saved_queues_enabled' ||
     key === 'backend.auto_resume_queue_on_startup' ||
     key === 'backend.upload_media_enabled' ||
@@ -1409,6 +1427,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   let result: unknown
 
   const demoFeatures = {
+    remove_played_from_queue: Boolean(settings['backend.remove_played_from_queue']),
     saved_queues_enabled: Boolean(settings['backend.saved_queues_enabled']),
     auto_resume_queue_on_startup: Boolean(settings['backend.auto_resume_queue_on_startup']),
     radio_enabled: Boolean(settings['backend.radio_enabled']),
@@ -2009,7 +2028,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
       deployment_mode: 'aio',
-      version: '1.4.3',
+      version: '1.4.4',
       checks: [
         check('backend', '后端与数据库', '模拟后端与数据库读取正常'),
         check('encryption', '启动加密密钥', '模拟自动持久化加密密钥已就绪 (data/.cookie_key)'),
@@ -2025,12 +2044,12 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       demo: true,
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
-      version: '1.4.3',
+      version: '1.4.4',
       generated_at: new Date().toISOString(),
       markdown: [
         '### NeteaseTSBot Sanitized Diagnostics Report (Demo)',
         '',
-        '- **Version**: `v1.4.3`',
+        '- **Version**: `v1.4.4`',
         `- **Voice Driver**: \`${String(settings['voice.driver'] || 'teamspeak')}\``,
         '- **Overall Ready**: `Yes (Demo Simulation)`',
         '',
@@ -2069,7 +2088,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       demo: true,
       schema_version: 1,
-      app_version: '1.4.3',
+      app_version: '1.4.4',
       created_at: new Date().toISOString(),
       scope: isMulti ? 'multi' : 'single',
       include_secrets: includeSec,
@@ -2084,7 +2103,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       valid: true,
       schema_version: 1,
-      app_version: '1.4.3',
+      app_version: '1.4.4',
       created_at: new Date().toISOString(),
       scope: demoManagedBots.length > 1 ? 'multi' : 'single',
       include_secrets: true,
@@ -2187,18 +2206,17 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     }
   } else if (route === '/admin/version' && method === 'GET') {
     result = {
-      current_version: '1.4.3',
-      latest_version: '1.4.3',
+      current_version: '1.4.4',
+      latest_version: '1.4.4',
       update_available: false,
       release_url: 'https://github.com/yichen11818/NeteaseTSBot/releases',
-      release_name: 'v1.4.3',
+      release_name: 'v1.4.4',
       release_notes: [
-        '### v1.4.3 更新摘要',
-        '- WebUI 内置多机器人动态管理（AIO 单容器 & Windows/Linux 绿色包免改 Compose 热增删）',
-        '- 永不断歌电台模式（队列放空自动接管：网易云私人 FM / 相似歌曲 / 兜底歌单，默认关闭）',
-        '- Web 端新版本检测与升级摘要提示',
-        '- 配置与多机器人一键备份 / 导出恢复（Windows 绿色包 ↔ NAS / Docker 跨机无缝迁移）',
-        '- 一键部署加固：启动器端口冲突自动避让 + 中文一键排错自诊断',
+        '### v1.4.4 更新摘要',
+        '- 播放完成后自动移出队列（支持设置页热开关、SSE 实时同步与循环模式保护）',
+        '- Web 设置页全面重构与新手向导按需弹窗化，优化深色与 16 套主题对比度',
+        '- 修复单实例部署进入「多机器人管理」触发 405 Method Not Allowed 报错',
+        '- 统一备份恢复、版本检测、账号面板与 422 表单错误反馈体验',
       ].join('\n'),
       published_at: new Date().toISOString(),
       prerelease: false,

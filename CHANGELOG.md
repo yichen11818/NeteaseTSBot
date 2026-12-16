@@ -2,6 +2,12 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.4](docs/releases/v1.4.4.md) - 2026-12-16
+
+- **播放完成后自动移出队列（`backend.remove_played_from_queue`）**：在设置页「队列与播控行为」新增独立开关（默认关闭，支持 `TSBOT_REMOVE_PLAYED_FROM_QUEUE` 环境变量，即时生效）；顺序 / 随机播放下自然切歌、睡眠定时结束或自动衔接永不断歌电台时自动移出已播曲目，单曲/列表循环模式自动保护且保留历史记录；新增队列删除 SSE 实时广播与队列页「播完自动移出」状态胶囊
+- **Web 设置页全面重构与新手向导弹窗化**：将新手 3 步快速开播向导改为右上角按需呼出的居中弹窗（不再顶走设置正文），抽离 `SettingsFieldRow.vue` 统一参数排版、优化悬浮保存栏与深色/16 套主题对比度，完善内嵌 Cookie 面板、版本检查、备份迁移卡片与 422 表单错误提示
+- **修复单实例部署下 `405 Method Not Allowed` 报错**：移除 `backend/main.py` 中误拦所有未知路由的全局 `OPTIONS` 处理函数并补齐 `PATCH` CORS，新增单实例 `GET /manager/capabilities` 降级响应，消除独立部署进入「多机器人管理」时的红色 405 报错
+
 ## [v1.4.3](docs/releases/v1.4.3.md) - 2026-12-16
 
 - **WebUI 内置多机器人动态管理（[#47](https://github.com/yichen11818/NeteaseTSBot/issues/47)）**：在 AIO 单容器与 Windows/Linux 绿色一键包内建 `backend/bot_manager.py` 动态控制面与流式反代，支持在网页「设置 → 多机器人管理」一键热增删、启停、重启 TS3 / TS6 / Discord 独立实例（`data/bots/<id>/` 全隔离 + 复用主管理员密码 + 共享内置网易云 API），免改 Compose 与 `docker.sock`
