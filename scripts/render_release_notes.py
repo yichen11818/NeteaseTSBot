@@ -40,9 +40,14 @@ def render_release_notes(
             return f"`{filename}` *(未包含)*"
         return f"[`{filename}`]({dl_base}/{filename})"
 
-    header = f"""> **📖 [在线文档站]({DOCS_URL})** · **🎧 [免安装交互 Demo]({DEMO_URL})** · **🎵 [网易云 API 一键启动]({DOCS_URL}config/netease-api)** · **💻 [Windows 绿色包指南]({DOCS_URL}guide/windows-portable)** · **[完整更新日志](https://github.com/{repo_slug}/blob/main/CHANGELOG.md)**
+    quick_links = (
+        f"> **📖 [在线文档站]({DOCS_URL})** · **🎧 [免安装交互 Demo]({DEMO_URL})** · "
+        f"**🎵 [网易云 API 一键启动]({DOCS_URL}config/netease-api)** · "
+        f"**💻 [Windows 绿色包指南]({DOCS_URL}guide/windows-portable)** · "
+        f"**[完整更新日志](https://github.com/{repo_slug}/blob/main/CHANGELOG.md)**"
+    )
 
-## 📦 安装包与下载选型
+    install_section = f"""## 📦 安装包与下载选型
 
 | 适用平台 / 场景 | 发行包下载 | 包含内容与特点 |
 | --- | --- | --- |
@@ -101,13 +106,12 @@ TSBOT_IMAGE_TAG={tag} docker compose -f docker-compose.prebuilt.yml up -d
 """
 
     body = notes_markdown.strip()
-    if body:
-        return f"{header}\n---\n\n{body}\n"
-    return (
-        f"{header}\n---\n\n"
-        f"## Release {tag}\n\n"
-        f"查看完整提交历史：[Compare changes](https://github.com/{repo_slug}/releases)\n"
-    )
+    if not body:
+        body = (
+            f"## Release {tag}\n\n"
+            f"查看完整提交历史：[Compare changes](https://github.com/{repo_slug}/releases)"
+        )
+    return f"{quick_links}\n\n{body}\n\n---\n\n{install_section}"
 
 
 def main(argv: list[str] | None = None) -> int:

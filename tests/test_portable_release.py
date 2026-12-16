@@ -167,3 +167,6 @@ class PortableLauncherTests(unittest.TestCase):
             "Windows 绿色一键包",
         ):
             self.assertIn(token, rendered)
+        # Changelog must appear before installation & download sections.
+        self.assertLess(rendered.index("## 新特性"), rendered.index("## 📦 安装包与下载选型"))
+        self.assertLess(rendered.index("## 📦 安装包与下载选型"), rendered.index("## 🚀 快速安装与容器镜像"))
