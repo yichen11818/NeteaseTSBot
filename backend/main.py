@@ -22,7 +22,7 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -38,7 +38,15 @@ from .bilibili_collections import (
     parse_collection_url,
     season_ref_from_view,
 )
+from .backup import (
+    BackupError,
+    MAX_BACKUP_ARCHIVE_BYTES,
+    create_single_backup_bytes,
+    inspect_backup_bytes,
+    restore_single_backup_bytes,
+)
 from .diagnostics import build_sanitized_diagnostics_report, run_diagnostics
+from .radio import RadioController
 from .version import APP_VERSION, check_latest_release, ensure_test_tone_wav
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
@@ -82,6 +90,7 @@ from .auth import (
 )
 from .runtime_config import (
     DEFINITION_BY_KEY,
+    apply_backend_settings,
     get_value as get_runtime_setting_value,
     initialize_runtime_settings,
     settings_payload,
@@ -189,6 +198,8 @@ app.add_middleware(
 )
 
 netease = NeteaseClient()
+radio_controller = RadioController()
+_radio_autoplay_lock = asyncio.Lock()
 qqmusic = QQMusicClient()
 voice = VoiceClient()
 jellyfin = JellyfinClient()
@@ -1665,6 +1676,8 @@ async def _start_resolved_queue_item(
         duration=item.duration, cover_url=item.cover_url, source_url=history_source_url, requested_by=requested_by,
     ))
     session.commit()
+    radio_controller.record_played(str(item.track_id or ""), str(item.title or ""), str(item.artist or ""))
+    radio_controller.reset_failures()
 
 
 async def _delete_queue_item(item_id: int) -> int | None:
@@ -3735,6 +3748,11 @@ async def voice_status() -> dict:
         "voice_config_revision": st.config_revision,
         "teamspeak_connected": getattr(st, "teamspeak_connected", None),
         "sleep_timer": _sleep_timer_payload(),
+        "radio": radio_controller.status_payload(
+            enabled=bool(settings.radio_enabled),
+            mode=str(settings.radio_mode or "similar_song"),
+            fallback_playlist=str(settings.radio_fallback_playlist or ""),
+        ),
     }
 
 
@@ -6734,6 +6752,135 @@ async def _handle_chat_command(
         await reply(f"error: {e}")
 
 
+async def _trigger_radio_autoplay(*, force: bool = False) -> dict[str, Any] | None:
+    if not force and not settings.radio_enabled:
+        return None
+    if not settings.netease_enabled:
+        msg = "网易云音乐音源已停用，无法启动电台自动续播"
+        radio_controller.mark_failure(msg)
+        if force:
+            raise HTTPException(status_code=400, detail=msg)
+        return None
+    if not force and radio_controller.consecutive_failures >= 3:
+        return None
+
+    async with _radio_autoplay_lock:
+        async with _playback_lock:
+            gen_before = _play_request_generation
+            if not force and (_current_queue_item_id is not None or _pending_play_request_generation is not None):
+                return None
+
+        avoid_n = max(0, min(200, int(getattr(settings, "radio_avoid_repeat_count", 30) or 0)))
+        session = new_session()
+        try:
+            cookie = _get_admin_cookie(session)
+            recent_rows = (
+                session.execute(
+                    select(HistoryItem.track_id, HistoryItem.title, HistoryItem.artist)
+                    .order_by(HistoryItem.id.desc())
+                    .limit(max(5, avoid_n))
+                ).all()
+            )
+        finally:
+            session.close()
+
+        extra_recent = [str(row[0] or "") for row in reversed(recent_rows) if row[0]]
+        seed_track_id = radio_controller.last_track_id or (str(recent_rows[0][0] or "") if recent_rows else "")
+        seed_title = radio_controller.last_title or (str(recent_rows[0][1] or "") if recent_rows else "")
+        seed_artist = radio_controller.last_artist or (str(recent_rows[0][2] or "") if recent_rows else "")
+
+        mode = str(getattr(settings, "radio_mode", "similar_song") or "similar_song")
+        fallback_playlist = str(getattr(settings, "radio_fallback_playlist", "") or "")
+        candidates = await radio_controller.pick_candidates(
+            mode=mode,
+            fallback_playlist=fallback_playlist,
+            avoid_repeat_count=avoid_n,
+            netease=netease,
+            cookie=cookie,
+            seed_track_id=seed_track_id,
+            seed_title=seed_title,
+            seed_artist=seed_artist,
+            extra_recent_track_ids=extra_recent,
+            limit=5,
+        )
+        if not candidates:
+            msg = (
+                "未能获取到电台候选歌曲：请确认网易云 API 可访问，并检查是否已登录网易云账号（私人 FM）或配置了兜底歌单 ID。"
+            )
+            radio_controller.mark_failure(msg)
+            logger.warning("永不断歌电台模式未找到候选曲目（mode=%s）", mode)
+            if force:
+                raise HTTPException(status_code=400, detail=msg)
+            return None
+
+        last_err = ""
+        for pick in candidates[:3]:
+            if not force:
+                async with _playback_lock:
+                    if _play_request_generation != gen_before or _current_queue_item_id is not None:
+                        return None
+            try:
+                item_id, trial = await _enqueue_netease_song(
+                    song_id=pick.track.song_id,
+                    title=pick.track.title,
+                    artist=pick.track.artist,
+                    album=pick.track.album,
+                    duration_ms=pick.track.duration_ms,
+                    artwork_url=pick.track.cover_url,
+                    play_now=True,
+                    requested_by=f"radio:{pick.source_mode}",
+                )
+            except HTTPException as exc:
+                last_err = str(exc.detail or exc)
+                if exc.status_code in (402, 403, 404, 410):
+                    continue
+                if exc.status_code == 409:
+                    return None
+                radio_controller.mark_failure(last_err)
+                if force:
+                    raise
+                return None
+            except Exception as exc:
+                last_err = f"{type(exc).__name__}: {exc}"
+                radio_controller.mark_failure(last_err)
+                if force:
+                    raise HTTPException(status_code=502, detail=f"电台续播失败：{last_err}") from exc
+                return None
+
+            radio_controller.mark_picked(
+                pick.track.song_id,
+                mode=pick.source_mode,
+                title=pick.track.title,
+            )
+            mode_label = {
+                "personal_fm": "私人 FM",
+                "similar_song": "相似歌曲",
+                "playlist": "兜底歌单",
+            }.get(pick.source_mode, pick.source_mode)
+            song_label = f"{pick.track.title} - {pick.track.artist}".strip(" -")
+            if settings.chat_announce_enabled:
+                try:
+                    await voice.send_notice(f"📻 电台自动续播（{mode_label}）: {song_label}", target_mode=2)
+                except Exception:
+                    pass
+            _broadcast_sse("queue", {"reason": "radio_autoplay", "item_id": item_id})
+            return {
+                "ok": True,
+                "item_id": item_id,
+                "trial": trial,
+                "source_mode": pick.source_mode,
+                "title": pick.track.title,
+                "artist": pick.track.artist,
+                "song_id": pick.track.song_id,
+            }
+
+        msg = last_err or "电台候选歌曲均不可播放（可能需要 VIP 或无版权），已跳过本轮"
+        radio_controller.mark_failure(msg)
+        if force:
+            raise HTTPException(status_code=400, detail=msg)
+        return None
+
+
 async def _handle_playback_finished(source_url: str) -> None:
     global _last_taken_elapsed_s
     item_id = await _take_now_playing_if_match(source_url=source_url)
@@ -6761,6 +6908,11 @@ async def _handle_playback_finished(source_url: str) -> None:
     await _continue_auto_play(item_id, repeat_finished=True)
     async with _playback_lock:
         still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
+        recovery_now = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
+    if still_idle and not recovery_now and settings.radio_enabled:
+        await _trigger_radio_autoplay(force=False)
+        async with _playback_lock:
+            still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
     if still_idle:
         _schedule_restore_static_avatar()
     _broadcast_sse("status", {"reason": "finished"})
@@ -7086,6 +7238,8 @@ def _public_features_payload() -> dict[str, Any]:
     return {
         "saved_queues_enabled": bool(settings.saved_queues_enabled),
         "auto_resume_queue_on_startup": bool(settings.auto_resume_queue_on_startup),
+        "radio_enabled": bool(settings.radio_enabled),
+        "radio_mode": str(settings.radio_mode or "similar_song"),
         "upload_media_enabled": bool(settings.upload_media_enabled),
         "upload_media_max_mb": int(settings.upload_media_max_mb or 200),
         "netease_enabled": bool(settings.netease_enabled),
@@ -7301,6 +7455,137 @@ async def admin_version(
     return await check_latest_release(force=force)
 
 
+@app.post("/admin/radio/test")
+async def admin_radio_test(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    res = await _trigger_radio_autoplay(force=True)
+    return res or {"ok": False}
+
+
+def _resolve_active_sqlite_path() -> Path:
+    raw = get_sqlite_db_path()
+    if not raw:
+        raise HTTPException(status_code=400, detail="当前数据库不是 SQLite，暂不支持内建文件级备份导出")
+    p = Path(raw)
+    if not p.is_absolute():
+        p = (REPO_ROOT / p).resolve()
+    return p
+
+
+def _resolve_active_logs_dir() -> Path:
+    cfg_raw = Path(settings.voice_config_file or "./logs/voice-service.json")
+    if not cfg_raw.is_absolute():
+        cfg_raw = (REPO_ROOT / cfg_raw).resolve()
+    return cfg_raw.parent
+
+
+async def _read_bounded_backup_body(request: Request) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_BACKUP_ARCHIVE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"备份文件过大，超过上限 {MAX_BACKUP_ARCHIVE_BYTES // (1024 * 1024)} MiB",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@app.get("/admin/backup/export")
+async def admin_backup_export(
+    request: Request,
+    include_secrets: bool = True,
+    session: Session = Depends(get_session),
+) -> Response:
+    require_admin(request, session)
+    db_path = _resolve_active_sqlite_path()
+    logs_dir = _resolve_active_logs_dir()
+    driver = str(get_runtime_setting_value(session, DEFINITION_BY_KEY["voice.driver"]) or "teamspeak")
+    bot_name = str(settings.web_app_name or "主机器人")
+    try:
+        zip_bytes, _manifest = await asyncio.to_thread(
+            create_single_backup_bytes,
+            db_path=db_path,
+            logs_dir=logs_dir,
+            include_secrets=include_secrets,
+            bot_name=bot_name,
+            driver=driver,
+        )
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = "full" if include_secrets else "sanitized"
+    filename = f"tsbot-backup-{suffix}-{stamp}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/admin/backup/inspect")
+async def admin_backup_inspect(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    raw = await _read_bounded_backup_body(request)
+    try:
+        info = await asyncio.to_thread(inspect_backup_bytes, raw)
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    info.pop("_entries", None)
+    return info
+
+
+@app.post("/admin/backup/restore")
+async def admin_backup_restore(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    raw = await _read_bounded_backup_body(request)
+    db_path = _resolve_active_sqlite_path()
+    logs_dir = _resolve_active_logs_dir()
+    try:
+        result = await asyncio.to_thread(
+            restore_single_backup_bytes,
+            raw,
+            db_path=db_path,
+            logs_dir=logs_dir,
+        )
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with new_session() as fresh:
+        try:
+            apply_backend_settings(fresh)
+            write_voice_config(fresh, force_restart=True)
+            netease._base = settings.netease_api_base.rstrip("/")
+            _sync_provider_runtime_configs()
+            radio_controller.reset_failures()
+            radio_controller.clear_playlist_cache()
+        except Exception as exc:
+            result.setdefault("warnings", []).append(
+                f"配置已写入数据库，但部分加密项即时重载失败（{type(exc).__name__}），请核对加密密钥后重启服务。"
+            )
+    _broadcast_sse("features")
+    return result
+
+
 @app.put("/admin/settings")
 async def admin_update_settings(
     req: SettingsUpdateRequest,
@@ -7323,6 +7608,9 @@ async def admin_update_settings(
             _schedule_ts_description_update()
         if any(key.startswith("backend.levels_") for key in req.values):
             await _reconcile_levels_service()
+        if any(key.startswith("backend.radio_") for key in req.values):
+            radio_controller.reset_failures()
+            radio_controller.clear_playlist_cache()
         if "voice.ts3_dynamic_cover_avatar" in req.values and not settings.ts3_dynamic_cover_avatar:
             try:
                 await voice.set_avatar("")

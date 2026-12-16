@@ -21,7 +21,8 @@ Visit **[GitHub Releases (Latest)](https://github.com/yichen11818/NeteaseTSBot/r
 2. **Double-click `启动TSBot.bat`** — it launches `voice-service.exe`, the standalone single-port Web+API backend on `http://127.0.0.1:8080` (and built-in NetEase API on `127.0.0.1:3000` in the Full edition), prints the one-time `admin` password, and opens your browser automatically.
 3. **Complete the 3-step Setup Wizard** in the Web console to connect your TeamSpeak (or Discord) server and click **Play 3s Test Tone**.
 
-## Stopping &amp; Upgrading Safely
+## Stopping, Auto Port Avoidance &amp; Cross-Device Migration
 
+- **Automatic Port Conflict Avoidance**: If port `8080`, `8009`, `50051`, or built-in NetEase API port `3000` is already occupied on your machine, the portable launcher automatically advances to the next free port and opens the actual URL in your browser.
 - Close the launcher window or double-click **`停止TSBot.bat`** to shut down all child processes cleanly.
-- To upgrade without losing settings, credentials, or queues, extract the new release to a fresh folder and copy over your existing `data/`, `logs/`, `music/`, and optional `tsbot.env`.
+- **One-Click Backup &amp; Migration (Recommended)**: Open **Settings → Backup, Migration &amp; Updates** in the Web console to export a verified `.zip` backup (including single or multi-bot data, `.cookie_key`, cookies, and TS identity) and restore it directly on a newer version, NAS, or Docker host—or copy `data/`, `logs/`, `music/`, and `tsbot.env` manually.

@@ -287,6 +287,11 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
     summary: 'Health check, 3s test tone & report',
     description: 'Verify backend, encryption key, Voice gRPC, TeamSpeak/Discord session, and optional NetEase API, play a 3-second test chime, and copy a sanitized report.',
   },
+  maintenance: {
+    label: 'Backup, Migration & Updates',
+    summary: 'Release check, changelog & one-click backup',
+    description: 'Check the latest GitHub Release and upgrade summary, and export or restore single-instance or multi-bot migration archives across Windows, NAS, and Docker.',
+  },
   discord: {
     label: 'Discord Voice Driver',
     summary: 'Bot token, slash commands, embeds & DAVE E2EE',
@@ -331,6 +336,11 @@ export const SETTINGS_GROUP_EN: Record<string, { label: string; summary: string;
     label: 'Queue & Uploads',
     summary: 'Saved queues, auto-resume & drag-and-drop uploads',
     description: 'Enable saved queue presets, automatic queue resume after restart, and temporary audio/video uploads from the browser.',
+  },
+  radio: {
+    label: 'Endless Radio',
+    summary: 'Auto-continue when queue empties (FM / Similar / Playlist)',
+    description: 'Disabled by default. Automatically picks the next track from NetEase Personal FM, similar songs, or a fallback playlist whenever the queue runs empty.',
   },
   music_universal: {
     label: 'Universal Sources',
@@ -498,6 +508,22 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; help?: string }>
   'backend.levels_protected_groups': { label: 'Protected Server Group IDs', help: 'Comma-separated server group IDs (include all admin groups such as 6) that the level system will not modify.' },
   'backend.levels_excluded_uids': { label: 'Excluded Client UIDs', help: 'Comma-separated TeamSpeak client UIDs excluded from online time tracking and automatic level assignment.' },
   'backend.levels_afk_channels': { label: 'AFK Channel IDs', help: 'Comma-separated AFK channel IDs where time spent is excluded from active online hours.' },
+  'backend.radio_enabled': {
+    label: 'Enable Endless Radio Mode',
+    help: 'Disabled by default. Automatically plays a new track when the queue empties naturally; never overrides manual stop or sleep timer.',
+  },
+  'backend.radio_mode': {
+    label: 'Radio Continuation Source',
+    help: 'similar_song extends from the last played track via NetEase similar songs; personal_fm uses NetEase Personal FM; playlist picks randomly from the fallback playlist.',
+  },
+  'backend.radio_fallback_playlist': {
+    label: 'Fallback Playlist ID or URL',
+    help: 'NetEase playlist ID or URL (e.g. 3778678). Primary source in playlist mode and automatic fallback when other modes return no tracks.',
+  },
+  'backend.radio_avoid_repeat_count': {
+    label: 'Recent Anti-Repeat Window (tracks)',
+    help: 'Skip recently played N tracks when picking radio candidates (0 disables deduplication; default 30).',
+  },
 }
 
 export const SETTINGS_OPTION_LABELS: Record<string, Record<string, { zh: string; en: string }>> = {
@@ -507,6 +533,11 @@ export const SETTINGS_OPTION_LABELS: Record<string, Record<string, { zh: string;
     netease: { zh: '网易云音乐', en: 'Netease Cloud Music' },
     qqmusic: { zh: 'QQ 音乐', en: 'QQ Music' },
     kugou: { zh: '酷狗音乐', en: 'Kugou Music' },
+  },
+  'backend.radio_mode': {
+    similar_song: { zh: '相似歌曲电台（按上一首自动延伸）', en: 'Similar Songs Radio (from last played)' },
+    personal_fm: { zh: '网易云私人 FM（需登录网易云）', en: 'NetEase Personal FM (login required)' },
+    playlist: { zh: '指定兜底歌单随机续播', en: 'Fallback Playlist Shuffle' },
   },
   'backend.bot_locale': {
     'zh-CN': { zh: '简体中文 (zh-CN)', en: '简体中文 (zh-CN)' },

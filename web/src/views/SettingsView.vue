@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, Eye, EyeOff, Image as ImageIcon, KeyRound, LogOut, RefreshCw, Rocket, Save, ServerCog, Trash2, Upload } from 'lucide-vue-next'
+import { ArrowUpCircle, Check, Eye, EyeOff, Image as ImageIcon, KeyRound, LogOut, Radio, RefreshCw, Rocket, Save, ServerCog, Trash2, Upload, X } from 'lucide-vue-next'
 import { apiDelete, apiGet, apiPost, apiPut, apiPutFile, apiUrl } from '../api'
 import { logout } from '../auth'
 import { loadAppBranding } from '../appConfig'
@@ -15,6 +15,8 @@ import CacheStatusCard from '../components/CacheStatusCard.vue'
 import DiagnosticsCenter from '../components/DiagnosticsCenter.vue'
 import SetupWizardCard from '../components/SetupWizardCard.vue'
 import BotInstancesManager from '../components/BotInstancesManager.vue'
+import VersionUpdateCard, { type VersionInfoPayload } from '../components/VersionUpdateCard.vue'
+import BackupRestoreCard from '../components/BackupRestoreCard.vue'
 import { useI18n, SETTINGS_GROUP_EN, SETTINGS_FIELD_EN, formatSettingOption } from '../i18n'
 import { DEMO_MODE } from '../demoMode'
 
@@ -62,6 +64,7 @@ const GROUPS = [
   { id: 'discord', label: 'Discord 语音', section: 'common', summary: 'Bot Token、斜杠指令、卡片与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
   { id: 'bots', label: '多机器人管理', section: 'common', summary: 'Web 热增删 TS3 / TS6 / Discord 实例', description: '无需修改 Docker Compose，直接在网页新增、启动、停止、重启与删除独立机器人实例（内置于 AIO 单容器与 Windows / Linux 绿色一键包）。' },
   { id: 'diagnostics', label: '连接诊断与试音', section: 'common', summary: '一键健康检查、3 秒测试音与报告', description: '检查后端、加密密钥、Voice 服务、TeamSpeak/Discord 连接与可选网易云 API 状态，发送 3 秒测试音验证真实出声，并支持一键导出脱敏诊断报告。' },
+  { id: 'maintenance', label: '备份迁移与更新', section: 'common', summary: '新版本检测、更新摘要与一键迁移包', description: '检查最新 GitHub Release 与升级摘要，一键导出/恢复单机或多机器人配置迁移包（支持 Windows 绿色包与 NAS / Docker 互迁）。' },
   { id: 'authorization', label: '音乐账号登录', section: 'common', summary: '网易云、QQ、酷狗与 B 站账号', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
   { id: 'music_netease', label: '网易云音乐', section: 'common', summary: '服务地址与默认请求音质', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
   { id: 'music_qqmusic', label: 'QQ 音乐', section: 'common', summary: '音质与托管自动续期', description: '使用内建接口，支持 M4A / MP3 128 / MP3 320，以及扫码登录后的 24 小时自动续期。' },
@@ -73,6 +76,7 @@ const GROUPS = [
   { id: 'voice_behavior', label: '语音行为', section: 'common', summary: '响度均衡、人声闪避、无人暂停与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
   { id: 'audio', label: '输出音效', section: 'common', summary: '一键预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
   { id: 'queue_behavior', label: '队列与上传', section: 'common', summary: '保存队列、重启恢复与拖拽上传', description: '开启保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
+  { id: 'radio', label: '永不断歌电台', section: 'common', summary: '队空自动接管（私人 FM / 相似 / 歌单）', description: '默认关闭。开启后，当播放队列自然放空时自动按网易云私人 FM、相似歌曲或指定兜底歌单接管续播，保持频道永不断歌。' },
   { id: 'recovery', label: '播放恢复', section: 'common', summary: '重试、暂时跳过与冷却等待', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
   { id: 'web', label: '界面外观', section: 'common', summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
   { id: 'backend', label: '服务与日志', section: 'advanced', summary: '语音服务通信与问题排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
@@ -159,6 +163,9 @@ const GROUP_ALIASES: Record<string, string> = {
   setup: 'teamspeak',
   description: 'teamspeak',
   voice: 'backend',
+  backup: 'maintenance',
+  update: 'maintenance',
+  version: 'maintenance',
 }
 
 const { isEn, bi } = useI18n()
@@ -219,6 +226,11 @@ const saving = ref(false)
 const applying = ref(false)
 const jellyfinTesting = ref(false)
 const jellyfinTestResult = ref<{ ok: boolean; text: string } | null>(null)
+const radioTesting = ref(false)
+const radioTestResult = ref<{ ok: boolean; text: string } | null>(null)
+const DISMISSED_UPDATE_KEY = hostStorageKey(serverStorageKey('tsbot:dismissed-update-version'))
+const availableUpdateVersion = ref('')
+const updateDismissed = ref(false)
 const error = ref('')
 const toastMessage = ref('')
 const toastType = ref<'success' | 'error' | 'info'>('info')
@@ -451,12 +463,90 @@ async function testJellyfinConnection() {
   }
 }
 
+async function testRadioAutoplay() {
+  radioTesting.value = true
+  radioTestResult.value = null
+  try {
+    const res = await apiPost<any>('/admin/radio/test', {})
+    if (res?.ok) {
+      const label = [res.title, res.artist].filter(Boolean).join(' - ')
+      const text = bi(
+        `电台试播成功（${res.source_mode || 'radio'}）：${label}`,
+        `Radio test started (${res.source_mode || 'radio'}): ${label}`,
+      )
+      radioTestResult.value = { ok: true, text }
+      showToast(text, 'success')
+    } else {
+      const text = bi('电台未能选出可播放曲目', 'Radio could not pick a playable track')
+      radioTestResult.value = { ok: false, text }
+      showToast(text, 'error', 6000)
+    }
+  } catch (e: any) {
+    const text = String(e?.message || e)
+    radioTestResult.value = { ok: false, text }
+    showToast(text, 'error', 6000)
+  } finally {
+    radioTesting.value = false
+  }
+}
+
+function handleVersionLoaded(info: VersionInfoPayload) {
+  if (info?.update_available && info.latest_version) {
+    let dismissed = ''
+    try {
+      dismissed = window.localStorage.getItem(DISMISSED_UPDATE_KEY) || ''
+    } catch {
+      dismissed = ''
+    }
+    availableUpdateVersion.value = info.latest_version
+    updateDismissed.value = dismissed === info.latest_version
+  } else {
+    availableUpdateVersion.value = ''
+    updateDismissed.value = false
+  }
+}
+
+function dismissUpdatePill() {
+  updateDismissed.value = true
+  try {
+    if (availableUpdateVersion.value) {
+      window.localStorage.setItem(DISMISSED_UPDATE_KEY, availableUpdateVersion.value)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function checkUpdateSilently() {
+  try {
+    const info = await apiGet<VersionInfoPayload>('/admin/version')
+    handleVersionLoaded(info)
+  } catch {
+    // Non-fatal background check.
+  }
+}
+
+async function handleBackupRestored(ev: { reloginRequired: boolean }) {
+  await refreshSettingsSilently()
+  await loadAppBranding().catch(() => {})
+  if (ev.reloginRequired && !DEMO_MODE) {
+    showToast(
+      bi('已恢复源机器数据与凭据，如后续请求提示未登录请重新登录。', 'Restored source data & credentials. Please sign in again if prompted.'),
+      'info',
+      6000,
+    )
+  }
+}
+
 async function signOut() {
   await logout()
   await router.replace('/login')
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  checkUpdateSilently()
+})
 onBeforeUnmount(() => {
   waitGeneration += 1
   if (toastTimer) clearTimeout(toastTimer)
@@ -474,6 +564,27 @@ onBeforeUnmount(() => {
         <p class="text-sm text-gray-500 mt-1">{{ bi('按用途管理机器人、音乐账号和运行参数', 'Manage voice drivers, music sources, and runtime configuration') }}</p>
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div
+          v-if="availableUpdateVersion && !updateDismissed"
+          class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 pl-2.5 pr-1 py-1 text-xs font-medium text-blue-700"
+        >
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 hover:underline"
+            @click="selectGroup('maintenance')"
+          >
+            <ArrowUpCircle :size="14" />
+            {{ bi(`发现新版本 v${availableUpdateVersion}`, `Update v${availableUpdateVersion}`) }}
+          </button>
+          <button
+            type="button"
+            class="rounded-full p-0.5 text-blue-500 hover:bg-blue-100 hover:text-blue-800"
+            :title="bi('忽略此版本提示', 'Dismiss for this version')"
+            @click="dismissUpdatePill"
+          >
+            <X :size="12" />
+          </button>
+        </div>
         <button
           v-if="!wizardOpen"
           class="btn-secondary settings-header-action"
@@ -483,7 +594,7 @@ onBeforeUnmount(() => {
           <Rocket :size="16" />
           {{ bi('新手向导', 'Setup Wizard') }}
         </button>
-        <template v-if="activeGroup !== 'authorization' && activeGroup !== 'commands' && activeGroup !== 'diagnostics'">
+        <template v-if="activeGroup !== 'authorization' && activeGroup !== 'commands' && activeGroup !== 'diagnostics' && activeGroup !== 'bots' && activeGroup !== 'maintenance'">
           <button class="btn-secondary settings-header-action" type="button" :disabled="loading || saving || applying" @click="saveConfig">
             <Save :size="17" />
             {{ saving ? bi('正在保存', 'Saving...') : bi('保存配置', 'Save Draft') }}
@@ -546,6 +657,16 @@ onBeforeUnmount(() => {
               @select-group="selectGroup"
               @notify="showToast($event.message, $event.type)"
             />
+            <div v-else-if="activeGroup === 'maintenance'" class="space-y-6">
+              <VersionUpdateCard
+                @version-loaded="handleVersionLoaded"
+                @notify="showToast($event.message, $event.type)"
+              />
+              <BackupRestoreCard
+                @restored="handleBackupRestored"
+                @notify="showToast($event.message, $event.type)"
+              />
+            </div>
             <BotInstancesManager v-else-if="activeGroup === 'bots'" />
             <p v-else-if="DEMO_MODE && activeGroup === 'authorization'" class="text-sm text-gray-500">{{ bi('在线体验不提供账号登录，也不接收 Cookie、Token 或密码。部署后可在这里管理音乐平台授权。', 'Account login and credential uploads are disabled in Demo mode. Self-host to configure music accounts.') }}</p>
             <CookieView v-else-if="activeGroup === 'authorization'" embedded />
@@ -637,6 +758,29 @@ onBeforeUnmount(() => {
                   :max="field.maximum ?? undefined"
                   class="input-field w-full"
                 />
+              </div>
+            </section>
+
+            <section v-if="activeGroup === 'radio'" class="mt-4 rounded-lg border border-gray-200 bg-white p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs text-gray-600 leading-5">
+                  {{ bi('提示：修改上述开关或兜底歌单后请先点击右上角「应用配置」，再点击右侧按钮立即验证电台选歌与播放。', 'Tip: Click "Apply Config" above after editing radio settings, then test picking & playing a track below.') }}
+                </div>
+                <button
+                  type="button"
+                  class="btn-secondary text-xs shrink-0"
+                  :disabled="radioTesting"
+                  @click="testRadioAutoplay"
+                >
+                  <Radio :size="14" :class="{ 'animate-pulse': radioTesting }" />
+                  {{ radioTesting ? bi('正在挑选并播放...', 'Picking track...') : bi('立即试播一首电台推荐', 'Test Radio Pick Now') }}
+                </button>
+              </div>
+              <div
+                v-if="radioTestResult"
+                :class="['text-xs font-medium', radioTestResult.ok ? 'text-emerald-600' : 'text-red-600']"
+              >
+                {{ radioTestResult.text }}
               </div>
             </section>
 

@@ -3,9 +3,16 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
 import platform
 import re
+import shutil
+import socket
+import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import text
@@ -13,18 +20,49 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .crypto import get_cookie_key_source, is_placeholder_cookie_key
+from .db import get_sqlite_db_path
+from .models import Secret
 from .runtime_config import DEFINITION_BY_KEY, get_value, settings_payload, voice_config_revision
-from .version import APP_VERSION
+from .version import APP_VERSION, detect_deployment_mode
 from .voice_client import VoiceClient
 
 _CREDENTIAL_IN_URL_RE = re.compile(r"(https?://)[^/@\s]+@")
 _SENSITIVE_ASSIGN_RE = re.compile(
     r"(?i)(cookie|token|password|secret|apikey|api_key|authorization|music_u)\s*[:=]\s*[^\s,;\"']+"
 )
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "0.0.0.0"})
 
 
-def _check(id_: str, label: str, status: str, detail: str, action: str = "", *, group: str = "backend", required: bool = True) -> dict[str, Any]:
-    return {"id": id_, "label": label, "status": status, "detail": detail, "action": action, "group": group, "required": required}
+def _is_docker_env() -> bool:
+    return Path("/.dockerenv").is_file() or bool(os.getenv("TSBOT_IN_DOCKER"))
+
+
+def _check(
+    id_: str,
+    label: str,
+    status: str,
+    detail: str,
+    action: str = "",
+    *,
+    group: str = "backend",
+    required: bool = True,
+    suggestions: list[str] | None = None,
+    latency_ms: int | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "id": id_,
+        "label": label,
+        "status": status,
+        "detail": detail,
+        "action": action,
+        "group": group,
+        "required": required,
+    }
+    if suggestions:
+        item["suggestions"] = list(suggestions)
+    if latency_ms is not None:
+        item["latency_ms"] = int(latency_ms)
+    return item
 
 
 def sanitize_diagnostic_text(raw: str) -> str:
@@ -34,20 +72,116 @@ def sanitize_diagnostic_text(raw: str) -> str:
     return text_out
 
 
-async def _voice_checks(voice: VoiceClient, expected_revision: str, *, driver: str = "teamspeak") -> list[dict[str, Any]]:
+async def _probe_teamspeak_target(host: str, port: int) -> tuple[str, list[str]]:
+    """Inspect configured TS host/port for common misconfigurations (Docker loopback, DNS failure, etc.)."""
+    cleaned_host = (host or "").strip()
+    if not cleaned_host:
+        return (
+            "未填写 TeamSpeak 服务器地址。",
+            [
+                "在「TeamSpeak 连接」中填写服务器域名或 IP（不要包含 http:// 或端口号）。",
+                "填写后点击右上角「应用配置」自动重启 Voice 服务生效。",
+            ],
+        )
+    if "://" in cleaned_host or "/" in cleaned_host:
+        return (
+            "TeamSpeak 服务器地址格式有误（包含协议头或斜杠）。",
+            [
+                "请只填写纯域名或 IP，例如 ts.example.com 或 192.168.1.10，不要写 http:// 或路径。",
+                "端口号请单独填写在「TeamSpeak 端口」中（默认 UDP 9987）。",
+            ],
+        )
+
+    suggestions: list[str] = []
+    if _is_docker_env() and cleaned_host.lower() in _LOOPBACK_HOSTS:
+        suggestions.append(
+            "当前运行在 Docker 容器内，填写 127.0.0.1 / localhost 会连向容器自身！如果 TS 服务器在宿主机，请改为宿主机局域网 IP、host.docker.internal，或在 Compose 中使用 host 网络。"
+        )
+
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(cleaned_host, port, type=socket.SOCK_DGRAM),
+            timeout=2.5,
+        )
+        if not infos:
+            raise socket.gaierror("empty addrinfo")
+    except (socket.gaierror, asyncio.TimeoutError, OSError):
+        suggestions.extend([
+            "服务器域名无法解析：请核对「TeamSpeak 服务器」拼写是否正确，且运行机器的 DNS 正常。",
+            "如果使用自定义域名 SRV 记录，可先尝试直接填写 TS 服务器的公网/内网 IP 与 UDP 端口排查。",
+        ])
+        return "目标 TeamSpeak 服务器地址无法解析（DNS 解析失败）。", suggestions
+
+    suggestions.extend([
+        f"确认服务器 UDP 端口 {port}（默认 9987）已在云厂商安全组、路由器与系统防火墙放行（TeamSpeak 语音走 UDP，不是 TCP）。",
+        "核对服务器加入密码、目标频道 ID / 频道路径以及频道密码是否正确（频道 ID 与频道路径二选一即可）。",
+        "如果连接的是 TeamSpeak 6 服务器，确认使用的是内置 Rust voice-service 且服务器版本支持标准语音接入。",
+        "查看 logs/ 目录或容器日志中的 voice-service 输出以确认具体握手拒绝原因。",
+    ])
+    return f"目标地址 DNS 解析正常，但 Voice 尚未建立到 UDP {port} 的语音会话。", suggestions
+
+
+async def _voice_checks(
+    voice: VoiceClient,
+    expected_revision: str,
+    *,
+    driver: str = "teamspeak",
+    ts_host: str = "",
+    ts_port: int = 9987,
+) -> list[dict[str, Any]]:
     is_discord = driver == "discord"
     target_label = "Discord 语音连接" if is_discord else "TeamSpeak 连接"
     target_group = "discord" if is_discord else "teamspeak"
+    t0 = time.monotonic()
     try:
         status = await asyncio.wait_for(voice.get_status(), timeout=3)
+        voice_latency = int((time.monotonic() - t0) * 1000)
     except Exception:
-        return [
-            _check("voice", "Voice 服务", "error", "后端无法在 3 秒内读取语音服务状态。", "检查 Voice 服务是否运行、gRPC 地址和容器网络；Docker 部署使用 voice-service:50051。"),
-            _check("teamspeak", target_label, "warning", "语音服务离线，暂时无法检查语音平台连接。", "先恢复 Voice 服务，再重新检查。", group=target_group),
+        voice_suggestions = [
+            "检查 voice-service 进程是否正在运行（Docker 部署请执行 docker compose ps / docker logs 查看报错）。",
+            "核对「服务与日志 → Voice gRPC 地址」：单容器 AIO / 绿色一键包应为 127.0.0.1:50051；分离式 Docker Compose 应为 voice-service:50051。",
+            "若在 Windows 上运行绿色一键包，确认杀毒软件 / Windows Defender 未拦截 bin/voice-service.exe。",
         ]
-    checks = [_check("voice", "Voice 服务", "success", "后端已成功读取语音服务状态。")]
+        return [
+            _check(
+                "voice",
+                "Voice 服务",
+                "error",
+                "后端无法在 3 秒内读取语音服务状态。",
+                "检查 Voice 服务是否运行、gRPC 地址和容器网络；Docker 部署使用 voice-service:50051。",
+                suggestions=voice_suggestions,
+            ),
+            _check(
+                "teamspeak",
+                target_label,
+                "warning",
+                "语音服务离线，暂时无法检查语音平台连接。",
+                "先恢复 Voice 服务，再重新检查。",
+                group=target_group,
+            ),
+        ]
+
+    checks = [
+        _check(
+            "voice",
+            "Voice 服务",
+            "success",
+            f"后端已成功读取语音服务状态（耗时 {voice_latency} ms）。",
+            latency_ms=voice_latency,
+        )
+    ]
     if expected_revision and getattr(status, "config_revision", "") != expected_revision:
-        checks.append(_check("voice_config", "配置应用", "warning", "Voice 尚未确认当前配置版本。", "稍候重试；若一直未更新，检查共享配置文件挂载和 Voice 重启日志。"))
+        checks.append(
+            _check(
+                "voice_config",
+                "配置应用",
+                "warning",
+                "Voice 尚未确认当前配置版本。",
+                "稍候重试；若一直未更新，检查共享配置文件挂载和 Voice 重启日志。",
+            )
+        )
+
     connected = getattr(status, "teamspeak_connected", None)
     if connected is True:
         detail = (
@@ -57,34 +191,265 @@ async def _voice_checks(voice: VoiceClient, expected_revision: str, *, driver: s
         )
         checks.append(_check("teamspeak", target_label, "success", detail, group=target_group))
     elif connected is False:
-        action = (
-            "检查 Discord Bot Token、Message Content Intent 开关与语音频道权限，再查看 discord-voice 日志。"
-            if is_discord
-            else "检查服务器地址、语音 UDP 端口（默认 9987）、服务器及频道密码、身份权限与防火墙，再查看 Voice 日志。"
-        )
-        checks.append(_check("teamspeak", target_label, "error", f"Voice 正在运行，但尚未连接{' Discord' if is_discord else ' TeamSpeak'}。", action, group=target_group))
+        if is_discord:
+            action = "检查 Discord Bot Token、Message Content Intent 开关与语音频道权限，再查看 discord-voice 日志。"
+            suggestions = [
+                "确认在 Discord Developer Portal 已开启 Message Content Intent 与 Server Members Intent。",
+                "确认机器人已受邀加入目标服务器，且拥有语音频道的 Connect / Speak 权限。",
+                "检查运行机器能否直连 Discord API / Gateway（国内网络环境需为 discord-voice 配置可用代理）。",
+            ]
+            checks.append(
+                _check(
+                    "teamspeak",
+                    target_label,
+                    "error",
+                    "Voice 正在运行，但尚未连接 Discord。",
+                    action,
+                    group=target_group,
+                    suggestions=suggestions,
+                )
+            )
+        else:
+            detail_hint, suggestions = await _probe_teamspeak_target(ts_host, ts_port)
+            action = "检查服务器地址、语音 UDP 端口（默认 9987）、服务器及频道密码、身份权限与防火墙，再查看 Voice 日志。"
+            checks.append(
+                _check(
+                    "teamspeak",
+                    target_label,
+                    "error",
+                    f"Voice 正在运行，但尚未连接 TeamSpeak。{detail_hint}",
+                    action,
+                    group=target_group,
+                    suggestions=suggestions,
+                )
+            )
     else:
-        checks.append(_check("teamspeak", target_label, "warning", "当前 Voice 版本不提供语音平台连接状态。", "更新 Voice 服务，或在客户端确认机器人是否已进入目标频道。", group=target_group))
+        checks.append(
+            _check(
+                "teamspeak",
+                target_label,
+                "warning",
+                "当前 Voice 版本不提供语音平台连接状态。",
+                "更新 Voice 服务，或在客户端确认机器人是否已进入目标频道。",
+                group=target_group,
+            )
+        )
     return checks
 
 
-async def _netease_check(base_url: str) -> dict[str, Any]:
+async def _netease_check(base_url: str, *, has_cookie: bool = False) -> dict[str, Any]:
+    cleaned = (base_url or "").strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    in_docker = _is_docker_env()
+    deploy_mode = detect_deployment_mode()
+
+    t0 = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
-            response = await client.get(f"{base_url.rstrip('/')}/search/default")
+            response = await client.get(f"{cleaned}/search/default")
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            if response.status_code == 400:
+                try:
+                    err_data = response.json()
+                except Exception:
+                    err_data = {}
+                err_code = str(err_data.get("code") or "") if isinstance(err_data, dict) else ""
+                if err_code in {"-460", "-462"}:
+                    return _check(
+                        "netease",
+                        "网易云 API（可选）",
+                        "warning",
+                        f"网易云 API 可达（{latency_ms} ms），但返回了风控状态码 {err_code}。",
+                        "在「网易云音乐」设置中开启「海外防风控：随机国内 IP（randomCNIP）」并登录网易云账号。",
+                        group="music_netease",
+                        required=False,
+                        latency_ms=latency_ms,
+                        suggestions=[
+                            "在「网易云音乐」设置页勾选「海外防风控：随机国内 IP（randomCNIP）」并点击应用配置。",
+                            "前往「音乐账号登录」扫码登录网易云账号（有效登录 Cookie 可大幅降低风控）。",
+                            "确认网易云 API 使用的是新版 MFC-Creations/NeteaseCloudMusicApi。",
+                        ],
+                    )
             response.raise_for_status()
             data = response.json()
             # A reachable HTML page or an arbitrary JSON service is not a music API.
             if not isinstance(data, dict) or data.get("code") != 200 or not isinstance(data.get("data"), dict):
                 raise ValueError("unexpected API response")
-        return _check("netease", "网易云 API（可选）", "success", "音乐 API 返回了有效响应；此检查不验证账号权限或歌曲可播放性。", group="music_netease", required=False)
+        cookie_note = "已配置网易云账号 Cookie。" if has_cookie else "当前未登录网易云账号（游客模式可正常搜索，VIP/私人 FM/每日推荐需扫码登录）。"
+        return _check(
+            "netease",
+            "网易云 API（可选）",
+            "success",
+            f"音乐 API 返回了有效响应（耗时 {latency_ms} ms）；{cookie_note}",
+            group="music_netease",
+            required=False,
+            latency_ms=latency_ms,
+        )
+    except httpx.TimeoutException:
+        suggestions = [
+            "网易云 API 响应超时（>4 秒）：请检查运行机器的网络连通性，或确认网易云 API 容器未配置失效的 http_proxy / https_proxy 环境变量。",
+            "如果服务器在海外，建议在「网易云音乐」设置中开启 randomCNIP。",
+            "QQ 音乐、酷狗直连、B 站、YouTube 与本地音频库不依赖网易云 API，可直接点播。",
+        ]
+        return _check(
+            "netease",
+            "网易云 API（可选）",
+            "warning",
+            "连接网易云 API 超时（4 秒内未响应）。QQ 音乐、酷狗、B 站与 YouTube 不依赖它。",
+            "检查网易云 API 服务负载、网络代理或端口连通性。",
+            group="music_netease",
+            required=False,
+            suggestions=suggestions,
+        )
+    except httpx.ConnectError:
+        suggestions = []
+        if in_docker and host in _LOOPBACK_HOSTS:
+            if deploy_mode == "aio":
+                suggestions.append(
+                    "单容器 AIO 镜像需在启动环境变量中设置 TSBOT_ENABLE_NCM_API=true 才会内置启动 127.0.0.1:3000 网易云 API。"
+                )
+            else:
+                suggestions.append(
+                    "分离式 Docker 容器内的 127.0.0.1 指向容器自身！请将网易云 API 地址改为 http://ncm-api:3000/，并使用 `--profile netease` 启动 ncm-api 容器。"
+                )
+        elif deploy_mode == "portable":
+            suggestions.append(
+                "Windows 绿色包标准轻量版不含内置网易云 API；如需开箱即用网易云，请下载【全功能版 (full.zip)】或在上方填入远程网易云 API 地址。"
+            )
+            suggestions.append(
+                "若已下载全功能版，请确认杀毒软件未拦截 runtime/node/node.exe，并检查启动窗口中的端口避让提示。"
+            )
+        else:
+            suggestions.append(
+                "无法连接到配置的网易云 API 端口：请确认 NeteaseCloudMusicApi 服务已启动，且地址与端口（默认 3000）无防火墙拦截。"
+            )
+        suggestions.append("如暂不使用网易云，可在「网易云音乐」设置关闭该音源，QQ 音乐 / 酷狗 / B 站 / YouTube 均已内建免配置可用。")
+        return _check(
+            "netease",
+            "网易云 API（可选）",
+            "warning",
+            "无法连接到网易云 API（端口未监听或连接被拒绝）。QQ 音乐、酷狗、B 站与 YouTube 不依赖它。",
+            "如需网易云请启动内置/独立网易云 API 服务并核对地址；容器内 127.0.0.1 指向容器自身。",
+            group="music_netease",
+            required=False,
+            suggestions=suggestions,
+        )
     except Exception:
-        return _check("netease", "网易云 API（可选）", "warning", "音乐 API 不可访问或返回格式不符合预期。QQ 音乐、酷狗、B 站与 YouTube 不依赖它。", "如需网易云请使用 `--profile netease` 或 `deploy/ncm-api/` 启动服务并确认地址；容器内 127.0.0.1 指向容器自身。", group="music_netease", required=False)
+        return _check(
+            "netease",
+            "网易云 API（可选）",
+            "warning",
+            "音乐 API 不可访问或返回格式不符合预期。QQ 音乐、酷狗、B 站与 YouTube 不依赖它。",
+            "如需网易云请使用 `--profile netease` 或 `deploy/ncm-api/` 启动服务并确认地址；容器内 127.0.0.1 指向容器自身。",
+            group="music_netease",
+            required=False,
+            suggestions=[
+                "确认地址指向的是 NeteaseCloudMusicApi 而不是 Web 控制台或其他网页（访问 /search/default 应返回 JSON 且 code=200）。",
+                "推荐使用维护中的 MFC-Creations/NeteaseCloudMusicApi 镜像。",
+            ],
+        )
+
+
+def _runtime_env_checks() -> list[dict[str, Any]]:
+    """Check FFmpeg binary, disk free space, and launcher port auto-remaps."""
+    checks: list[dict[str, Any]] = []
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    if ffmpeg_path:
+        checks.append(
+            _check(
+                "ffmpeg",
+                "FFmpeg 音频引擎",
+                "success",
+                "已检测到可用的 FFmpeg 可执行文件（音频解码、响度均衡、音效与视频抽音轨就绪）。",
+                required=False,
+            )
+        )
+    else:
+        checks.append(
+            _check(
+                "ffmpeg",
+                "FFmpeg 音频引擎",
+                "warning",
+                "未在 PATH 中找到 ffmpeg，部分音频转码、响度均衡与拖拽上传视频抽音轨将不可用。",
+                "安装 ffmpeg 或重新完整解压包含 bin/ffmpeg 的官方发布包。",
+                required=False,
+                suggestions=[
+                    "Linux: 执行 `sudo apt install -y ffmpeg`（Debian/Ubuntu）或对应发行版包管理器安装。",
+                    "Windows 绿色包：确认压缩包已完整解压，bin\\ffmpeg.exe 未被杀毒软件误删。",
+                ],
+            )
+        )
+
+    db_raw = get_sqlite_db_path()
+    disk_target = Path(db_raw).resolve().parent if db_raw else Path(".").resolve()
+    try:
+        disk_target.mkdir(parents=True, exist_ok=True)
+        usage = shutil.disk_usage(disk_target)
+        free_mb = usage.free // (1024 * 1024)
+        if free_mb < 500:
+            checks.append(
+                _check(
+                    "disk_space",
+                    "数据目录与磁盘空间",
+                    "warning",
+                    f"数据目录所在磁盘剩余空间仅约 {free_mb} MiB，可能导致音频缓存或备份失败。",
+                    "清理磁盘空间或适当调小 B 站 / yt-dlp 缓存上限。",
+                    group="music",
+                    required=False,
+                    suggestions=[
+                        "在「B 站与缓存」或「服务与日志」中点击一键清理音频缓存。",
+                        "确保数据目录至少保留 1 GiB 以上可用空间用于 SQLite 备份与缓存。",
+                    ],
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "disk_space",
+                    "数据目录与磁盘空间",
+                    "success",
+                    f"数据目录可写，当前可用磁盘空间约 {free_mb / 1024:.1f} GiB。",
+                    required=False,
+                )
+            )
+    except OSError:
+        pass
+
+    raw_remaps = (os.getenv("TSBOT_PORT_REMAPS") or "").strip()
+    if raw_remaps:
+        try:
+            remaps = json.loads(raw_remaps)
+        except json.JSONDecodeError:
+            remaps = []
+        if isinstance(remaps, list) and remaps:
+            parts = [
+                f"{item.get('service', 'service')}: {item.get('preferred')} → {item.get('actual')}"
+                for item in remaps
+                if isinstance(item, dict)
+            ]
+            if parts:
+                checks.append(
+                    _check(
+                        "port_remaps",
+                        "端口冲突自动避让",
+                        "warning",
+                        f"本次启动检测到端口被其他程序占用，启动器已自动避让：{'；'.join(parts)}。",
+                        "如需固定原端口，请先释放占用该端口的其他程序，或修改 tsbot.env 中的端口配置。",
+                        required=False,
+                    )
+                )
+
+    return checks
 
 
 async def run_diagnostics(session: Session, voice: VoiceClient) -> dict[str, Any]:
     checks = []
     driver = "teamspeak"
+    ts_host = ""
+    ts_port = 9987
+    has_netease_cookie = False
     try:
         session.execute(text("SELECT 1"))
         checks.append(_check("backend", "后端与数据库", "success", "管理员会话和数据库读取正常。"))
@@ -92,23 +457,60 @@ async def run_diagnostics(session: Session, voice: VoiceClient) -> dict[str, Any
         netease_url = str(get_value(session, DEFINITION_BY_KEY["backend.netease_api_base"]))
         driver = str(get_value(session, DEFINITION_BY_KEY["voice.driver"]) or "teamspeak").strip().lower()
     except Exception:
-        return {"ready": False, "checks": [_check("backend", "后端配置与数据库", "error", "无法读取数据库或运行配置。", "检查数据目录权限、数据库状态，以及升级后是否保留原加密密钥。")]}
+        return {
+            "ready": False,
+            "checks": [
+                _check(
+                    "backend",
+                    "后端配置与数据库",
+                    "error",
+                    "无法读取数据库或运行配置。",
+                    "检查数据目录权限、数据库状态，以及升级后是否保留原加密密钥。",
+                    suggestions=[
+                        "确认 data/ 目录具有读写权限且未被只读挂载。",
+                        "如果是跨机迁移，确认原机器的 data/.cookie_key 或 TSBOT_COOKIE_KEY 环境变量已同步。",
+                    ],
+                )
+            ],
+        }
+    try:
+        ts_host = str(get_value(session, DEFINITION_BY_KEY["voice.ts3_host"]) or "")
+        ts_port = int(get_value(session, DEFINITION_BY_KEY["voice.ts3_port"]) or 9987)
+    except Exception:
+        ts_host = ""
+        ts_port = 9987
+    try:
+        cookie_row = session.get(Secret, "netease_cookie")
+        has_netease_cookie = bool(cookie_row and getattr(cookie_row, "value", None))
+    except Exception:
+        has_netease_cookie = False
     if pending:
         checks.append(_check("pending", "配置应用", "warning", "有已保存但尚未应用的配置。", "点击「应用配置」后重新检查连接。"))
     if is_placeholder_cookie_key(settings.cookie_key):
-        checks.append(_check("encryption", "启动加密密钥", "warning", "仍在使用默认加密密钥。", "新部署会自动生成并持久化随机密钥；若为旧库升级，请在备份后按文档迁移密钥。", required=False))
+        checks.append(
+            _check(
+                "encryption",
+                "启动加密密钥",
+                "warning",
+                "仍在使用默认加密密钥。",
+                "新部署会自动生成并持久化随机密钥；若为旧库升级，请在备份后按文档迁移密钥。",
+                required=False,
+            )
+        )
     else:
         source_label = "自动持久化文件 (data/.cookie_key)" if get_cookie_key_source() == "auto_file" else "环境变量 (TSBOT_COOKIE_KEY)"
         checks.append(_check("encryption", "启动加密密钥", "success", f"已使用有效 256-bit 加密密钥（来源：{source_label}）。", required=False))
     voice_checks, music_check = await asyncio.gather(
-        _voice_checks(voice, voice_config_revision(), driver=driver),
-        _netease_check(netease_url),
+        _voice_checks(voice, voice_config_revision(), driver=driver, ts_host=ts_host, ts_port=ts_port),
+        _netease_check(netease_url, has_cookie=has_netease_cookie),
     )
     checks.extend(voice_checks)
     checks.append(music_check)
+    checks.extend(_runtime_env_checks())
     return {
         "ready": all(item["status"] == "success" for item in checks if item["required"]),
         "driver": driver,
+        "deployment_mode": detect_deployment_mode(),
         "version": APP_VERSION,
         "checks": checks,
     }
@@ -130,6 +532,7 @@ async def build_sanitized_diagnostics_report(session: Session, voice: VoiceClien
         "direct_url": bool(settings.direct_url_enabled),
         "local_music": bool(settings.local_music_enabled),
         "upload_media": bool(settings.upload_media_enabled),
+        "radio": bool(getattr(settings, "radio_enabled", False)),
     }
     enabled_sources = [name for name, enabled in source_flags.items() if enabled]
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -138,6 +541,7 @@ async def build_sanitized_diagnostics_report(session: Session, voice: VoiceClien
         "### NeteaseTSBot Sanitized Diagnostics Report",
         "",
         f"- **Version**: `v{APP_VERSION}`",
+        f"- **Deployment Mode**: `{diag.get('deployment_mode', 'unknown')}`",
         f"- **Generated At**: `{generated_at}`",
         f"- **Platform**: `{platform.system()} {platform.machine()} / Python {platform.python_version()}`",
         f"- **Voice Driver**: `{driver}`",

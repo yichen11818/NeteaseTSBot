@@ -24,6 +24,8 @@ export interface DiagnosticCheckItem {
   action?: string
   group?: string
   required?: boolean
+  suggestions?: string[]
+  latency_ms?: number
 }
 
 export interface DiagnosticsPayload {
@@ -259,6 +261,12 @@ defineExpose({ runCheck, playTestTone })
                 <span :class="['inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold', statusBadgeClass(item.status)]">
                   {{ statusLabel(item.status) }}
                 </span>
+                <span
+                  v-if="typeof item.latency_ms === 'number'"
+                  class="inline-flex items-center rounded border border-gray-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-gray-500"
+                >
+                  {{ item.latency_ms }} ms
+                </span>
                 <span v-if="item.required === false" class="text-[11px] text-gray-400">
                   {{ bi('可选', 'Optional') }}
                 </span>
@@ -267,6 +275,17 @@ defineExpose({ runCheck, playTestTone })
               <p v-if="item.action && item.status !== 'success'" class="mt-1 text-xs leading-5 text-amber-700">
                 {{ bi('建议：', 'Tip: ') }}{{ item.action }}
               </p>
+              <div
+                v-if="item.suggestions && item.suggestions.length && item.status !== 'success'"
+                class="mt-2 rounded-md border border-amber-200/80 bg-amber-50/60 px-3 py-2 space-y-1"
+              >
+                <div class="text-[11px] font-semibold text-amber-900">
+                  {{ bi('一键排查清单：', 'Troubleshooting Checklist:') }}
+                </div>
+                <ol class="list-decimal list-inside space-y-0.5 text-xs leading-5 text-amber-800">
+                  <li v-for="(step, idx) in item.suggestions" :key="idx">{{ step }}</li>
+                </ol>
+              </div>
             </div>
           </div>
 

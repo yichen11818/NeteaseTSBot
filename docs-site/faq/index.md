@@ -18,7 +18,8 @@
 
 ### 2. 启动后报端口 `8080` 或 `8009` 已被占用？
 
-检查宿主机已有服务（`ss -tlnp | grep -E '8080|8009'`），或编辑 `docker-compose.prebuilt.yml` 中 `web` 的端口映射（如改为 `"18080:8080"`），然后重新执行 `docker compose -f docker-compose.prebuilt.yml up -d`。
+- **Windows / Linux 绿色一键包**：启动器已内置**端口冲突自动避让**，检测到 `8080`、`8009`、`50051` 或 `3000` 被占用时会自动顺延至空闲端口并打印实际访问地址。
+- **Docker 部署**：检查宿主机已有服务（`ss -tlnp | grep -E '8080|8009'`），或编辑 `docker-compose.prebuilt.yml` 中 `web` 的端口映射（如改为 `"18080:8080"`），然后重新执行 `docker compose -f docker-compose.prebuilt.yml up -d`。
 
 ### 3. Docker 拉取镜像很慢或超时？
 
@@ -26,10 +27,12 @@
 - 或使用国内 Docker Hub 镜像加速域名：`TSBOT_IMAGE_REGISTRY=docker.1ms.run TSBOT_IMAGE_NAMESPACE=yumi118`
 - 使用 `scripts/install.sh` / `scripts/install.ps1` 时可直接交互选择加速源。
 
-### 4. 升级后提示「无法读取配置 / 解密失败」？
+### 4. 升级后提示「无法读取配置 / 解密失败」，或如何跨设备迁移？
 
 这是因为更换或丢失了原来的加密密钥（`TSBOT_COOKIE_KEY` 或 `./data/.cookie_key`）。  
-**解决方法**：恢复升级前备份的 `tsbot.env` 中的 `TSBOT_COOKIE_KEY`（或 `./data/.cookie_key`），重启容器即可恢复读取。推荐使用 `./update.sh` 升级，它会自动保留原配置并备份数据库。
+**解决方法**：
+- **推荐跨设备迁移方式**：在旧环境 Web 控制台进入 **设置 → 备份迁移与更新**，勾选「包含敏感凭证与加密密钥」一键导出 `.zip` 迁移包（支持单机与多机器人全量导出），在新环境（Windows 绿色包 ↔ NAS / Docker 均可）同页面上传校验并恢复，恢复前会自动留存快照。
+- **手动恢复密钥**：恢复升级前备份的 `tsbot.env` 中的 `TSBOT_COOKIE_KEY`（或 `./data/.cookie_key`），重启容器即可恢复读取。推荐使用 `./update.sh` 升级，它会自动保留原配置并备份数据库。
 
 ---
 
@@ -37,7 +40,7 @@
 
 ### 5. Web 控制台打开正常，但机器人连不上 TeamSpeak 服务器？
 
-按以下顺序逐项检查：
+先进入网页 **设置 → 连接诊断与试音** 点击 **重新检查**，系统会自动检测 Docker `127.0.0.1` 误填、DNS 解析、Voice 服务与网易云状态并给出编号式**中文一键排查清单**。常见原因如下：
 1. **地址与端口**：确认填写的是服务器 IP/域名和 **UDP 语音端口**（默认 `9987`，不要填 `10011` ServerQuery 端口）。
 2. **服务器/频道密码**：确认是否需要填写服务器密码或目标频道密码。
 3. **点击「应用并检查」**：仅点「保存配置」不会重启语音进程，必须点击 **应用并检查** 让 `voice-service` 生效。

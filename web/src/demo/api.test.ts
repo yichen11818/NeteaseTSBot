@@ -509,5 +509,21 @@ describe('offline demo behavior', () => {
     const ver = get('/admin/version')
     expect(ver.current_version).toBeTruthy()
     expect(ver.update_available).toBe(false)
+    expect(ver.release_notes).toContain('v1.4.3')
+
+    const settingsPayload = get('/admin/settings')
+    const radioEnabled = settingsPayload.fields.find((f: any) => f.key === 'backend.radio_enabled')
+    expect(radioEnabled?.value).toBe(false)
+
+    const radioRes = send('/admin/radio/test', {})
+    expect(radioRes.ok).toBe(true)
+    expect(radioRes.title).toBeTruthy()
+
+    const exp = get('/api/manager/backup/export?include_secrets=true')
+    expect(exp.scope).toBe('multi')
+    const insp = send('/api/manager/backup/inspect', { filename: 'demo.zip' })
+    expect(insp.valid).toBe(true)
+    const rest = send('/api/manager/backup/restore', { filename: 'demo.zip' })
+    expect(rest.ok).toBe(true)
   })
 })

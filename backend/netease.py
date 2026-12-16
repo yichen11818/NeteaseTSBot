@@ -257,6 +257,14 @@ class NeteaseClient:
             cookie=cookie,
         )
 
+    async def simi_song(self, song_id: str, cookie: str | None = None) -> dict[str, Any]:
+        """获取相似歌曲（永不断歌相似电台模式）"""
+        return await self._get(
+            "/simi/song",
+            params={"id": song_id},
+            cookie=cookie,
+        )
+
     # 歌手相关功能
     async def artist_top_song(self, artist_id: str) -> dict[str, Any]:
         """歌手热门50首歌曲"""

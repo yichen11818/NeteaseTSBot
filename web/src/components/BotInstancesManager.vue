@@ -21,7 +21,8 @@ import {
 import { DEMO_MODE } from '../demoMode'
 import { DOCS_URL } from '../projectLinks'
 import { currentServerId } from '../servers'
-import { parseApiErrorMessage } from '../api'
+import { apiDelete, apiGet, apiPost, apiPut } from '../api'
+import { parseApiErrorMessage } from '../utils/apiError'
 import { useI18n } from '../i18n'
 
 const { bi, isEn } = useI18n()
@@ -95,8 +96,19 @@ const defaultLoginUrl = computed(() => (bots.value.length > 1 ? '/s/default/logi
 
 async function managerFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (DEMO_MODE) {
-    const { demoRequest } = await import('../demo/api')
-    return demoRequest(path, init) as T
+    const method = String(init.method || 'GET').toUpperCase()
+    let parsedBody: unknown = {}
+    if (typeof init.body === 'string' && init.body) {
+      try {
+        parsedBody = JSON.parse(init.body)
+      } catch {
+        parsedBody = {}
+      }
+    }
+    if (method === 'POST') return await apiPost<T>(path, parsedBody)
+    if (method === 'PATCH' || method === 'PUT') return await apiPut<T>(path, parsedBody)
+    if (method === 'DELETE') return await apiDelete<T>(path)
+    return await apiGet<T>(path)
   }
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined),

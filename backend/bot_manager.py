@@ -41,6 +41,14 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 import httpx
 from pydantic import BaseModel, Field
 
+from .backup import (
+    BackupError,
+    MAX_BACKUP_ARCHIVE_BYTES,
+    create_multi_backup_bytes,
+    inspect_backup_bytes,
+    restore_extra_bots_from_entries,
+)
+
 
 logger = logging.getLogger("tsbot.bot_manager")
 
@@ -106,8 +114,15 @@ def slugify_bot_id(name: str, existing: set[str]) -> str:
 
 
 def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.15)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return False
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
             return True
@@ -985,6 +1000,7 @@ def create_manager_app(
         return await mgr.create_bot(req)
 
     @api.patch("/api/manager/bots/{bot_id}")
+    @api.put("/api/manager/bots/{bot_id}")
     async def manager_update_bot(bot_id: str, req: UpdateBotRequest, request: Request) -> dict[str, Any]:
         await _require_manager_admin(request, mgr.default_backend_url, require_csrf=True)
         return await mgr.update_bot(bot_id, req)
@@ -1011,6 +1027,123 @@ def create_manager_app(
     async def manager_delete_bot(bot_id: str, request: Request, purge_data: bool = False) -> dict[str, Any]:
         await _require_manager_admin(request, mgr.default_backend_url, require_csrf=True)
         return await mgr.delete_bot(bot_id, purge_data=purge_data)
+
+    async def _read_manager_backup_body(request: Request) -> bytes:
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > MAX_BACKUP_ARCHIVE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"备份文件过大，超过上限 {MAX_BACKUP_ARCHIVE_BYTES // (1024 * 1024)} MiB",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    @api.get("/api/manager/backup/export")
+    async def manager_backup_export(request: Request, include_secrets: bool = True) -> Response:
+        await _require_manager_admin(request, mgr.default_backend_url, require_csrf=False)
+        records = [rec.to_dict() for rec in mgr._records.values()]
+        try:
+            zip_bytes, _manifest = await asyncio.to_thread(
+                create_multi_backup_bytes,
+                default_db_path=mgr.default_db_path,
+                default_logs_dir=mgr.default_logs_dir,
+                default_name=mgr.default_name,
+                bots_data_dir=mgr.data_dir,
+                bot_records=records,
+                include_secrets=include_secrets,
+            )
+        except BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        suffix = "full" if include_secrets else "sanitized"
+        filename = f"tsbot-multibot-backup-{suffix}-{stamp}.zip"
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @api.post("/api/manager/backup/inspect")
+    async def manager_backup_inspect(request: Request) -> dict[str, Any]:
+        await _require_manager_admin(request, mgr.default_backend_url, require_csrf=True)
+        raw = await _read_manager_backup_body(request)
+        try:
+            info = await asyncio.to_thread(inspect_backup_bytes, raw)
+        except BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        info.pop("_entries", None)
+        return info
+
+    @api.post("/api/manager/backup/restore")
+    async def manager_backup_restore(request: Request) -> dict[str, Any]:
+        await _require_manager_admin(request, mgr.default_backend_url, require_csrf=True)
+        raw = await _read_manager_backup_body(request)
+        try:
+            inspected = await asyncio.to_thread(inspect_backup_bytes, raw)
+        except BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        entries = inspected["_entries"]
+        include_secrets = bool(inspected["include_secrets"])
+
+        # 1. Stop all currently running extra bots before modifying their data files.
+        for bid in list(mgr._records.keys()):
+            try:
+                await mgr.stop_bot(bid)
+            except Exception:
+                pass
+
+        # 2. Delegate primary restore to the running default backend so its in-memory config reloads cleanly.
+        forward_headers: dict[str, str] = {"Content-Type": "application/zip"}
+        if request.headers.get("cookie"):
+            forward_headers["Cookie"] = request.headers["cookie"]
+        if request.headers.get("x-csrf-token"):
+            forward_headers["X-CSRF-Token"] = request.headers["x-csrf-token"]
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            primary_resp = await client.post(
+                f"{mgr.default_backend_url}/admin/backup/restore",
+                content=raw,
+                headers=forward_headers,
+            )
+        if primary_resp.status_code >= 400:
+            try:
+                detail = primary_resp.json().get("detail") or primary_resp.text
+            except Exception:
+                detail = primary_resp.text or f"HTTP {primary_resp.status_code}"
+            raise HTTPException(status_code=primary_resp.status_code, detail=f"主机器人恢复失败：{detail}")
+        primary_result = primary_resp.json()
+
+        # 3. Restore extra managed bots (registry + per-bot DB/keys/assets/logs) and reload.
+        restored_extra_bots: list[str] = []
+        if inspected.get("has_extra_bots"):
+            restored_extra_bots = await asyncio.to_thread(
+                restore_extra_bots_from_entries,
+                entries,
+                bots_data_dir=mgr.data_dir,
+                include_secrets=include_secrets,
+            )
+            mgr._load_registry()
+            await mgr.start_auto_bots()
+
+        return {
+            "ok": True,
+            "scope": "multi" if inspected.get("has_extra_bots") else "single",
+            "include_secrets": include_secrets,
+            "restored_extra_bots": restored_extra_bots,
+            "primary_restore": primary_result,
+            "pre_restore_backup": primary_result.get("pre_restore_backup", ""),
+            "relogin_required": bool(primary_result.get("relogin_required", include_secrets)),
+            "restart_recommended": bool(primary_result.get("restart_recommended", include_secrets)),
+            "warnings": primary_result.get("warnings") or [],
+            "servers": mgr.get_servers_catalog()["servers"],
+        }
 
     @api.api_route(
         "/api/servers/{bot_id}/{rest:path}",
