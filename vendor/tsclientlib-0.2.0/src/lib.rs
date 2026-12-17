@@ -295,6 +295,7 @@ enum ConnectionState {
 		con: ConnectedConnection,
 		book: data::Connection,
 	},
+	Disconnected,
 }
 
 /// A wrapper to poll events from a connection. This is used so a user can drop
@@ -1126,6 +1127,7 @@ impl Connection {
 				Poll::Pending => Poll::Pending,
 				Poll::Ready(Err(Error::IdentityLevel(level))) => {
 					if let Err(e) = self.increase_identity_level(level) {
+						self.state = ConnectionState::Disconnected;
 						return Poll::Ready(Some(Err(e)));
 					}
 					Poll::Ready(Some(Ok(StreamItem::IdentityLevelIncreasing(level))))
@@ -1151,6 +1153,7 @@ impl Connection {
 							}
 						}
 					}
+					self.state = ConnectionState::Disconnected;
 					Poll::Ready(Some(Err(e)))
 				}
 				Poll::Ready(Ok((client, book))) => {
@@ -1183,6 +1186,7 @@ impl Connection {
 			ConnectionState::IdentityLevelIncreasing { recv, .. } => match recv.poll_unpin(cx) {
 				Poll::Pending => Poll::Pending,
 				Poll::Ready(Err(_)) => {
+					self.state = ConnectionState::Disconnected;
 					Poll::Ready(Some(Err(Error::IdentityLevelIncreaseFailedThread)))
 				}
 				Poll::Ready(Ok(identity)) => {
@@ -1192,6 +1196,7 @@ impl Connection {
 					Poll::Ready(Some(Ok(StreamItem::IdentityLevelIncreased)))
 				}
 			},
+			ConnectionState::Disconnected => Poll::Ready(None),
 			ConnectionState::Connected { con, book } => match loop {
 				match con.client.poll_next_unpin(cx) {
 					Poll::Pending => break Poll::Pending,

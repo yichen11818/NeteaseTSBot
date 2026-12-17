@@ -473,8 +473,7 @@ def fetch_user_created_folders(
                     results.append(parsed)
             if not data.get("has_more"):
                 break
-        if results:
-            return results
+        return results
     except HTTPException:
         pass
 

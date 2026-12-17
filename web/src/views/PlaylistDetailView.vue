@@ -29,6 +29,7 @@ import {
 } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useI18n } from '../i18n'
+import { bilibiliUserHeaders, qqUserHeaders } from '../utils/userAccounts'
 
 const { t, bi, isEn, locale } = useI18n()
 const route = useRoute()
@@ -202,7 +203,7 @@ async function loadPlaylistDetail() {
 
   try {
     if (playlistSource.value === 'qqmusic') {
-      const res = await apiGet<any>(`/qqmusic/playlist/${encodeURIComponent(playlistId.value)}/detail`)
+      const res = await apiGet<any>(`/qqmusic/playlist/${encodeURIComponent(playlistId.value)}/detail`, qqUserHeaders())
       if (res?.playlist) {
         playlist.value = res.playlist
         tracks.value = Array.isArray(res.playlist.tracks) ? res.playlist.tracks : []
@@ -226,7 +227,7 @@ async function loadPlaylistDetail() {
       } else if (!playlistUrlParam.value && playlistId.value) {
         params.set('url', `https://www.bilibili.com/video/${playlistId.value}`)
       }
-      const res = await apiGet<any>(`/bilibili/collections/resolve?${params.toString()}`)
+      const res = await apiGet<any>(`/bilibili/collections/resolve?${params.toString()}`, bilibiliUserHeaders())
       const items = Array.isArray(res?.items) ? res.items : []
       const firstVideoId = String(items[0]?.video_id || playlistId.value || '').trim()
       const normalizedId = res?.kind === 'pages' ? firstVideoId : (res?.id || playlistId.value)
@@ -298,10 +299,14 @@ async function enqueueAll(playFirst: boolean) {
   bulkBusy.value = true
   try {
     if (playlistSource.value === 'qqmusic') {
-      const res = await apiPost<any>('/queue/qqmusic/playlist', {
-        playlist_id: String(playlist.value?.id || playlistId.value),
-        play_first: playFirst,
-      })
+      const res = await apiPost<any>(
+        '/queue/qqmusic/playlist',
+        {
+          playlist_id: String(playlist.value?.id || playlistId.value),
+          play_first: playFirst,
+        },
+        qqUserHeaders(),
+      )
       const failPart = res?.failed
         ? bi(`，${res.failed} 首跳过`, `, ${res.failed} skipped`)
         : ''
@@ -343,7 +348,7 @@ async function enqueueAll(playFirst: boolean) {
             body.mid = Number(playlist.value.mid)
           }
         }
-        const res = await apiPost<any>('/queue/bilibili/collection', body)
+        const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
         const skipPart = res?.skipped ? bi(`，${res.skipped} 条超时长跳过`, `, ${res.skipped} skipped over duration limit`) : ''
         status.value = bi(
           `已加入 ${res?.count ?? tracks.value.length} 个 B 站视频${skipPart}`,

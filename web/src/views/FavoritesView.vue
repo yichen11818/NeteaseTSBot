@@ -39,6 +39,7 @@ import {
   type FavoriteSong,
 } from '../utils/favorites'
 import { formatSourceBadge, useI18n } from '../i18n'
+import { bilibiliUserHeaders, qqUserHeaders } from '../utils/userAccounts'
 
 const { t, bi } = useI18n()
 const router = useRouter()
@@ -353,10 +354,14 @@ async function enqueueSavedPlaylist(pl: FavoritePlaylist) {
   try {
     const src = getFavoritePlaylistSource(pl)
     if (src === 'qqmusic') {
-      const res = await apiPost<any>('/queue/qqmusic/playlist', {
-        playlist_id: String(pl.id),
-        play_first: false,
-      })
+      const res = await apiPost<any>(
+        '/queue/qqmusic/playlist',
+        {
+          playlist_id: String(pl.id),
+          play_first: false,
+        },
+        qqUserHeaders(),
+      )
       showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.added ?? 0} 首曲目`, `Queued ${res?.added ?? 0} track(s) from "${res?.title || pl.name}"`))
       return
     }
@@ -381,7 +386,7 @@ async function enqueueSavedPlaylist(pl: FavoritePlaylist) {
           mid: pl.mid && /^\d+$/.test(String(pl.mid)) ? Number(pl.mid) : undefined,
           limit: 100,
           play_now: false,
-        })
+        }, bilibiliUserHeaders())
         showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.count ?? 0} 个视频`, `Queued ${res?.count ?? 0} video(s) from "${res?.title || pl.name}"`))
       }
       return
@@ -452,7 +457,10 @@ async function handleQuickAddPlaylist() {
   try {
     let bookmarkPayload: FavoritePlaylist | null = null
     if (target.source === 'bilibili') {
-      const res = await apiGet<any>(`/bilibili/collections/resolve?url=${encodeURIComponent(target.value)}&limit=12`)
+      const res = await apiGet<any>(
+        `/bilibili/collections/resolve?url=${encodeURIComponent(target.value)}&limit=12`,
+        bilibiliUserHeaders(),
+      )
       const kind = res?.kind === 'season' ? 'season' : res?.kind === 'pages' ? 'pages' : 'fav'
       const id = kind === 'pages' ? String(res?.items?.[0]?.video_id || '') : res?.id
       bookmarkPayload = {
@@ -467,7 +475,7 @@ async function handleQuickAddPlaylist() {
         creator: res?.creator ? { nickname: res.creator } : undefined,
       }
     } else if (target.source === 'qqmusic') {
-      const res = await apiGet<any>(`/qqmusic/playlist/${encodeURIComponent(target.value)}/detail`)
+      const res = await apiGet<any>(`/qqmusic/playlist/${encodeURIComponent(target.value)}/detail`, qqUserHeaders())
       const pl = res?.playlist
       if (!pl) throw new Error(bi('未找到 QQ 音乐歌单', 'QQ Music playlist not found'))
       bookmarkPayload = {

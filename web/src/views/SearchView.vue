@@ -53,6 +53,7 @@ import {
 } from '../utils/aggregatedSearch'
 import { DOCS_URL } from '../projectLinks'
 import { useI18n } from '../i18n'
+import { bilibiliUserHeaders } from '../utils/userAccounts'
 import {
   buildFavoritePlaylistRoute,
   getFavoriteSongKey,
@@ -710,7 +711,8 @@ async function resolveBilibiliCollection() {
   collectionBusy.value = true
   try {
     const res = await apiGet<any>(
-      `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`
+      `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`,
+      bilibiliUserHeaders(),
     )
     collectionPreview.value = res
     refreshCollectionBookmarkState()
@@ -749,7 +751,7 @@ async function enqueueBilibiliCollection() {
       }, 4000)
       return
     }
-    const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
+    const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 }, bilibiliUserHeaders())
     const suffix = res.truncated ? bi('，已按上限截断', ', truncated to limit') : ''
     status.value = bi(`已加入 ${res.count} 个视频（${res.title}${suffix}）`, `Queued ${res.count} videos (${res.title}${suffix})`)
     collectionStatus.value = bi(`已入队 #${res.id} 起共 ${res.count} 条`, `Queued ${res.count} items starting at #${res.id}`)

@@ -161,6 +161,14 @@ class RadioController:
         self.last_error = str(message or "").strip()
         self.consecutive_failures += 1
 
+    def can_auto_trigger(self, *, now: float | None = None, min_interval_s: float = 3.0) -> bool:
+        if self.consecutive_failures >= 3:
+            return False
+        ts = time.time() if now is None else float(now)
+        if self.last_triggered_at > 0 and (ts - self.last_triggered_at) < max(0.0, float(min_interval_s)):
+            return False
+        return True
+
     def reset_failures(self) -> None:
         self.consecutive_failures = 0
         self.last_error = ""

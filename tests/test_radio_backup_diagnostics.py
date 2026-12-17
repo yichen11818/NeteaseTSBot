@@ -496,6 +496,53 @@ class RadioBackupDiagnosticsTests(unittest.TestCase):
                 offenders.append(f"{rel}: imports parseApiErrorMessage from api.ts instead of utils/apiError")
         self.assertEqual(offenders, [])
 
+    def test_radio_disconnect_guard_and_rapid_finish_breaker(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from backend import main as main_mod
+
+        ctrl = RadioController(rng=random.Random(1))
+        self.assertTrue(ctrl.can_auto_trigger(min_interval_s=3.0))
+        ctrl.mark_picked("101", mode="similar_song", title="Song A")
+        self.assertFalse(ctrl.can_auto_trigger(min_interval_s=3.0))
+        ctrl.last_triggered_at -= 5.0
+        self.assertTrue(ctrl.can_auto_trigger(min_interval_s=3.0))
+        ctrl.mark_failure("err")
+        ctrl.mark_failure("err")
+        ctrl.mark_failure("err")
+        self.assertFalse(ctrl.can_auto_trigger(min_interval_s=0.0))
+
+        # Rapid-finish circuit breaker trips after 3 consecutive sub-2s finishes on real tracks,
+        # ignores sub-2s finishes when duration < 10s and radio is off, and resets on >= 5s playback.
+        main_mod._rapid_finish_timestamps.clear()
+        with patch.object(main_mod.settings, "radio_enabled", False):
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(0.2, duration_ms=0))
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(0.2, duration_ms=0))
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(0.2, duration_ms=0))
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(0.3, duration_ms=180_000))
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(0.3, duration_ms=180_000))
+            self.assertTrue(main_mod._record_rapid_finish_if_needed(0.3, duration_ms=180_000))
+            self.assertFalse(main_mod._record_rapid_finish_if_needed(6.0, duration_ms=180_000))
+            self.assertEqual(len(main_mod._rapid_finish_timestamps), 0)
+
+        # Radio autoplay refuses when TeamSpeak is disconnected.
+        main_mod.radio_controller.reset_failures()
+        main_mod.radio_controller.last_triggered_at = 0.0
+        with (
+            patch.object(main_mod.settings, "radio_enabled", True),
+            patch.object(main_mod.settings, "netease_enabled", True),
+            patch.object(
+                main_mod.voice,
+                "get_status",
+                AsyncMock(return_value=SimpleNamespace(teamspeak_connected=False)),
+            ),
+        ):
+            res = asyncio.run(main_mod._trigger_radio_autoplay(force=False))
+            self.assertIsNone(res)
+            self.assertEqual(main_mod.radio_controller.consecutive_failures, 1)
+            self.assertIn("未连接", main_mod.radio_controller.last_error)
+        main_mod.radio_controller.reset_failures()
+
 
 if __name__ == "__main__":
     unittest.main()

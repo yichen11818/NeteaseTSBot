@@ -20,6 +20,7 @@ import {
   Tv,
   Disc3,
   Link2,
+  UserCircle2,
 } from 'lucide-vue-next'
 import {
   buildFavoritePlaylistRoute,
@@ -34,6 +35,15 @@ import {
 } from '../utils/favorites'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import FloatingToast from '../components/FloatingToast.vue'
+import PersonalAccountModal from '../components/PersonalAccountModal.vue'
+import {
+  bilibiliUserHeaders,
+  getUserBilibiliCookie,
+  getUserNeteaseCookie,
+  getUserQqCookie,
+  qqUserHeaders,
+  type PersonalAccountPlatform,
+} from '../utils/userAccounts'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useNeteaseLikes } from '../composables/useNeteaseLikes'
 import LikesSortSelector from '../components/LikesSortSelector.vue'
@@ -159,6 +169,42 @@ const busyKey = ref('')
 let loadMoreFrame = 0
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionNotice, showMessage: showActionNotice } = useTransientMessage()
+
+const personalLoginOpen = ref(false)
+const personalLoginPlatform = ref<PersonalAccountPlatform>('netease')
+const personalLoginState = ref({
+  netease: false,
+  qqmusic: false,
+  bilibili: false,
+})
+
+function refreshPersonalLoginState() {
+  personalLoginState.value = {
+    netease: Boolean(getUserNeteaseCookie()),
+    qqmusic: Boolean(getUserQqCookie()),
+    bilibili: Boolean(getUserBilibiliCookie()),
+  }
+}
+
+const activePlatformHasPersonalAccount = computed(() => personalLoginState.value[activePlatform.value])
+
+function openPersonalLogin(platform: PersonalAccountPlatform = activePlatform.value) {
+  personalLoginPlatform.value = platform
+  personalLoginOpen.value = true
+}
+
+function onPersonalAccountUpdated(platform: PersonalAccountPlatform) {
+  refreshPersonalLoginState()
+  if (platform === 'qqmusic') {
+    qqLoaded.value = false
+    void loadQqLikes(true)
+  } else if (platform === 'bilibili') {
+    biliLoaded.value = false
+    void loadBiliCollections(true)
+  } else {
+    void loadNetease(true)
+  }
+}
 
 const favoriteSongKeys = ref<Set<string>>(new Set())
 const favoritePlaylistKeys = ref<Set<string>>(new Set())
@@ -369,7 +415,7 @@ async function loadQqLikes(force = false) {
   qqLoading.value = true
   qqError.value = ''
   try {
-    qqData.value = await apiGet<any>('/qqmusic/likes')
+    qqData.value = await apiGet<any>('/qqmusic/likes', qqUserHeaders())
     qqLoaded.value = true
   } catch (e: any) {
     qqError.value = String(e?.message ?? e)
@@ -386,7 +432,7 @@ async function loadBiliCollections(force = false, explicitMid?: string) {
   try {
     const midStr = (explicitMid !== undefined ? explicitMid : biliUidInput.value).trim()
     const query = midStr && /^\d+$/.test(midStr) ? `?mid=${encodeURIComponent(midStr)}` : ''
-    biliData.value = await apiGet<any>(`/bilibili/user/collections${query}`)
+    biliData.value = await apiGet<any>(`/bilibili/user/collections${query}`, bilibiliUserHeaders())
     biliLoaded.value = true
     if (midStr && /^\d+$/.test(midStr)) {
       try {
@@ -426,7 +472,10 @@ async function resolveBiliUrlInput() {
   biliUrlBusy.value = true
   biliResolvedPreview.value = null
   try {
-    const res = await apiGet<any>(`/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`)
+    const res = await apiGet<any>(
+      `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`,
+      bilibiliUserHeaders(),
+    )
     biliResolvedPreview.value = res
     showActionNotice(
       bi(
@@ -490,10 +539,14 @@ async function enqueueQqPlaylist(pl: any, playFirst: boolean) {
   if (busyKey.value === key) return
   busyKey.value = key
   try {
-    const res = await apiPost<any>('/queue/qqmusic/playlist', {
-      playlist_id: pid,
-      play_first: playFirst,
-    })
+    const res = await apiPost<any>(
+      '/queue/qqmusic/playlist',
+      {
+        playlist_id: pid,
+        play_first: playFirst,
+      },
+      qqUserHeaders(),
+    )
     showActionNotice(
       bi(
         `已加入《${res?.title || pl.name}》共 ${res?.added ?? 0} 首曲目`,
@@ -534,7 +587,7 @@ async function enqueueBiliCollection(col: any, playNow: boolean) {
       limit: 100,
       play_now: playNow,
     }
-    const res = await apiPost<any>('/queue/bilibili/collection', body)
+    const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
     showActionNotice(
       bi(
         `已加入《${res?.title || col?.title}》共 ${res?.count ?? 0} 个视频`,
@@ -574,6 +627,7 @@ watch(qqSubTab, () => {
 
 onMounted(() => {
   refreshBookmarks()
+  refreshPersonalLoginState()
   void (async () => {
     await loadFeatures()
     await ensurePlatformLoaded(activePlatform.value, false)
@@ -629,6 +683,20 @@ onUnmounted(() => {
             </div>
 
             <LikesSortSelector v-if="showSortSelector" :model-value="sortMode" @update:model-value="selectSort" />
+
+            <button
+              type="button"
+              @click="openPersonalLogin(activePlatform)"
+              class="btn-secondary text-sm py-1.5 px-3"
+              :title="bi('登录或切换你自己的个人账号（仅保存在当前浏览器）', 'Sign in or switch your personal browser-local account')"
+            >
+              <UserCircle2 :size="16" />
+              <span class="hidden sm:inline">{{ bi('个人账号', 'My Account') }}</span>
+              <span
+                class="w-2 h-2 rounded-full"
+                :class="activePlatformHasPersonalAccount ? 'bg-green-500' : 'bg-gray-300'"
+              />
+            </button>
 
             <button
               @click="refreshCurrent"
@@ -699,16 +767,38 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <div v-else-if="neteaseError && neteaseError.includes('Cookie')" class="empty-state">
+          <div class="w-16 h-16 bg-red-50 rounded-2xl flex items-center justify-center mb-5 text-red-500 border border-red-200">
+            <Disc3 :size="30" />
+          </div>
+          <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('尚未登录你的个人网易云音乐账号', 'Personal NetEase Account Not Connected') }}</div>
+          <div class="text-sm text-gray-500 mb-4 max-w-md">
+            {{ bi('每位用户可在当前浏览器独立扫码或粘贴自己的网易云 Cookie，查看你自己的红心歌曲（与服务器共用播歌账号完全分开）。', 'Sign in with your own NetEase account in this browser to browse your personal liked songs—completely separate from the shared server playback account.') }}
+          </div>
+          <button
+            type="button"
+            class="btn-primary text-sm"
+            @click="openPersonalLogin('netease')"
+          >
+            {{ bi('登录我的网易云账号', 'Sign In to My NetEase Account') }}
+          </button>
+        </div>
+
         <div v-else-if="neteaseError" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
           <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
             <AlertCircle :size="18" />
             {{ bi('加载失败', 'Failed to load') }}
           </div>
           <div class="text-red-600 text-sm">{{ neteaseError }}</div>
-          <div v-if="neteaseError.includes('Cookie')" class="mt-3">
-            <RouterLink to="/settings?group=authorization" class="btn-secondary text-xs bg-white text-red-600 border-red-200 hover:bg-red-50">
-              {{ bi('前往设置页面配置 Cookie', 'Go to Settings to configure Cookie') }}
-            </RouterLink>
+          <div class="mt-3 flex items-center justify-center gap-2">
+            <button type="button" class="btn-secondary text-xs" @click="loadNetease(true)">{{ bi('重试', 'Retry') }}</button>
+            <button
+              type="button"
+              class="btn-primary text-xs"
+              @click="openPersonalLogin('netease')"
+            >
+              {{ bi('切换 / 重新登录我的网易云账号', 'Sign In to My NetEase Account') }}
+            </button>
           </div>
         </div>
 
@@ -855,9 +945,9 @@ onUnmounted(() => {
           <div class="text-red-600 text-sm mb-3">{{ qqError }}</div>
           <div class="flex items-center justify-center gap-2">
             <button type="button" class="btn-secondary text-xs" @click="loadQqLikes(true)">{{ bi('重试', 'Retry') }}</button>
-            <RouterLink to="/settings?group=authorization" class="btn-secondary text-xs">
-              {{ bi('前往检查 QQ 音乐登录', 'Check QQ Music Login') }}
-            </RouterLink>
+            <button type="button" class="btn-primary text-xs" @click="openPersonalLogin('qqmusic')">
+              {{ bi('重新登录我的 QQ 音乐账号', 'Sign In to My QQ Music') }}
+            </button>
           </div>
         </div>
 
@@ -865,13 +955,13 @@ onUnmounted(() => {
           <div class="w-16 h-16 bg-emerald-50 rounded-2xl flex items-center justify-center mb-5 text-emerald-600 border border-emerald-200">
             <Music :size="30" />
           </div>
-          <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('尚未登录 QQ 音乐账号', 'QQ Music Account Not Connected') }}</div>
+          <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('尚未登录你的个人 QQ 音乐账号', 'Personal QQ Music Account Not Connected') }}</div>
           <div class="text-sm text-gray-500 mb-4 max-w-md">
-            {{ bi('在设置页扫码或填入 QQ 音乐 Cookie 后，即可在这里查看你的「我喜欢」红心歌曲以及自建/收藏歌单。', 'Sign in with QR code or Cookie in Settings to browse your QQ Music liked songs and playlists here.') }}
+            {{ bi('每位用户可在当前浏览器独立扫码或粘贴自己的 QQ 音乐 Cookie，查看你自己的「我喜欢」与歌单（与服务器共用播歌 VIP 账号完全分开）。', 'Sign in with your own QQ Music account in this browser to browse your personal liked songs and playlists—completely separate from the shared server playback account.') }}
           </div>
-          <RouterLink to="/settings?group=authorization" class="btn-primary text-sm">
-            {{ bi('前往登录 QQ 音乐', 'Sign In to QQ Music') }}
-          </RouterLink>
+          <button type="button" class="btn-primary text-sm" @click="openPersonalLogin('qqmusic')">
+            {{ bi('登录我的 QQ 音乐账号', 'Sign In to My QQ Music') }}
+          </button>
         </div>
 
         <!-- QQ Liked Songs -->
@@ -1306,13 +1396,13 @@ onUnmounted(() => {
             <div class="w-16 h-16 bg-pink-50 rounded-2xl flex items-center justify-center mb-5 text-pink-600 border border-pink-200">
               <FolderHeart :size="30" />
             </div>
-            <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('未登录 B 站账号', 'Bilibili Account Not Connected') }}</div>
+            <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('尚未登录你的个人 B 站账号', 'Personal Bilibili Account Not Connected') }}</div>
             <div class="text-sm text-gray-500 mb-4 max-w-md">
-              {{ bi('前往设置页扫码登录 B 站即可自动读取你的收藏夹与合集；也可以直接在上方输入任意公开 B 站 UID 或粘贴收藏夹/合集链接。', 'Sign in to Bilibili in Settings to load your folders and series automatically, or enter any public Bilibili UID / URL above.') }}
+              {{ bi('每位用户可在当前浏览器独立扫码登录自己的 B 站账号（含私密收藏夹，不影响服务器共用账号）；也可直接在上方输入任意公开 B 站 UID 或粘贴链接。', 'Sign in with your own Bilibili account in this browser to browse your personal folders & series (including private ones), or enter any public UID / URL above.') }}
             </div>
-            <RouterLink to="/settings?group=authorization" class="btn-primary text-sm">
-              {{ bi('前往登录 B 站', 'Sign In to Bilibili') }}
-            </RouterLink>
+            <button type="button" class="btn-primary text-sm" @click="openPersonalLogin('bilibili')">
+              {{ bi('登录我的 B 站账号', 'Sign In to My Bilibili') }}
+            </button>
           </div>
 
           <div v-else-if="filteredBiliCollections.length === 0" class="empty-state">
@@ -1415,4 +1505,11 @@ onUnmounted(() => {
   </div>
   <FloatingErrorToast :message="actionError" />
   <FloatingToast :message="actionNotice" type="success" @close="actionNotice = ''" />
+  <PersonalAccountModal
+    :open="personalLoginOpen"
+    :initial-platform="personalLoginPlatform"
+    :enabled-sources="enabledSources"
+    @close="personalLoginOpen = false"
+    @updated="onPersonalAccountUpdated"
+  />
 </template>

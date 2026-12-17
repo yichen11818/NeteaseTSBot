@@ -1444,6 +1444,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                     TEAMSPEAK_CONNECTED.store(true, Ordering::SeqCst);
                     ctx.out_buf.clear();
                     while ctx.audio_rx.try_recv().is_ok() {}
+                    info!("ts3 connected");
                     emit_log(ctx.events_tx, 2, "ts3 connected");
                 }
 
@@ -1630,11 +1631,13 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
             }
 
             Some(Some(Err(e))) => {
+                warn!("ts3 error: {e}");
                 emit_log(ctx.events_tx, 4, format!("ts3 error: {e}"));
                 conn_err = Some(format!("ts3 event error: {e}"));
                 break;
             }
             Some(None) => {
+                warn!("ts3 disconnected");
                 emit_log(ctx.events_tx, 4, "ts3 disconnected");
                 conn_err = Some("ts3 disconnected".to_string());
                 break;
@@ -1846,15 +1849,18 @@ async fn ts3_actor(
         let conn_err: Option<String> = 'inner: loop {
             tokio::select! {
                 _ = shutdown_token.cancelled() => {
-                    if let Err(e) = con.disconnect(DisconnectOptions::new()) {
-                        emit_log(&events_tx, 3, format!("ts3 disconnect failed: {e}"));
+                    if logged_connected {
+                        if let Err(e) = con.disconnect(DisconnectOptions::new()) {
+                            emit_log(&events_tx, 3, format!("ts3 disconnect failed: {e}"));
+                        } else {
+                            let drain = async {
+                                con.events()
+                                    .for_each(|_| futures::future::ready(()))
+                                    .await;
+                            };
+                            let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
+                        }
                     }
-                    let drain = async {
-                        con.events()
-                            .for_each(|_| futures::future::ready(()))
-                            .await;
-                    };
-                    let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
                     break 'inner None;
                 }
 
@@ -2069,14 +2075,16 @@ async fn ts3_actor(
         }
 
         TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
-        if let Err(e) = con.disconnect(DisconnectOptions::new()) {
-            emit_log(&events_tx, 3, format!("ts3 disconnect failed: {e}"));
+        if logged_connected {
+            if let Err(e) = con.disconnect(DisconnectOptions::new()) {
+                emit_log(&events_tx, 3, format!("ts3 disconnect failed: {e}"));
+            } else {
+                let drain = async {
+                    con.events().for_each(|_| futures::future::ready(())).await;
+                };
+                let _ = tokio::time::timeout(Duration::from_millis(500), drain).await;
+            }
         }
-
-        let drain = async {
-            con.events().for_each(|_| futures::future::ready(())).await;
-        };
-        let _ = tokio::time::timeout(Duration::from_millis(500), drain).await;
 
         if let Ok(mut d) = ducking.lock() {
             d.reset();
@@ -2091,8 +2099,10 @@ async fn ts3_actor(
             if msg.contains("ClientTooManyClonesConnected") {
                 wait = std::cmp::max(wait, Duration::from_secs(30));
             }
+            warn!("ts3 connection lost: {msg}; retry in {:?}", wait);
             emit_log(&events_tx, 3, format!("ts3 connection lost: {msg}; retry in {:?}", wait));
         } else {
+            warn!("ts3 disconnected; retry in {:?}", wait);
             emit_log(&events_tx, 3, format!("ts3 disconnected; retry in {:?}", wait));
         }
 
@@ -2492,6 +2502,13 @@ async fn playback_loop(
         });
 
         if !send_packet_cancellable(&ts3_audio_tx, packet, &cancel).await {
+            if !cancel.is_cancelled() && ts3_audio_tx.is_closed() {
+                if let Some(mut c) = child.child.take() {
+                    let _ = c.start_kill();
+                    let _ = c.wait().await;
+                }
+                return Err(anyhow!("ts3 audio channel closed"));
+            }
             break 'main;
         }
 

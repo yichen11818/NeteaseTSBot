@@ -568,6 +568,7 @@ _paused_at: float | None = None
 _auto_paused_by_voice: bool = False
 _paused_total_s: float = 0.0
 _last_taken_elapsed_s: float | None = None
+_last_taken_duration_ms: int = 0
 _current_duration_ms: int = 0
 _current_artist: str | None = None
 _current_album: str | None = None
@@ -1228,7 +1229,7 @@ async def _ts_desc_worker() -> None:
 async def _take_now_playing_if_match(*, source_url: str) -> int | None:
     """If current playing source_url matches, clear it and return queue item id."""
     global _current_queue_item_id, _current_track_id, _current_source_url, _play_started_at, _paused_at, _auto_paused_by_voice, _paused_total_s, _current_duration_ms
-    global _current_artist, _current_album, _current_artwork_url, _last_taken_elapsed_s
+    global _current_artist, _current_album, _current_artwork_url, _last_taken_elapsed_s, _last_taken_duration_ms
     src = (source_url or "").strip()
     async with _playback_lock:
         if _paused_at is not None and not _auto_paused_by_voice:
@@ -1250,6 +1251,7 @@ async def _take_now_playing_if_match(*, source_url: str) -> int | None:
             if _current_duration_ms > 0:
                 elapsed_s = min(elapsed_s, _current_duration_ms / 1000.0)
         _last_taken_elapsed_s = elapsed_s
+        _last_taken_duration_ms = int(_current_duration_ms or 0)
         item_id = _current_queue_item_id
         _current_queue_item_id = None
         _current_track_id = ""
@@ -1434,6 +1436,8 @@ async def _hydrate_bilibili_track_metadata(
 
 
 async def _play_queue_item_internal(item_id: int, *, requested_by: str) -> bool:
+    if requested_by != "auto":
+        _rapid_finish_timestamps.clear()
     session = new_session()
     play_request_generation: int | None = None
     try:
@@ -3980,6 +3984,8 @@ async def voice_pause() -> dict:
 
 @app.post("/voice/stop")
 async def voice_stop() -> dict:
+    _rapid_finish_timestamps.clear()
+    radio_controller.reset_failures()
     retry_task = _auto_play_retry_task
     generation = await _invalidate_play_requests()
     if retry_task is not None and retry_task is not asyncio.current_task():
@@ -6773,6 +6779,29 @@ async def _handle_chat_command(
         await reply(f"error: {e}")
 
 
+_rapid_finish_timestamps: deque[float] = deque(maxlen=5)
+_RAPID_FINISH_WINDOW_S = 15.0
+_RAPID_FINISH_THRESHOLD_S = 2.0
+_RAPID_FINISH_LIMIT = 3
+
+
+def _record_rapid_finish_if_needed(elapsed_s: float | None, *, duration_ms: int = 0) -> bool:
+    """Return True when repeated sub-2s track finishes should trip the autoplay circuit breaker."""
+    now = time.monotonic()
+    while _rapid_finish_timestamps and (now - _rapid_finish_timestamps[0]) > _RAPID_FINISH_WINDOW_S:
+        _rapid_finish_timestamps.popleft()
+    if (
+        elapsed_s is not None
+        and elapsed_s < _RAPID_FINISH_THRESHOLD_S
+        and (duration_ms >= 10_000 or settings.radio_enabled)
+    ):
+        _rapid_finish_timestamps.append(now)
+        return len(_rapid_finish_timestamps) >= _RAPID_FINISH_LIMIT
+    if elapsed_s is None or elapsed_s >= 5.0:
+        _rapid_finish_timestamps.clear()
+    return False
+
+
 async def _trigger_radio_autoplay(*, force: bool = False) -> dict[str, Any] | None:
     if not force and not settings.radio_enabled:
         return None
@@ -6782,8 +6811,19 @@ async def _trigger_radio_autoplay(*, force: bool = False) -> dict[str, Any] | No
         if force:
             raise HTTPException(status_code=400, detail=msg)
         return None
-    if not force and radio_controller.consecutive_failures >= 3:
+    if not force and not radio_controller.can_auto_trigger():
         return None
+    if not force:
+        try:
+            st = await voice.get_status()
+        except Exception:
+            radio_controller.mark_failure("语音服务暂不可用，暂停电台自动续播")
+            return None
+        if getattr(st, "teamspeak_connected", None) is False:
+            msg = "语音机器人未连接到服务器，暂停电台自动续播"
+            radio_controller.mark_failure(msg)
+            logger.warning("%s", msg)
+            return None
 
     async with _radio_autoplay_lock:
         async with _playback_lock:
@@ -6903,12 +6943,14 @@ async def _trigger_radio_autoplay(*, force: bool = False) -> dict[str, Any] | No
 
 
 async def _handle_playback_finished(source_url: str) -> None:
-    global _last_taken_elapsed_s
+    global _last_taken_elapsed_s, _last_taken_duration_ms
     item_id = await _take_now_playing_if_match(source_url=source_url)
     if item_id is None:
         return
     elapsed_s = _last_taken_elapsed_s
+    duration_ms = _last_taken_duration_ms
     _last_taken_elapsed_s = None
+    _last_taken_duration_ms = 0
     _fire_jellyfin_report(jellyfin.report_track_stop(position_s=elapsed_s))
     async with _playback_lock:
         has_pending_request = _pending_play_request_generation is not None
@@ -6925,6 +6967,20 @@ async def _handle_playback_finished(source_url: str) -> None:
         _schedule_restore_static_avatar()
         _cleanup_unreferenced_uploads()
         _broadcast_sse("status", {"reason": "sleep_timer_after_track"})
+        return
+    if _record_rapid_finish_if_needed(elapsed_s, duration_ms=duration_ms):
+        logger.warning(
+            "检测到 %.0f 秒内连续 %d 次极短播放结束（<%.1fs），已暂停自动续播与电台以防止循环闪烁",
+            _RAPID_FINISH_WINDOW_S,
+            _RAPID_FINISH_LIMIT,
+            _RAPID_FINISH_THRESHOLD_S,
+        )
+        radio_controller.mark_failure("检测到连续异常秒退（可能未连接语音服务器），已暂停电台自动续播")
+        if _should_remove_played_item():
+            await _delete_queue_item(item_id)
+        _schedule_restore_static_avatar()
+        _broadcast_sse("status", {"reason": "rapid_finish_guard"})
+        _cleanup_unreferenced_uploads()
         return
     await _continue_auto_play(item_id, repeat_finished=True)
     async with _playback_lock:
@@ -8090,10 +8146,24 @@ def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest):
     raise HTTPException(status_code=400, detail="无法识别收藏夹或合集链接")
 
 
+def _get_user_bilibili_cookie_from_header(request: Request) -> str:
+    raw = (request.headers.get("X-Bilibili-Cookie") or "").strip()
+    if raw.lower().startswith("cookie:"):
+        raw = raw.split(":", 1)[1].strip()
+    return raw.replace("\r", "").replace("\n", "")
+
+
+def _get_user_qqmusic_cookie_from_header(request: Request) -> str:
+    raw = (request.headers.get("X-QQMusic-Cookie") or "").strip()
+    if raw.lower().startswith("cookie:"):
+        raw = raw.split(":", 1)[1].strip()
+    return raw.replace("\r", "").replace("\n", "")
+
+
 async def _resolve_and_fetch_bilibili_collection(
-    req: AddBilibiliCollectionRequest, *, limit: int
+    req: AddBilibiliCollectionRequest, *, limit: int, cookie_override: str = ""
 ):
-    cookie = _get_admin_bilibili_cookie_or_none()
+    cookie = cookie_override.strip() or _get_admin_bilibili_cookie_or_none()
 
     def work():
         resolved = _resolve_bilibili_collection_ref(req)
@@ -8152,9 +8222,10 @@ def _serialize_user_bilibili_collection(item: UserBilibiliCollection) -> dict[st
 
 
 @app.get("/bilibili/user/collections")
-async def bilibili_user_collections(mid: int | None = None) -> dict:
+async def bilibili_user_collections(request: Request, mid: int | None = None) -> dict:
+    """读取用户个人 B 站收藏夹与合集（仅使用请求头 X-Bilibili-Cookie 或显式 UID，不读取后台共用 Cookie）"""
     _require_source_enabled(settings.bilibili_enabled, "B站")
-    cookie = _get_admin_bilibili_cookie_or_none()
+    cookie = _get_user_bilibili_cookie_from_header(request) or None
 
     def work() -> dict[str, Any]:
         target_mid = mid if (mid is not None and mid > 0) else None
@@ -8217,6 +8288,78 @@ async def bilibili_user_collections(mid: int | None = None) -> dict:
     return await asyncio.to_thread(work)
 
 
+@app.post("/bilibili/user/qr/start")
+async def bilibili_user_qr_start() -> dict:
+    """启动用户个人 B 站扫码登录（仅返回 Cookie 给当前浏览器，不写入后台共用账号）"""
+    _require_source_enabled(settings.bilibili_enabled, "B站")
+    try:
+        return await start_bilibili_qr_login_session()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/bilibili/user/qr/check")
+async def bilibili_user_qr_check(session_id: str) -> dict:
+    """轮询用户个人 B 站扫码登录状态；成功后直接返回个人 Cookie 给当前浏览器"""
+    _require_source_enabled(settings.bilibili_enabled, "B站")
+    try:
+        result = await poll_bilibili_qr_login_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if result.get("status") == "authorized":
+        cookie = str(result.get("cookie") or "").strip()
+        if cookie:
+            try:
+                nav = await asyncio.to_thread(_fetch_bilibili_nav_sync, cookie)
+            except Exception as exc:
+                logger.warning("failed to fetch bilibili account after user qr auth: %s", exc)
+                nav = {}
+            return {
+                "status": "authorized",
+                "code": result.get("code"),
+                "message": result.get("message") or "登录成功",
+                "cookie": cookie,
+                "mid": nav.get("mid"),
+                "uname": nav.get("uname") or "",
+            }
+        return {
+            "status": "authorized",
+            "code": result.get("code"),
+            "message": "扫码已确认，但未拿到完整登录 Cookie，请重试一次",
+            "cookie": "",
+        }
+
+    return {
+        "status": result.get("status"),
+        "code": result.get("code"),
+        "message": result.get("message"),
+    }
+
+
+@app.post("/bilibili/user/cookie/validate")
+async def bilibili_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
+    """校验用户个人 B 站 Cookie（仅校验并返回账号信息，不落服务器库）"""
+    _require_source_enabled(settings.bilibili_enabled, "B站")
+    cookie = (req.cookie or "").strip()
+    if cookie.lower().startswith("cookie:"):
+        cookie = cookie.split(":", 1)[1].strip()
+    cookie = cookie.replace("\r", "").replace("\n", "")
+    if not cookie:
+        raise HTTPException(status_code=400, detail="Cookie 不能为空")
+    nav = await asyncio.to_thread(_fetch_bilibili_nav_sync, cookie)
+    if not bool(nav.get("isLogin")):
+        raise HTTPException(status_code=400, detail="B 站 Cookie 未登录或已失效，请检查 SESSDATA")
+    return {
+        "ok": True,
+        "cookie": cookie,
+        "mid": nav.get("mid"),
+        "uname": nav.get("uname") or "",
+    }
+
+
 @app.get("/bilibili/video/pages")
 async def bilibili_video_pages(video_id: str) -> dict:
     _require_source_enabled(settings.bilibili_enabled, "B站")
@@ -8241,6 +8384,7 @@ async def bilibili_video_pages(video_id: str) -> dict:
 
 @app.get("/bilibili/collections/resolve")
 async def bilibili_collection_resolve(
+    request: Request,
     url: str = "",
     kind: str = "",
     collection_id: int | None = None,
@@ -8256,7 +8400,8 @@ async def bilibili_collection_resolve(
         mid=mid,
         limit=limit,
     )
-    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    user_cookie = _get_user_bilibili_cookie_from_header(request)
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit, cookie_override=user_cookie)
     return _bilibili_collection_payload(preview)
 
 
@@ -8294,10 +8439,11 @@ def _insert_bilibili_collection_rows(preview) -> tuple[list[int], int]:
 
 
 @app.post("/queue/bilibili/collection")
-async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
+async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest, request: Request) -> dict:
     _require_source_enabled(settings.bilibili_enabled, "B站")
     limit = max(1, min(int(req.limit or 100), 200))
-    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    user_cookie = _get_user_bilibili_cookie_from_header(request)
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit, cookie_override=user_cookie)
     if not preview.items:
         raise HTTPException(status_code=404, detail="收藏夹或合集没有可播放视频")
 
@@ -10366,12 +10512,135 @@ def _normalize_qqmusic_detail_payload(detail: dict[str, Any], playlist_id: str) 
     }
 
 
+_USER_QQ_QR_TTL_S = 300.0
+_USER_QQ_QR_MAX_SESSIONS = 32
+_user_qq_qr_sessions: dict[str, tuple[float, QQMusicClient, str, str]] = {}
+
+
+def _prune_user_qq_qr_sessions(now: float | None = None) -> None:
+    ts = time.time() if now is None else now
+    expired = [sid for sid, (created_at, _, _, _) in _user_qq_qr_sessions.items() if (ts - created_at) > _USER_QQ_QR_TTL_S]
+    for sid in expired:
+        _user_qq_qr_sessions.pop(sid, None)
+    while len(_user_qq_qr_sessions) >= _USER_QQ_QR_MAX_SESSIONS:
+        oldest = min(_user_qq_qr_sessions.items(), key=lambda item: item[1][0])[0]
+        _user_qq_qr_sessions.pop(oldest, None)
+
+
+def _new_user_qqmusic_client(cookie: str) -> QQMusicClient:
+    client = QQMusicClient()
+    if cookie:
+        client.set_cookie(cookie)
+    return client
+
+
+@app.post("/qqmusic/user/qr/start")
+async def qqmusic_user_qr_start() -> dict:
+    """启动用户个人 QQ 音乐扫码登录（完全独立，不触碰服务器共享播歌账号）"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _prune_user_qq_qr_sessions()
+    client = QQMusicClient()
+    try:
+        res = await client.get_qr_key()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"获取 QQ 音乐登录二维码失败: {exc}") from exc
+    session_id = uuid.uuid4().hex
+    qr_key = str(res.get("qr_key") or "")
+    ptqrtoken = str(res.get("ptqrtoken") or "")
+    _user_qq_qr_sessions[session_id] = (time.time(), client, qr_key, ptqrtoken)
+    return {
+        "session_id": session_id,
+        "qr_image_base64": res.get("qr_image_base64") or "",
+        "qr_key": qr_key,
+        "ptqrtoken": ptqrtoken,
+    }
+
+
+@app.get("/qqmusic/user/qr/check")
+async def qqmusic_user_qr_check(session_id: str) -> dict:
+    """轮询用户个人 QQ 音乐扫码登录状态；成功后直接将个人 Cookie 返回当前浏览器"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _prune_user_qq_qr_sessions()
+    entry = _user_qq_qr_sessions.get(session_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="二维码会话不存在或已过期，请重新获取")
+    _, client, qr_key, ptqrtoken = entry
+    res = await client.check_qr_status(qr_key, ptqrtoken)
+    st = str(res.get("status") or "")
+    if st == "expired":
+        _user_qq_qr_sessions.pop(session_id, None)
+        return {"status": "expired", "message": res.get("message") or "二维码已失效"}
+    if st == "success":
+        auth_url = str(res.get("auth_url") or "").strip()
+        if not auth_url:
+            _user_qq_qr_sessions.pop(session_id, None)
+            return {"status": "error", "message": "未获取到授权链接，请重新扫码"}
+        try:
+            await client.confirm_qr_login(auth_url)
+        except Exception as exc:
+            _user_qq_qr_sessions.pop(session_id, None)
+            raise HTTPException(status_code=502, detail=f"完成 QQ 音乐登录失败: {exc}") from exc
+        _user_qq_qr_sessions.pop(session_id, None)
+        cookie = client.get_cookie()
+        uin = client.get_uin()
+        if not cookie or not uin:
+            return {"status": "error", "message": "扫码已确认，但未拿到有效 QQ 音乐登录态，请重试"}
+        return {
+            "status": "authorized",
+            "message": "登录成功",
+            "cookie": cookie,
+            "uin": uin,
+        }
+    return {"status": st or "waiting", "message": res.get("message") or ""}
+
+
+@app.post("/qqmusic/user/cookie/validate")
+async def qqmusic_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
+    """校验用户个人 QQ 音乐 Cookie（完全独立，不写入服务器配置）"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    cookie = (req.cookie or "").strip()
+    if cookie.lower().startswith("cookie:"):
+        cookie = cookie.split(":", 1)[1].strip()
+    cookie = cookie.replace("\r", "").replace("\n", "")
+    if not cookie:
+        raise HTTPException(status_code=400, detail="Cookie 不能为空")
+    client = _new_user_qqmusic_client(cookie)
+    uin = client.get_uin()
+    if not uin:
+        raise HTTPException(status_code=400, detail="QQ 音乐 Cookie 中缺少 uin / p_uin / wxuin 字段")
+    try:
+        created_raw = await client.get_user_playlists()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"校验 QQ 音乐 Cookie 失败: {exc}") from exc
+    if not isinstance(created_raw, dict) or created_raw.get("code") not in (0, "0"):
+        raise HTTPException(status_code=400, detail="QQ 音乐 Cookie 无效或已过期")
+    data = created_raw.get("data") if isinstance(created_raw.get("data"), dict) else {}
+    return {
+        "ok": True,
+        "cookie": cookie,
+        "uin": uin,
+        "nickname": str(data.get("hostname") or "").strip(),
+    }
+
+
 @app.get("/qqmusic/likes")
 async def qqmusic_likes(request: Request) -> dict:
-    """获取 QQ 音乐当前登录账号的「我喜欢」歌曲列表以及自建/收藏歌单"""
+    """获取用户个人 QQ 音乐「我喜欢」与自建/收藏歌单（严格使用 X-QQMusic-Cookie，不读取后台共享账号）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
-    cookie = _hydrate_qqmusic_cookie(request)
-    if not cookie or not qqmusic.get_uin():
+    user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    if not user_cookie:
+        return {
+            "logged_in": False,
+            "uin": "",
+            "nickname": "",
+            "liked_playlist_id": "",
+            "total": 0,
+            "songs": [],
+            "playlists": [],
+        }
+
+    user_client = _new_user_qqmusic_client(user_cookie)
+    if not user_client.get_uin():
         return {
             "logged_in": False,
             "uin": "",
@@ -10383,7 +10652,7 @@ async def qqmusic_likes(request: Request) -> dict:
         }
 
     try:
-        created_raw = await qqmusic.get_user_playlists()
+        created_raw = await user_client.get_user_playlists()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"获取 QQ 音乐歌单失败: {exc}") from exc
 
@@ -10410,7 +10679,7 @@ async def qqmusic_likes(request: Request) -> dict:
 
     # Collected playlists are best-effort so created playlists + liked songs still succeed if unavailable.
     try:
-        collected_raw = await qqmusic.get_user_collected_playlists(sin=0, ein=100)
+        collected_raw = await user_client.get_user_collected_playlists(sin=0, ein=100)
         collected_data = collected_raw.get("data") if isinstance(collected_raw, dict) else {}
         cdlist = collected_data.get("cdlist") if isinstance(collected_data, dict) else []
         if isinstance(cdlist, list):
@@ -10429,7 +10698,7 @@ async def qqmusic_likes(request: Request) -> dict:
 
     if liked_playlist_id:
         try:
-            detail_raw = await qqmusic.get_song_list(liked_playlist_id)
+            detail_raw = await user_client.get_song_list(liked_playlist_id)
             normalized_detail = _normalize_qqmusic_detail_payload(detail_raw, liked_playlist_id)
             pl = normalized_detail["playlist"]
             songs = pl["tracks"]
@@ -10443,7 +10712,7 @@ async def qqmusic_likes(request: Request) -> dict:
 
     return {
         "logged_in": True,
-        "uin": qqmusic.get_uin(),
+        "uin": user_client.get_uin(),
         "nickname": hostname,
         "liked_playlist_id": liked_playlist_id,
         "total": total,
@@ -10454,23 +10723,32 @@ async def qqmusic_likes(request: Request) -> dict:
 
 @app.get("/qqmusic/playlist/{playlist_id}/detail")
 async def qqmusic_playlist_detail_normalized(playlist_id: str, request: Request) -> dict:
-    """获取标准化后的 QQ 音乐歌单详情（对齐网易云歌单详情结构）"""
+    """获取标准化后的 QQ 音乐歌单详情（优先使用用户个人 X-QQMusic-Cookie，不修改共享实例）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
-    _hydrate_qqmusic_cookie(request)
+    user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    client = _new_user_qqmusic_client(user_cookie) if user_cookie else qqmusic
+    if not user_cookie:
+        _hydrate_qqmusic_cookie(None)
     try:
-        detail = await qqmusic.get_song_list(playlist_id)
+        detail = await client.get_song_list(playlist_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="QQ 音乐歌单获取失败，请稍后重试") from exc
     return _normalize_qqmusic_detail_payload(detail, playlist_id)
 
 
 @app.post("/queue/qqmusic/playlist")
-async def add_queue_qqmusic_playlist(req: AddQQMusicPlaylistRequest) -> dict:
+async def add_queue_qqmusic_playlist(req: AddQQMusicPlaylistRequest, request: Request) -> dict:
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
     pid = str(req.playlist_id or "").strip()
     if not pid:
         raise HTTPException(status_code=400, detail="playlist_id is required")
-    result = await _enqueue_qq_playlist_by_id(pid, requested_by="web", play_first=bool(req.play_first))
+    user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    result = await _enqueue_qq_playlist_by_id(
+        pid,
+        requested_by="web",
+        play_first=bool(req.play_first),
+        cookie_override=user_cookie,
+    )
     return {"ok": True, **result}
 
 
@@ -10531,15 +10809,25 @@ async def _auto_start_if_idle(*, requested_by: str = "web") -> bool:
     return False
 
 
-async def _enqueue_qq_playlist_by_id(playlist_id: str, *, requested_by: str = "web", play_first: bool = False) -> dict[str, Any]:
-    session = new_session()
+async def _enqueue_qq_playlist_by_id(
+    playlist_id: str,
+    *,
+    requested_by: str = "web",
+    play_first: bool = False,
+    cookie_override: str = "",
+) -> dict[str, Any]:
+    if cookie_override.strip():
+        fetch_client = _new_user_qqmusic_client(cookie_override.strip())
+    else:
+        session = new_session()
+        try:
+            cookie = _get_admin_qqmusic_cookie(session)
+            qqmusic.set_cookie(cookie)
+        finally:
+            session.close()
+        fetch_client = qqmusic
     try:
-        cookie = _get_admin_qqmusic_cookie(session)
-        qqmusic.set_cookie(cookie)
-    finally:
-        session.close()
-    try:
-        detail = await qqmusic.get_song_list(playlist_id)
+        detail = await fetch_client.get_song_list(playlist_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="QQ 音乐歌单获取失败，请稍后重试") from exc
     if not isinstance(detail, dict) or detail.get("code") not in (0, "0"):

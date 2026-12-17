@@ -1411,6 +1411,28 @@ function toPlaylistPayload(pl: SnapshotPlaylist) {
   }
 }
 
+const demoUserQrPolls = new Map<string, number>()
+
+const DEMO_QR_SVG_DATA_URL =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">' +
+      '<rect width="120" height="120" fill="#ffffff"/>' +
+      '<rect x="10" y="10" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="20" y="20" width="12" height="12" fill="#111827"/>' +
+      '<rect x="78" y="10" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="88" y="20" width="12" height="12" fill="#111827"/>' +
+      '<rect x="10" y="78" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="20" y="88" width="12" height="12" fill="#111827"/>' +
+      '<rect x="52" y="18" width="14" height="14" fill="#2563eb"/>' +
+      '<rect x="52" y="52" width="16" height="16" fill="#111827"/>' +
+      '<rect x="76" y="54" width="12" height="12" fill="#2563eb"/>' +
+      '<rect x="92" y="74" width="16" height="16" fill="#111827"/>' +
+      '<rect x="56" y="82" width="14" height="14" fill="#111827"/>' +
+      '<rect x="74" y="92" width="12" height="12" fill="#2563eb"/>' +
+    '</svg>',
+  )
+
 export function demoRequest(path: string, init: RequestInit = {}): unknown {
   const url = new URL(path, 'https://demo.invalid')
   const route = url.pathname
@@ -1902,6 +1924,80 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       requires_login: false,
       songs: data.songs.slice(offset, offset + 5).map(toNeteaseSong),
     }
+  } else if (route === '/netease/qr/key' && method === 'GET') {
+    const unikey = `demo-ne-${Date.now()}`
+    demoUserQrPolls.set(unikey, 0)
+    result = { code: 200, data: { unikey } }
+  } else if (route === '/netease/qr/create' && method === 'GET') {
+    result = { code: 200, data: { qrurl: 'https://music.163.com/', qrimg: DEMO_QR_SVG_DATA_URL } }
+  } else if (route === '/netease/qr/check' && method === 'GET') {
+    const key = url.searchParams.get('key') || ''
+    const polls = (demoUserQrPolls.get(key) ?? 0) + 1
+    demoUserQrPolls.set(key, polls)
+    if (polls < 2) {
+      result = { code: 802, message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(key)
+      result = { code: 803, message: '授权登录成功（演示）', cookie: 'MUSIC_U=demo_personal_netease_session' }
+    }
+  } else if (route === '/qqmusic/user/qr/start' && method === 'POST') {
+    const sessionId = `demo-qq-${Date.now()}`
+    demoUserQrPolls.set(sessionId, 0)
+    result = {
+      ok: true,
+      session_id: sessionId,
+      qr_image_base64: DEMO_QR_SVG_DATA_URL,
+      expires_in: 180,
+    }
+  } else if (route === '/qqmusic/user/qr/check' && method === 'GET') {
+    const sid = url.searchParams.get('session_id') || ''
+    const polls = (demoUserQrPolls.get(sid) ?? 0) + 1
+    demoUserQrPolls.set(sid, polls)
+    if (polls < 2) {
+      result = { status: 'scanning', message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(sid)
+      result = {
+        status: 'authorized',
+        uin: '10001',
+        cookie: 'uin=o10001; qqmusic_key=demo_personal_qq_key',
+        message: '演示模式登录成功',
+      }
+    }
+  } else if (route === '/qqmusic/user/cookie/validate' && method === 'POST') {
+    const raw = String(body.cookie || '').trim()
+    if (!raw) throw new Error('Cookie 不能为空')
+    result = { ok: true, uin: '10001', nickname: 'TSBot 演示账号', cookie: raw }
+  } else if (route === '/bilibili/user/qr/start' && method === 'POST') {
+    const sessionId = `demo-bili-${Date.now()}`
+    demoUserQrPolls.set(sessionId, 0)
+    result = {
+      ok: true,
+      session_id: sessionId,
+      qr_url: 'https://www.bilibili.com/',
+      qr_image_base64: DEMO_QR_SVG_DATA_URL,
+      expires_in: 180,
+    }
+  } else if (route === '/bilibili/user/qr/check' && method === 'GET') {
+    const sid = url.searchParams.get('session_id') || ''
+    const polls = (demoUserQrPolls.get(sid) ?? 0) + 1
+    demoUserQrPolls.set(sid, polls)
+    if (polls < 2) {
+      result = { status: 'scanned', message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(sid)
+      result = {
+        status: 'authorized',
+        mid: 946974,
+        uname: 'TSBot B站演示号',
+        cookie: 'SESSDATA=demo_personal_bili_sess; DedeUserID=946974',
+        message: '演示模式登录成功',
+      }
+    }
+  } else if (route === '/bilibili/user/cookie/validate' && method === 'POST') {
+    const raw = String(body.cookie || '').trim()
+    if (!raw) throw new Error('Cookie 不能为空')
+    result = { ok: true, mid: 946974, uname: 'TSBot B站演示号', cookie: raw }
   } else if (route === '/netease/likes') {
     result = {
       songs: data.songs.slice(0, 12).map(toNeteaseSong),
