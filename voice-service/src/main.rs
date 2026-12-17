@@ -1796,7 +1796,6 @@ async fn ts3_actor(
             }
         } {
             Ok(c) => {
-                backoff = Duration::from_secs(1);
                 out_buf.clear();
                 while audio_rx.try_recv().is_ok() {}
                 c
@@ -2094,9 +2093,13 @@ async fn ts3_actor(
             break;
         }
 
+        if logged_connected {
+            backoff = Duration::from_secs(1);
+        }
+
         let mut wait = backoff;
         if let Some(msg) = conn_err {
-            if msg.contains("ClientTooManyClonesConnected") {
+            if msg.contains("ClientTooManyClonesConnected") || msg.contains("ConnectFailedBanned") {
                 wait = std::cmp::max(wait, Duration::from_secs(30));
             }
             warn!("ts3 connection lost: {msg}; retry in {:?}", wait);
