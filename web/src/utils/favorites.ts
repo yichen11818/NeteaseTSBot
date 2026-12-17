@@ -741,6 +741,48 @@ export function removeFavoriteSong(songLike: any): void {
   localStorage.setItem(SONGS_KEY, JSON.stringify(list))
 }
 
+export function replaceFavoriteSong(oldSongLike: any, newSongLike: any): FavoriteSong | null {
+  const replacement = normalizeSong(newSongLike)
+  if (!replacement) return null
+
+  const list = getFavoriteSongs()
+  const oldIdx = list.findIndex((song) => isSameFavoriteSong(song, oldSongLike))
+  const existingTargetIdx = list.findIndex((song) => isSameFavoriteSong(song, replacement))
+  const preservedFavAt =
+    (oldIdx >= 0 ? list[oldIdx]._fav_at : undefined)
+    ?? (existingTargetIdx >= 0 ? list[existingTargetIdx]._fav_at : undefined)
+    ?? Date.now()
+
+  const updated: FavoriteSong = {
+    ...replacement,
+    _fav_at: preservedFavAt,
+  }
+
+  const nextList: FavoriteSong[] = []
+  let inserted = false
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]
+    if (i === oldIdx) {
+      if (!inserted) {
+        nextList.push(updated)
+        inserted = true
+      }
+      continue
+    }
+    if (isSameFavoriteSong(item, replacement) || isSameFavoriteSong(item, oldSongLike)) {
+      continue
+    }
+    nextList.push(item)
+  }
+
+  if (!inserted) {
+    nextList.unshift(updated)
+  }
+
+  localStorage.setItem(SONGS_KEY, JSON.stringify(nextList))
+  return updated
+}
+
 export function getFavoritePlaylists(): FavoritePlaylist[] {
   const raw = localStorage.getItem(PLAYLISTS_KEY)
   const arr = safeParseJson<any[]>(raw, [])

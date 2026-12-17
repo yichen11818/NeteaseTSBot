@@ -373,3 +373,133 @@ class NeteaseEnhancedFeaturesTests(unittest.IsolatedAsyncioTestCase):
         specs = mod.build_service_specs({"TSBOT_ENABLE_NCM_API": "true", "TSBOT_NETEASE_RANDOM_CN_IP": "true"})
         ncm = next(s for s in specs if s.name == "ncm-api")
         self.assertEqual("true", ncm.env.get("ENABLE_RANDOM_CN_IP"))
+
+    def test_score_cross_source_match_filters_instrumentals_and_mismatches(self):
+        self.assertGreaterEqual(main._score_cross_source_match("晴天", "周杰伦", "晴天", "周杰伦"), 150)
+        self.assertEqual(-1, main._score_cross_source_match("晴天", "周杰伦", "晴天 (伴奏)", "周杰伦"))
+        self.assertEqual(-1, main._score_cross_source_match("晴天", "周杰伦", "晴天 (纯音乐)", "周杰伦"))
+        self.assertEqual(-1, main._score_cross_source_match("晴天", "周杰伦", "晴天 (Live)", "翻唱歌手"))
+        self.assertEqual(-1, main._score_cross_source_match("爱", "周杰伦", "爱", "路人甲"))
+        studio = main._score_cross_source_match("有理想", "李荣浩", "有理想", "李荣浩")
+        live = main._score_cross_source_match("有理想", "李荣浩", "有理想 (Live)", "李荣浩")
+        self.assertGreater(studio, live)
+
+    async def test_cross_source_unblock_recovers_grey_404_via_qqmusic_and_caches_ref(self):
+        main._netease_unblock_ref_cache.clear()
+        self.responses = [
+            # First call: song_url_v1 (404), song_url_match (empty), song_detail (real NetEase track)
+            (200, {"code": 200, "data": [{"id": 186016, "code": 404, "url": None, "fee": 0}]}),
+            (200, {"code": 200, "data": [{"id": 186016, "code": 404, "url": None}]}),
+            (200, {"code": 200, "songs": [{"id": 186016, "name": "晴天", "ar": [{"name": "周杰伦"}]}]}),
+            # Second call: hits ref cache, skipping search
+            (200, {"code": 200, "data": [{"id": 186016, "code": 404, "url": None, "fee": 0}]}),
+            (200, {"code": 200, "data": [{"id": 186016, "code": 404, "url": None}]}),
+            (200, {"code": 200, "songs": [{"id": 186016, "name": "晴天", "ar": [{"name": "周杰伦"}]}]}),
+        ]
+
+        class FakeQQClient:
+            def __init__(self):
+                self.search_calls = 0
+                self.url_calls = []
+
+            async def search_songs_simple(self, query: str, limit: int = 6):
+                self.search_calls += 1
+                return [
+                    {"mid": "bad_inst", "name": "晴天 (伴奏)", "singer": [{"name": "周杰伦"}]},
+                    {"mid": "0039MnYb0qxYhV", "name": "晴天", "singer": [{"name": "周杰伦"}]},
+                ]
+
+            async def get_music_url_simple(self, mid: str, quality: str = "320"):
+                self.url_calls.append((mid, quality))
+                if mid == "0039MnYb0qxYhV":
+                    return "https://aqqmusic.tc.qq.com/M8000039MnYb0qxYhV.mp3?vkey=fresh"
+                return None
+
+        fake_qq = FakeQQClient()
+        with (
+            patch.multiple(
+                main.settings,
+                netease_unblock_enabled=True,
+                netease_unblock_sources="",
+                qqmusic_enabled=True,
+                kugou_enabled=False,
+            ),
+            patch.object(main, "_get_admin_qqmusic_cookie_or_none", return_value="uin=12345; qqmusic_key=abc"),
+            patch.object(main, "_new_user_qqmusic_client", return_value=fake_qq),
+        ):
+            res1 = await main.song_url("186016", "auto", session=None)
+            res2 = await main.song_url("186016", "auto", session=None)
+
+        self.assertEqual("https://aqqmusic.tc.qq.com/M8000039MnYb0qxYhV.mp3?vkey=fresh", res1["url"])
+        self.assertTrue(res1["unblocked"])
+        self.assertFalse(res1["trial"])
+        self.assertEqual(res1["url"], res2["url"])
+        self.assertEqual(1, fake_qq.search_calls)
+        self.assertEqual(2, len(fake_qq.url_calls))
+        main._netease_unblock_ref_cache.clear()
+
+    async def test_cross_source_unblock_falls_back_to_kugou_when_qq_returns_none(self):
+        main._netease_unblock_ref_cache.clear()
+        self.responses = [
+            (200, {"code": 200, "data": [{"id": 2001, "code": 404, "url": None, "fee": 0}]}),
+            (200, {"code": 200, "data": [{"id": 2001, "code": 404, "url": None}]}),
+            (200, {"code": 200, "songs": [{"id": 2001, "name": "夜曲", "ar": [{"name": "周杰伦"}]}]}),
+        ]
+
+        class EmptyQQClient:
+            async def search_songs_simple(self, query: str, limit: int = 6):
+                return []
+
+            async def get_music_url_simple(self, mid: str, quality: str = "320"):
+                return None
+
+        class FakeKugou:
+            async def search(self, query: str, limit: int = 6):
+                return {"songs": [{"id": "kg_hash_1|1|1", "name": "夜曲", "artist": "周杰伦"}]}
+
+            async def get_song_url(self, song_id: str, quality: str = "320"):
+                return f"https://kugou.example/{song_id}.mp3"
+
+        with (
+            patch.multiple(
+                main.settings,
+                netease_unblock_enabled=True,
+                netease_unblock_sources="",
+                qqmusic_enabled=True,
+                kugou_enabled=True,
+            ),
+            patch.object(main, "_get_admin_qqmusic_cookie_or_none", return_value=""),
+            patch.object(main, "_new_user_qqmusic_client", return_value=EmptyQQClient()),
+            patch.object(main, "kugou", FakeKugou()),
+        ):
+            res = await main.song_url("2001", "auto", session=None)
+
+        self.assertEqual("https://kugou.example/kg_hash_1|1|1.mp3", res["url"])
+        self.assertTrue(res["unblocked"])
+        main._netease_unblock_ref_cache.clear()
+
+    async def test_cross_source_unblock_does_not_mask_nonexistent_legacy_404_id(self):
+        main._netease_unblock_ref_cache.clear()
+        self.responses = [
+            (200, {"code": 200, "data": [{"id": 42, "code": 404, "url": None, "fee": 0}]}),
+            (200, {"code": 200, "data": [{"id": 42, "code": 404, "url": None}]}),
+            (200, {"code": 200, "songs": []}),
+        ]
+
+        class NeverCalledQQ:
+            async def search_songs_simple(self, query: str, limit: int = 6):
+                raise AssertionError("QQ search must not run for nonexistent NetEase ID")
+
+        with (
+            patch.multiple(
+                main.settings,
+                netease_unblock_enabled=True,
+                netease_unblock_sources="",
+                qqmusic_enabled=True,
+                kugou_enabled=False,
+            ),
+            patch.object(main, "_new_user_qqmusic_client", return_value=NeverCalledQQ()),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                await main.song_url("42", "auto", session=None)
+        self.assertEqual(404, ctx.exception.status_code)

@@ -24,6 +24,7 @@ import { buildNeteaseQueuePayload, enqueueNeteaseTracks } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import {
   buildFavoritePlaylistRoute,
+  buildTrackFavoritePayload,
   getFavoritePlaylistKey,
   getFavoritePlaylistKind,
   getFavoritePlaylistSource,
@@ -33,11 +34,18 @@ import {
   parseTrackRef,
   removeFavoritePlaylist,
   removeFavoriteSong,
+  replaceFavoriteSong,
   toggleFavoritePlaylist,
   type FavoritePlaylist,
   type FavoritePlaylistSource,
   type FavoriteSong,
 } from '../utils/favorites'
+import {
+  isDeadTrackIdError,
+  isRecoverablePlaybackError,
+  scoreTrackMatch,
+  shouldPreferQqFirst,
+} from '../utils/favoriteRecovery'
 import { formatSourceBadge, useI18n } from '../i18n'
 import { bilibiliUserHeaders, qqUserHeaders } from '../utils/userAccounts'
 
@@ -54,6 +62,7 @@ const quickAddSource = ref<'auto' | FavoritePlaylistSource>('auto')
 const quickAddInput = ref('')
 const quickAddBusy = ref(false)
 const queueingPlaylistKey = ref('')
+const busySongKey = ref('')
 
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionNotice, showMessage: showActionNotice } = useTransientMessage()
@@ -203,6 +212,252 @@ function getPlaylistBadge(pl: FavoritePlaylist): { label: string; cls: string } 
   return { label: bi('网易云', 'NetEase'), cls: 'bg-red-600/85 text-white' }
 }
 
+type RecoverableCatalogSource = 'netease' | 'qqmusic' | 'kugou'
+
+function extractFailedCatalogId(song: FavoriteSong, source: RecoverableCatalogSource): string {
+  const parsed = parseTrackRef(song.track_id)
+  if (source === 'qqmusic') {
+    return String(song.song_mid || parsed.song_mid || '').trim()
+  }
+  if (source === 'kugou') {
+    return String(song.song_id || parsed.song_id || '').trim()
+  }
+  return String(song.song_id || parsed.song_id || song.id || '').trim()
+}
+
+function getRecoverySourceOrder(song: FavoriteSong, originalSource: RecoverableCatalogSource): RecoverableCatalogSource[] {
+  if (originalSource === 'netease') {
+    return shouldPreferQqFirst(song) ? ['qqmusic', 'netease', 'kugou'] : ['netease', 'qqmusic', 'kugou']
+  }
+  if (originalSource === 'qqmusic') {
+    return ['qqmusic', 'netease', 'kugou']
+  }
+  return ['kugou', 'netease', 'qqmusic']
+}
+
+async function tryRecoverAndEnqueueSong(
+  song: FavoriteSong,
+  originalSource: RecoverableCatalogSource,
+  playNow: boolean,
+  primaryError: unknown,
+): Promise<boolean> {
+  const title = String(song.name || '').trim()
+  if (!title) return false
+
+  const artist = getSongArtists(song)
+  const query = `${title} ${artist}`.trim()
+  const failedOriginalId = extractFailedCatalogId(song, originalSource)
+  const shouldRepair =
+    isDeadTrackIdError(primaryError)
+    || !failedOriginalId
+    || (originalSource === 'netease' && shouldPreferQqFirst(song))
+
+  for (const candSource of getRecoverySourceOrder(song, originalSource)) {
+    if (candSource === 'netease') {
+      let candidates: any[] = []
+      try {
+        const res = await apiGet<any>(`/search?keywords=${encodeURIComponent(query)}&limit=6`)
+        candidates = res?.raw?.result?.songs || []
+      } catch {
+        continue
+      }
+      const ranked = candidates
+        .map((item: any) => {
+          const id = String(item?.id ?? '').trim()
+          const candArtist = (item?.ar || item?.artists || [])
+            .map((a: any) => String(a?.name || '').trim())
+            .filter(Boolean)
+            .join(', ')
+          const score = id && !(originalSource === 'netease' && id === failedOriginalId)
+            ? scoreTrackMatch({ title, artist }, { title: String(item?.name || ''), artist: candArtist })
+            : -1
+          return { item, score }
+        })
+        .filter((entry) => entry.score >= 70)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 2)
+
+      for (const { item } of ranked) {
+        try {
+          await apiPost('/queue/netease', buildNeteaseQueuePayload(item, playNow))
+          const repaired = shouldRepair || originalSource === 'netease'
+          if (repaired) {
+            replaceFavoriteSong(song, item)
+            refresh()
+          }
+          const badge = formatSourceBadge('netease')
+          showActionNotice(
+            repaired
+              ? bi(
+                  `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
+                  `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
+                )
+              : bi(
+                  `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
+                  `Fallback to ${badge} for "${title}"`,
+                ),
+          )
+          return true
+        } catch {
+          // Try next candidate
+        }
+      }
+      continue
+    }
+
+    if (candSource === 'qqmusic') {
+      let candidates: any[] = []
+      try {
+        const res = await apiGet<any>(`/qqmusic/search/songs?keywords=${encodeURIComponent(query)}&limit=6`)
+        candidates = res?.songs || []
+      } catch {
+        continue
+      }
+      const ranked = candidates
+        .map((item: any) => {
+          const mid = String(item?.mid || item?.songmid || item?.song_mid || '').trim()
+          const candArtist = (item?.singer || [])
+            .map((s: any) => String(s?.name || '').trim())
+            .filter(Boolean)
+            .join(', ')
+          const score = mid && !(originalSource === 'qqmusic' && mid === failedOriginalId)
+            ? scoreTrackMatch({ title, artist }, { title: String(item?.name || item?.title || ''), artist: candArtist })
+            : -1
+          return { item, mid, candArtist, score }
+        })
+        .filter((entry) => entry.score >= 70)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 2)
+
+      for (const { item, mid, candArtist } of ranked) {
+        const albumMid = String(item?.album?.mid || item?.albummid || item?.album_mid || '').trim()
+        const albumName = String(item?.album?.name || item?.albumname || '').trim()
+        const rawInterval = Number(item?.interval || 0)
+        const durationMs = rawInterval > 0 ? rawInterval * 1000 : (Number(item?.dt || item?.duration_ms || 0) || song.dt)
+        const coverUrl = albumMid
+          ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`
+          : getSongArtwork(song)
+        try {
+          await apiPost('/queue/qqmusic', {
+            song_mid: mid,
+            title: String(item?.name || item?.title || title),
+            artist: candArtist || artist,
+            album_mid: albumMid,
+            play_now: playNow,
+            ...qqmusicQualityPayload(),
+            duration_ms: durationMs,
+          })
+          const repaired = shouldRepair || originalSource === 'qqmusic'
+          if (repaired) {
+            replaceFavoriteSong(
+              song,
+              buildTrackFavoritePayload({
+                source: 'qqmusic',
+                track_id: `qqmusic:${mid}`,
+                song_mid: mid,
+                title: String(item?.name || item?.title || title),
+                artist: candArtist || artist,
+                album: albumName || getSongAlbum(song),
+                artwork_url: coverUrl,
+                duration_ms: durationMs,
+              }),
+            )
+            refresh()
+          }
+          const badge = formatSourceBadge('qqmusic')
+          showActionNotice(
+            repaired
+              ? bi(
+                  `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
+                  `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
+                )
+              : bi(
+                  `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
+                  `Fallback to ${badge} for "${title}"`,
+                ),
+          )
+          return true
+        } catch {
+          // Try next candidate
+        }
+      }
+      continue
+    }
+
+    if (candSource === 'kugou') {
+      let candidates: any[] = []
+      try {
+        const res = await apiGet<any>(`/kugou/search?keywords=${encodeURIComponent(query)}&limit=6`)
+        candidates = res?.songs || []
+      } catch {
+        continue
+      }
+      const ranked = candidates
+        .map((item: any) => {
+          const kgId = String(item?.id || '').trim()
+          const candArtist = String(item?.artist || '').trim()
+          const score = kgId && !(originalSource === 'kugou' && kgId === failedOriginalId)
+            ? scoreTrackMatch({ title, artist }, { title: String(item?.name || ''), artist: candArtist })
+            : -1
+          return { item, kgId, candArtist, score }
+        })
+        .filter((entry) => entry.score >= 70)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 2)
+
+      for (const { item, kgId, candArtist } of ranked) {
+        const durationMs = Number(item?.duration_ms || 0) || song.dt
+        const coverUrl = String(item?.cover_url || '').trim() || getSongArtwork(song)
+        try {
+          await apiPost('/queue/kugou', {
+            song_id: kgId,
+            title: String(item?.name || title),
+            artist: candArtist || artist,
+            album: String(item?.album || getSongAlbum(song) || ''),
+            duration_ms: durationMs,
+            cover_url: coverUrl,
+            play_now: playNow,
+          })
+          const repaired = shouldRepair || originalSource === 'kugou'
+          if (repaired) {
+            replaceFavoriteSong(
+              song,
+              buildTrackFavoritePayload({
+                source: 'kugou',
+                track_id: `kugou:${kgId}`,
+                song_id: kgId,
+                title: String(item?.name || title),
+                artist: candArtist || artist,
+                album: String(item?.album || getSongAlbum(song) || ''),
+                artwork_url: coverUrl,
+                duration_ms: durationMs,
+              }),
+            )
+            refresh()
+          }
+          const badge = formatSourceBadge('kugou')
+          showActionNotice(
+            repaired
+              ? bi(
+                  `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
+                  `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
+                )
+              : bi(
+                  `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
+                  `Fallback to ${badge} for "${title}"`,
+                ),
+          )
+          return true
+        } catch {
+          // Try next candidate
+        }
+      }
+    }
+  }
+
+  return false
+}
+
 async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
   const source = getSongSource(song)
   const parsed = parseTrackRef(song.track_id)
@@ -226,36 +481,66 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
 
   if (source === 'qqmusic') {
     const songMid = String(song.song_mid || parsed.song_mid || '').trim()
-    if (!songMid) {
-      throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+    try {
+      if (!songMid) {
+        throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+      }
+      await apiPost('/queue/qqmusic', {
+        song_mid: songMid,
+        title: song.name,
+        artist: getSongArtists(song),
+        album_mid: String(song.album_mid || ''),
+        play_now: playNow,
+        ...qqmusicQualityPayload(),
+        duration_ms: song.dt,
+      })
+      return
+    } catch (err) {
+      if ((!songMid || isRecoverablePlaybackError(err)) && await tryRecoverAndEnqueueSong(song, 'qqmusic', playNow, err)) {
+        return
+      }
+      if (isRecoverablePlaybackError(err)) {
+        throw new Error(
+          bi(
+            '原收藏曲目暂不可播（可能是旧版收藏 ID 失效或原音源已下架/无版权），自动跨源匹配未找到可用版本，建议删除后重新搜索收藏',
+            'Saved track is unavailable (stale bookmark ID or removed/no-copyright track) and cross-source recovery found no playable match.',
+          ),
+        )
+      }
+      throw err
     }
-    await apiPost('/queue/qqmusic', {
-      song_mid: songMid,
-      title: song.name,
-      artist: getSongArtists(song),
-      album_mid: String(song.album_mid || ''),
-      play_now: playNow,
-      ...qqmusicQualityPayload(),
-      duration_ms: song.dt,
-    })
-    return
   }
 
   if (source === 'kugou') {
     const songId = String(song.song_id || parsed.song_id || '').trim()
-    if (!songId) {
-      throw new Error(bi('未找到酷狗歌曲 ID', 'Kugou song ID not found'))
+    try {
+      if (!songId) {
+        throw new Error(bi('未找到酷狗歌曲 ID', 'Kugou song ID not found'))
+      }
+      await apiPost('/queue/kugou', {
+        song_id: songId,
+        title: song.name,
+        artist: getSongArtists(song),
+        album: getSongAlbum(song),
+        duration_ms: song.dt,
+        cover_url: getSongArtwork(song),
+        play_now: playNow,
+      })
+      return
+    } catch (err) {
+      if ((!songId || isRecoverablePlaybackError(err)) && await tryRecoverAndEnqueueSong(song, 'kugou', playNow, err)) {
+        return
+      }
+      if (isRecoverablePlaybackError(err)) {
+        throw new Error(
+          bi(
+            '原收藏曲目暂不可播（可能是旧版收藏 ID 失效或原音源已下架/无版权），自动跨源匹配未找到可用版本，建议删除后重新搜索收藏',
+            'Saved track is unavailable (stale bookmark ID or removed/no-copyright track) and cross-source recovery found no playable match.',
+          ),
+        )
+      }
+      throw err
     }
-    await apiPost('/queue/kugou', {
-      song_id: songId,
-      title: song.name,
-      artist: getSongArtists(song),
-      album: getSongAlbum(song),
-      duration_ms: song.dt,
-      cover_url: getSongArtwork(song),
-      play_now: playNow,
-    })
-    return
   }
 
   if (source === 'jellyfin') {
@@ -322,24 +607,49 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
     throw new Error(bi('临时上传曲目不支持从收藏重播', 'Temporary uploads cannot be replayed from bookmarks'))
   }
 
-  await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+  try {
+    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+  } catch (err) {
+    if (isRecoverablePlaybackError(err) && await tryRecoverAndEnqueueSong(song, 'netease', playNow, err)) {
+      return
+    }
+    if (isRecoverablePlaybackError(err)) {
+      throw new Error(
+        bi(
+          '原收藏曲目暂不可播（可能是旧版收藏 ID 失效或原音源已下架/无版权），自动跨源匹配未找到可用版本，建议删除后重新搜索收藏',
+          'Saved track is unavailable (stale bookmark ID or removed/no-copyright track) and cross-source recovery found no playable match.',
+        ),
+      )
+    }
+    throw err
+  }
 }
 
 async function playSong(song: FavoriteSong) {
+  const key = getFavoriteSongKey(song) || String(song.id)
+  if (busySongKey.value === `${key}:play`) return
+  busySongKey.value = `${key}:play`
   try {
     await enqueueFavoriteSong(song, true)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
+  } finally {
+    if (busySongKey.value === `${key}:play`) busySongKey.value = ''
   }
 }
 
 async function addToQueue(song: FavoriteSong) {
+  const key = getFavoriteSongKey(song) || String(song.id)
+  if (busySongKey.value === `${key}:queue`) return
+  busySongKey.value = `${key}:queue`
   try {
     await enqueueFavoriteSong(song, false)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
     showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+  } finally {
+    if (busySongKey.value === `${key}:queue`) busySongKey.value = ''
   }
 }
 
@@ -697,19 +1007,31 @@ onMounted(refresh)
                   <button
                     type="button"
                     class="music-list-action"
+                    :disabled="Boolean(busySongKey)"
                     :title="bi('添加到队列', 'Add to queue')"
                     @click="addToQueue(song)"
                   >
-                    <Plus :size="16" />
+                    <Loader2
+                      v-if="busySongKey === `${getFavoriteSongKey(song) || String(song.id)}:queue`"
+                      :size="16"
+                      class="animate-spin"
+                    />
+                    <Plus v-else :size="16" />
                   </button>
 
                   <button
                     type="button"
                     class="music-list-action"
+                    :disabled="Boolean(busySongKey)"
                     :title="bi('立即播放', 'Play now')"
                     @click="playSong(song)"
                   >
-                    <Play :size="16" />
+                    <Loader2
+                      v-if="busySongKey === `${getFavoriteSongKey(song) || String(song.id)}:play`"
+                      :size="16"
+                      class="animate-spin"
+                    />
+                    <Play v-else :size="16" />
                   </button>
 
                   <button

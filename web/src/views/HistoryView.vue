@@ -95,7 +95,7 @@ async function replayTopTrack(track: HistoryStatsTopTrack, playNow: boolean) {
       const source = String(track.source || parsed.source || '').trim().toLowerCase()
       if (source === 'netease' && parsed.song_id) {
         await apiPost('/queue/netease', {
-          track_id: parsed.song_id,
+          song_id: parsed.song_id,
           title: track.title,
           artist: track.artist,
           cover_url: track.cover_url || '',

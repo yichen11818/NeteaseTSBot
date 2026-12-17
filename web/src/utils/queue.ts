@@ -13,6 +13,8 @@ type AlbumLike = {
 
 export type NeteaseTrackLike = {
   id: number | string
+  song_id?: number | string
+  track_id?: string
   name?: string
   ar?: ArtistLike[]
   artists?: ArtistLike[]
@@ -67,13 +69,24 @@ function getTrackDurationMs(track: NeteaseTrackLike): number | undefined {
   return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined
 }
 
+function resolveNeteaseSongId(track: NeteaseTrackLike): string {
+  const explicitSongId = String(track?.song_id ?? '').trim()
+  if (explicitSongId) return explicitSongId
+  const rawTrackId = String(track?.track_id ?? '').trim()
+  if (rawTrackId.toLowerCase().startsWith('netease:')) {
+    const suffix = rawTrackId.slice('netease:'.length).trim()
+    if (suffix) return suffix
+  }
+  return String(track.id)
+}
+
 export function buildNeteaseQueuePayload(
   track: NeteaseTrackLike,
   playNow: boolean = false,
   level?: NeteaseQualityLevel,
 ) {
   return {
-    song_id: String(track.id),
+    song_id: resolveNeteaseSongId(track),
     title: getTrackTitle(track),
     artist: getTrackArtist(track),
     album: getTrackAlbum(track),

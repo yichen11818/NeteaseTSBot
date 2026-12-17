@@ -10,6 +10,7 @@ import {
   isFavoriteSong,
   parseTrackRef,
   removeFavoritePlaylist,
+  replaceFavoriteSong,
   toggleFavoritePlaylist,
   toggleFavoriteSong,
 } from './favorites'
@@ -355,5 +356,61 @@ describe('favorites multi-source normalization and backward compatibility', () =
     removeFavoritePlaylist(seasonSaved)
     expect(isFavoritePlaylist(seasonSaved)).toBe(false)
     expect(getFavoritePlaylists()).toHaveLength(4)
+  })
+
+  it('repairs stale/corrupted song bookmarks in-place while preserving _fav_at and deduplicating', () => {
+    localStorage.setItem(
+      'tsbot:fav:songs',
+      JSON.stringify([
+        {
+          id: 999999,
+          name: 'Newest Song',
+          ar: [{ name: 'Artist N' }],
+          _fav_at: 1700000003000,
+        },
+        {
+          id: 42,
+          name: '有理想',
+          ar: [{ name: '李荣浩' }],
+          _fav_at: 1700000002000,
+        },
+        {
+          id: 186016,
+          name: '晴天',
+          ar: [{ name: '周杰伦' }],
+          _fav_at: 1700000001000,
+        },
+      ]),
+    )
+
+    const before = getFavoriteSongs()
+    const stale = before.find((s) => s.id === 42)!
+    const repaired = replaceFavoriteSong(stale, {
+      id: 407450218,
+      name: '有理想',
+      ar: [{ name: '李荣浩' }],
+      al: { name: '有理想', picUrl: 'https://p1.music.126.net/cover.jpg' },
+      dt: 234000,
+    })
+
+    expect(repaired).not.toBeNull()
+    expect(repaired!.id).toBe(407450218)
+    expect(repaired!.song_id).toBe('407450218')
+    expect(repaired!._fav_at).toBe(1700000002000)
+
+    const after = getFavoriteSongs()
+    expect(after).toHaveLength(3)
+    expect(after.map((s) => s.id)).toEqual([999999, 407450218, 186016])
+
+    // Replacing an entry with a target that already exists deduplicates cleanly
+    const deduped = replaceFavoriteSong(after[2], {
+      id: 407450218,
+      name: '有理想',
+      ar: [{ name: '李荣浩' }],
+    })
+    expect(deduped).not.toBeNull()
+    const finalSongs = getFavoriteSongs()
+    expect(finalSongs).toHaveLength(2)
+    expect(finalSongs.map((s) => s.id)).toEqual([999999, 407450218])
   })
 })

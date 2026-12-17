@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import unicodedata
 import uuid
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
@@ -236,6 +237,11 @@ _personal_library_cache = BoundedTTLCache(
     max_entries=64,
     max_total_bytes=8 * 1024 * 1024,
     default_ttl_s=120.0,
+)
+_netease_unblock_ref_cache = BoundedTTLCache(
+    max_entries=512,
+    max_total_bytes=256 * 1024,
+    default_ttl_s=1800.0,
 )
 _personal_auth_limiter = SlidingWindowRateLimiter(
     max_requests=15,
@@ -1526,6 +1532,7 @@ async def _play_queue_item_internal(item_id: int, *, requested_by: str) -> bool:
             playback_source_url, _trial, notice, duration_ms, artist, album, artwork_url = await _resolve_netease_playback_payload(
                 song_id=song_id,
                 cookie=cookie,
+                title=str(item.title or ""),
                 artist=artist,
                 album=album,
                 artwork_url=artwork_url,
@@ -4748,10 +4755,309 @@ def _extract_unblock_match_url(payload: object) -> str:
         nested = raw_data.get("proxyUrl") or raw_data.get("url")
         if isinstance(nested, str) and nested.strip().lower().startswith(("http://", "https://")):
             return nested.strip()
+    if isinstance(raw_data, list) and raw_data and isinstance(raw_data[0], dict):
+        nested = raw_data[0].get("proxyUrl") or raw_data[0].get("url")
+        if isinstance(nested, str) and nested.strip().lower().startswith(("http://", "https://")):
+            return nested.strip()
     return ""
 
 
-async def _try_netease_unblock_url(song_id: str, cookie: str) -> str:
+_CROSS_SOURCE_BRACKET_RE = re.compile(r"[\(\[（【《][^()\[\]（）【】《》]*[\)\]）】》]")
+_CROSS_SOURCE_NON_WORD_RE = re.compile(r"[^\w\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+", re.UNICODE)
+_CROSS_SOURCE_ARTIST_SPLIT_RE = re.compile(r"[,/&、;；×]|(?:\s+(?:feat\.?|ft\.?|with|x)\s+)", re.IGNORECASE)
+_CROSS_SOURCE_HARD_REJECT_TAGS = ("伴奏", "纯音乐", "消音", "karaoke", "instrumental", "dj版", "铃声", "片段")
+_CROSS_SOURCE_SOFT_PENALTY_TAGS = ("翻唱", "cover", "live", "现场", "remix")
+
+
+def _normalize_cross_source_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(text or "")).lower().strip()
+    return _CROSS_SOURCE_NON_WORD_RE.sub("", normalized)
+
+
+def _strip_cross_source_brackets(text: str) -> str:
+    return _CROSS_SOURCE_BRACKET_RE.sub(" ", unicodedata.normalize("NFKC", str(text or ""))).strip()
+
+
+def _split_cross_source_artists(artist: str) -> list[str]:
+    raw = unicodedata.normalize("NFKC", str(artist or "")).strip()
+    if not raw:
+        return []
+    tokens: list[str] = []
+    for part in _CROSS_SOURCE_ARTIST_SPLIT_RE.split(raw):
+        norm = _normalize_cross_source_text(part)
+        if norm and norm not in tokens:
+            tokens.append(norm)
+    return tokens
+
+
+def _score_cross_source_match(
+    target_title: str,
+    target_artist: str,
+    cand_title: str,
+    cand_artist: str,
+) -> int:
+    norm_target = _normalize_cross_source_text(target_title)
+    norm_cand = _normalize_cross_source_text(cand_title)
+    if not norm_target or not norm_cand:
+        return -1
+
+    raw_target_low = unicodedata.normalize("NFKC", str(target_title or "")).lower()
+    raw_cand_low = unicodedata.normalize("NFKC", str(cand_title or "")).lower()
+    for tag in _CROSS_SOURCE_HARD_REJECT_TAGS:
+        if tag in raw_cand_low and tag not in raw_target_low:
+            return -1
+    if re.search(r"\bdj\b", raw_cand_low) and not re.search(r"\bdj\b", raw_target_low):
+        return -1
+
+    stripped_target = _normalize_cross_source_text(_strip_cross_source_brackets(target_title))
+    stripped_cand = _normalize_cross_source_text(_strip_cross_source_brackets(cand_title))
+
+    title_score = -1
+    if norm_target == norm_cand:
+        title_score = 100
+    elif stripped_target and stripped_target == stripped_cand:
+        title_score = 85
+    else:
+        shorter, longer = (
+            (stripped_target or norm_target, stripped_cand or norm_cand)
+            if len(stripped_target or norm_target) <= len(stripped_cand or norm_cand)
+            else (stripped_cand or norm_cand, stripped_target or norm_target)
+        )
+        if len(shorter) >= 2 and shorter in longer and (len(shorter) / max(len(longer), 1)) >= 0.55:
+            title_score = 60
+
+    if title_score < 0:
+        return -1
+
+    penalty = 0
+    for tag in _CROSS_SOURCE_SOFT_PENALTY_TAGS:
+        if tag in raw_cand_low and tag not in raw_target_low:
+            penalty += 25
+            break
+
+    target_artists = _split_cross_source_artists(target_artist)
+    cand_artists = _split_cross_source_artists(cand_artist)
+    artist_bonus = 0
+    if target_artists:
+        if cand_artists:
+            overlap = 0
+            for ta in target_artists:
+                for ca in cand_artists:
+                    if ta == ca or (len(ta) >= 2 and len(ca) >= 2 and (ta in ca or ca in ta)):
+                        overlap += 1
+                        break
+            if overlap == len(target_artists):
+                artist_bonus = 80
+            elif overlap > 0:
+                artist_bonus = 60
+            elif title_score == 100 and len(norm_target) >= 2 and penalty == 0:
+                artist_bonus = -30
+            else:
+                artist_bonus = -50
+        elif title_score < 85:
+            artist_bonus = -30
+    elif title_score < 85:
+        return -1
+
+    score = title_score + artist_bonus - penalty
+    return score if score >= 70 else -1
+
+
+def _get_admin_qqmusic_cookie_or_none() -> str:
+    try:
+        with new_session() as session:
+            row = session.get(Secret, "qqmusic_cookie")
+            if not row or not row.value:
+                return ""
+            return decrypt_text(row.value)
+    except Exception:
+        return ""
+
+
+def _resolve_cross_source_unblock_order() -> list[str]:
+    raw = str(settings.netease_unblock_sources or "").strip().lower()
+    order: list[str] = []
+    if raw:
+        for token in (part.strip() for part in raw.split(",")):
+            if token in ("qq", "qqmusic") and "qqmusic" not in order:
+                order.append("qqmusic")
+            elif token == "kugou" and "kugou" not in order:
+                order.append("kugou")
+    for default_src in ("qqmusic", "kugou"):
+        if default_src not in order:
+            order.append(default_src)
+    return order
+
+
+async def _fetch_cross_source_url(source: str, ref_id: str) -> str:
+    if source == "qqmusic" and settings.qqmusic_enabled:
+        admin_qq_cookie = _get_admin_qqmusic_cookie_or_none()
+        client = _new_user_qqmusic_client(admin_qq_cookie)
+        quality = _resolve_enqueue_quality("qqmusic", None)
+        if quality not in QQMUSIC_QUALITIES:
+            quality = "320"
+        url = await client.get_music_url_simple(ref_id, quality=quality)
+        if isinstance(url, str) and url.strip().lower().startswith(("http://", "https://")):
+            return url.strip()
+        return ""
+    if source == "kugou" and settings.kugou_enabled:
+        quality = str(settings.kugou_default_quality or "320").strip() or "320"
+        url = await kugou.get_song_url(ref_id, quality=quality)
+        if isinstance(url, str) and url.strip().lower().startswith(("http://", "https://")):
+            return url.strip()
+        return ""
+    return ""
+
+
+async def _try_cross_source_netease_unblock(
+    *,
+    song_id: str,
+    cookie: str,
+    title: str = "",
+    artist: str = "",
+    verify_detail_on_404: bool = False,
+) -> str:
+    if not (settings.qqmusic_enabled or settings.kugou_enabled):
+        return ""
+
+    resolved_title = str(title or "").strip()
+    resolved_artist = str(artist or "").strip()
+
+    # For 404 (or when caller did not provide a title), verify the song actually exists
+    # in NetEase's catalog via /song/detail so we unblock real greyed-out tracks while
+    # letting bogus/corrupted legacy bookmark IDs propagate 404 and self-heal on Web.
+    if verify_detail_on_404 or not resolved_title:
+        try:
+            detail = await netease.song_detail(song_id=song_id, cookie=cookie)
+        except Exception as exc:
+            logger.debug("内置跨源解灰查询网易云详情失败: song_id=%s err=%s", song_id, type(exc).__name__)
+            detail = None
+        songs_list = (detail or {}).get("songs") if isinstance(detail, dict) else None
+        if isinstance(songs_list, list) and songs_list and isinstance(songs_list[0], dict):
+            detail_title = str(songs_list[0].get("name") or "").strip()
+            detail_artist = _extract_netease_artist_names(songs_list[0])
+            if detail_title:
+                resolved_title = detail_title
+            if detail_artist:
+                resolved_artist = detail_artist
+        elif verify_detail_on_404:
+            # NetEase catalog itself has no track for this song_id (e.g. stale/corrupted ID).
+            return ""
+
+    if not resolved_title or resolved_title == str(song_id).strip():
+        return ""
+
+    cache_key = f"{song_id}|{_normalize_cross_source_text(resolved_title)}|{_normalize_cross_source_text(resolved_artist)}"
+    cached = _netease_unblock_ref_cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("source") and cached.get("ref_id"):
+        cached_source = str(cached["source"])
+        cached_ref = str(cached["ref_id"])
+        try:
+            cached_url = await _fetch_cross_source_url(cached_source, cached_ref)
+            if cached_url:
+                logger.info(
+                    "网易云曲目 %s (%s) 命中跨源解灰缓存 (%s:%s)",
+                    song_id,
+                    resolved_title,
+                    cached_source,
+                    cached_ref,
+                )
+                return cached_url
+        except Exception as exc:
+            logger.debug("跨源解灰缓存取流失败，回退重搜: %s:%s err=%s", cached_source, cached_ref, type(exc).__name__)
+        _netease_unblock_ref_cache.delete(cache_key)
+
+    query = f"{resolved_title} {resolved_artist}".strip()
+    for src in _resolve_cross_source_unblock_order():
+        if src == "qqmusic" and settings.qqmusic_enabled:
+            try:
+                admin_qq_cookie = _get_admin_qqmusic_cookie_or_none()
+                client = _new_user_qqmusic_client(admin_qq_cookie)
+                hits = await client.search_songs_simple(query, limit=6)
+                scored: list[tuple[int, str]] = []
+                for item in hits or []:
+                    if not isinstance(item, dict):
+                        continue
+                    mid = str(item.get("mid") or item.get("songmid") or "").strip()
+                    if not mid:
+                        continue
+                    cand_title = str(item.get("name") or item.get("title") or "").strip()
+                    singers = item.get("singer") or []
+                    cand_artist = ", ".join(
+                        str(s.get("name") or "").strip()
+                        for s in singers
+                        if isinstance(s, dict) and str(s.get("name") or "").strip()
+                    )
+                    score = _score_cross_source_match(resolved_title, resolved_artist, cand_title, cand_artist)
+                    if score >= 70:
+                        scored.append((score, mid))
+                scored.sort(key=lambda pair: pair[0], reverse=True)
+                quality = _resolve_enqueue_quality("qqmusic", None)
+                if quality not in QQMUSIC_QUALITIES:
+                    quality = "320"
+                for _score, mid in scored[:3]:
+                    try:
+                        cand_url = await client.get_music_url_simple(mid, quality=quality)
+                    except Exception:
+                        continue
+                    if isinstance(cand_url, str) and cand_url.strip().lower().startswith(("http://", "https://")):
+                        _netease_unblock_ref_cache.set(cache_key, {"source": "qqmusic", "ref_id": mid})
+                        logger.info(
+                            "网易云曲目 %s (%s) 已通过内置 QQ 音乐解灰匹配到音频链接 (mid=%s)",
+                            song_id,
+                            resolved_title,
+                            mid,
+                        )
+                        return cand_url.strip()
+            except Exception as exc:
+                logger.debug("内置 QQ 音乐解灰搜索失败: song_id=%s err=%s", song_id, type(exc).__name__)
+
+        if src == "kugou" and settings.kugou_enabled:
+            try:
+                kres = await kugou.search(query, limit=6)
+                hits = (kres or {}).get("songs") or []
+                scored_kg: list[tuple[int, str]] = []
+                for item in hits:
+                    if not isinstance(item, dict):
+                        continue
+                    kg_id = str(item.get("id") or "").strip()
+                    if not kg_id:
+                        continue
+                    cand_title = str(item.get("name") or "").strip()
+                    cand_artist = str(item.get("artist") or "").strip()
+                    score = _score_cross_source_match(resolved_title, resolved_artist, cand_title, cand_artist)
+                    if score >= 70:
+                        scored_kg.append((score, kg_id))
+                scored_kg.sort(key=lambda pair: pair[0], reverse=True)
+                kg_quality = str(settings.kugou_default_quality or "320").strip() or "320"
+                for _score, kg_id in scored_kg[:3]:
+                    try:
+                        cand_url = await kugou.get_song_url(kg_id, quality=kg_quality)
+                    except Exception:
+                        continue
+                    if isinstance(cand_url, str) and cand_url.strip().lower().startswith(("http://", "https://")):
+                        _netease_unblock_ref_cache.set(cache_key, {"source": "kugou", "ref_id": kg_id})
+                        logger.info(
+                            "网易云曲目 %s (%s) 已通过内置酷狗音乐解灰匹配到音频链接 (id=%s)",
+                            song_id,
+                            resolved_title,
+                            kg_id,
+                        )
+                        return cand_url.strip()
+            except Exception as exc:
+                logger.debug("内置酷狗音乐解灰搜索失败: song_id=%s err=%s", song_id, type(exc).__name__)
+
+    return ""
+
+
+async def _try_netease_unblock_url(
+    song_id: str,
+    cookie: str,
+    *,
+    title: str = "",
+    artist: str = "",
+    verify_detail_on_404: bool = False,
+) -> str:
     if not settings.netease_unblock_enabled:
         return ""
     try:
@@ -4762,11 +5068,18 @@ async def _try_netease_unblock_url(song_id: str, cookie: str) -> str:
         )
     except Exception as exc:
         logger.warning("网易云解灰请求 (/song/url/match) 失败: song_id=%s err=%s", song_id, type(exc).__name__)
-        return ""
+        matched = None
     url = _extract_unblock_match_url(matched)
     if url:
         logger.info("网易云曲目 %s 已通过 /song/url/match 匹配到完整音频链接", song_id)
-    return url
+        return url
+    return await _try_cross_source_netease_unblock(
+        song_id=song_id,
+        cookie=cookie,
+        title=title,
+        artist=artist,
+        verify_detail_on_404=verify_detail_on_404,
+    )
 
 
 async def _resolve_netease_url_with_fallback(
@@ -4774,8 +5087,10 @@ async def _resolve_netease_url_with_fallback(
     song_id: str,
     cookie: str,
     data: dict,
+    title: str = "",
+    artist: str = "",
 ) -> tuple[str, bool, bool, dict]:
-    """Resolve playable NetEase URL, applying optional /song/url/match unblock and 128k trial fallback.
+    """Resolve playable NetEase URL, applying optional /song/url/match + built-in cross-source unblock and 128k trial fallback.
 
     Returns (url, is_trial, is_unblocked, effective_data).
     """
@@ -4789,7 +5104,13 @@ async def _resolve_netease_url_with_fallback(
         url = _resolve_netease_song_url(data)
     except HTTPException as e:
         if e.status_code in (402, 403, 404) and settings.netease_unblock_enabled:
-            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            matched_url = await _try_netease_unblock_url(
+                song_id,
+                cookie,
+                title=title,
+                artist=artist,
+                verify_detail_on_404=(e.status_code == 404),
+            )
             if matched_url:
                 return matched_url, False, True, data
         if e.status_code == 402:
@@ -4800,7 +5121,13 @@ async def _resolve_netease_url_with_fallback(
 
     if _is_netease_free_trial_item(item):
         if settings.netease_unblock_enabled:
-            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            matched_url = await _try_netease_unblock_url(
+                song_id,
+                cookie,
+                title=title,
+                artist=artist,
+                verify_detail_on_404=False,
+            )
             if matched_url:
                 return matched_url, False, True, data
         return url, True, False, data
@@ -4812,12 +5139,14 @@ async def _resolve_netease_playback_payload(
     *,
     song_id: str,
     cookie: str,
+    title: str = "",
     artist: str = "",
     album: str = "",
     artwork_url: str = "",
     duration_ms: int | None = None,
     quality_level: str = "auto",
 ) -> tuple[str, bool, str, int | None, str, str, str]:
+    resolved_title = (title or "").strip()
     resolved_artist = (artist or "").strip()
     resolved_album = (album or "").strip()
     resolved_artwork_url = (artwork_url or "").strip()
@@ -4844,6 +5173,8 @@ async def _resolve_netease_playback_payload(
         song_id=song_id,
         cookie=cookie,
         data=data,
+        title=resolved_title,
+        artist=resolved_artist,
     )
     if unblocked:
         notice = ""
@@ -5168,6 +5499,7 @@ async def _enqueue_netease_song(
         url, trial, notice, resolved_duration_ms, resolved_artist, resolved_album, resolved_artwork_url = await _resolve_netease_playback_payload(
             song_id=song_id,
             cookie=cookie,
+            title=title,
             artist=artist,
             album=album,
             artwork_url=artwork_url,
@@ -8111,7 +8443,14 @@ async def add_queue_netease(req: AddNeteaseQueueRequest) -> dict:
             quality_level=req.level,
         )
         return {"ok": True, "id": item_id, "trial": trial}
-    except HTTPException:
+    except HTTPException as exc:
+        logger.warning(
+            "Failed to enqueue netease song_id=%s title=%r: HTTP %s %s",
+            req.song_id,
+            req.title,
+            exc.status_code,
+            exc.detail,
+        )
         raise
     except Exception as e:
         logger.error(f"Failed to enqueue netease song {req.song_id}: {e}")
@@ -8133,7 +8472,14 @@ async def add_queue_qqmusic(req: AddQQMusicQueueRequest) -> dict:
             duration_ms=req.duration_ms,
         )
         return {"ok": True, "id": item_id, "trial": trial}
-    except HTTPException:
+    except HTTPException as exc:
+        logger.warning(
+            "Failed to enqueue qqmusic song_mid=%s title=%r: HTTP %s %s",
+            req.song_mid,
+            req.title,
+            exc.status_code,
+            exc.detail,
+        )
         raise
     except Exception as e:
         logger.error(f"Failed to enqueue qqmusic song {req.song_mid}: {e}")
