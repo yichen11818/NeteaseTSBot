@@ -103,7 +103,39 @@ if ($LASTEXITCODE -ne 0) { throw "Embedded Python import smoke check failed" }
 Write-Host "==> Downloading FFmpeg static Windows binary (essentials)"
 $FfmpegZip = Join-Path $WorkRoot "ffmpeg.zip"
 $FfmpegExtract = Join-Path $WorkRoot "ffmpeg-extract"
-Invoke-DownloadWithRetry -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $FfmpegZip
+$FfmpegUrls = @()
+try {
+    $ghHeaders = @{ "User-Agent" = "NeteaseTSBot-ReleaseBuilder" }
+    if ($env:GITHUB_TOKEN) {
+        $ghHeaders["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
+    }
+    $gyanRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest" -Headers $ghHeaders -TimeoutSec 30
+    $gyanAsset = $gyanRelease.assets | Where-Object { $_.name -like '*essentials_build.zip' } | Select-Object -First 1
+    if ($gyanAsset -and $gyanAsset.browser_download_url) {
+        $FfmpegUrls += [string]$gyanAsset.browser_download_url
+    }
+} catch {
+    Write-Warning "Could not query GyanD/codexffmpeg GitHub release metadata: $_"
+}
+$FfmpegUrls += "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+$FfmpegUrls += "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+
+$ffmpegDownloaded = $false
+$lastFfmpegErr = $null
+foreach ($candidateUri in $FfmpegUrls) {
+    try {
+        Invoke-DownloadWithRetry -Uri $candidateUri -OutFile $FfmpegZip -Retries 2
+        $ffmpegDownloaded = $true
+        break
+    } catch {
+        $lastFfmpegErr = $_
+        Write-Warning "FFmpeg mirror failed ($candidateUri): $_"
+        if (Test-Path $FfmpegZip) { Remove-Item $FfmpegZip -Force -ErrorAction SilentlyContinue }
+    }
+}
+if (-not $ffmpegDownloaded) {
+    throw "All FFmpeg download mirrors failed. Last error: $lastFfmpegErr"
+}
 Expand-Archive -Path $FfmpegZip -DestinationPath $FfmpegExtract -Force
 $FfmpegBin = Get-ChildItem -Path $FfmpegExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
 if (-not $FfmpegBin) { throw "ffmpeg.exe not found inside archive" }

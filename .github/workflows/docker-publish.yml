@@ -515,6 +515,8 @@ jobs:
 
       - name: Build Windows portable Standard and Full bundles
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release/build_windows_portable.ps1 -Version "${{ steps.pkg.outputs.version }}"
 
