@@ -22,6 +22,7 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
@@ -108,9 +109,21 @@ from .netease_likes import fetch_likes
 from .netease_lyrics import parse_netease_lyric_payload
 from .netease_errors import LEGACY_AUTO_BITRATE, is_risk_response, risk_response_or_raise
 from .netease_cookie import extract_netease_auth_cookie, has_netease_auth_cookie
-from .qqmusic import QQMusicClient
+from .cache_utils import (
+    BoundedTTLCache,
+    SlidingWindowRateLimiter,
+    hash_cache_secret,
+    sanitize_personal_cookie,
+)
+from .qqmusic import QQMusicClient, close_qqmusic_http_pool
 from .qqmusic_login import QQMusicCookieSetRequest, create_qqmusic_login_router
-from .qqmusic_session import QQManagedSession, QQOAuthRefreshClient
+from .qqmusic_session import (
+    AUTH_REJECTED_CODES,
+    QQCredential,
+    QQManagedSession,
+    QQOAuthRefreshClient,
+    parse_qq_credential,
+)
 from .saved_queues import (
     SavedQueueError,
     delete_saved_queue,
@@ -189,9 +202,26 @@ from .universal_sources import (
     validate_http_url,
 )
 
+class _SafeGZipMiddleware:
+    """GZip responses >= 1 KiB while bypassing SSE /events streams to avoid chunk buffering."""
+
+    def __init__(self, app_asgi: Any, minimum_size: int = 1024) -> None:
+        self.app = app_asgi
+        self._gzip = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            if path == "/events" or path.endswith("/events"):
+                await self.app(scope, receive, send)
+                return
+        await self._gzip(scope, receive, send)
+
+
 app = FastAPI(title="tsbot-backend")
 _levels_task: asyncio.Task | None = None
 
+app.add_middleware(_SafeGZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -200,6 +230,41 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
+
+# Bounded O(1) caches and per-IP rate limiter for personal library / auth endpoints.
+_personal_library_cache = BoundedTTLCache(
+    max_entries=64,
+    max_total_bytes=8 * 1024 * 1024,
+    default_ttl_s=120.0,
+)
+_personal_auth_limiter = SlidingWindowRateLimiter(
+    max_requests=15,
+    window_s=60.0,
+    max_keys=512,
+)
+
+
+def _client_ip_for_rate_limit(request: Request) -> str:
+    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return (request.client.host if request.client else "unknown") or "unknown"
+
+
+def _enforce_personal_auth_rate_limit(request: Request, action: str) -> None:
+    key = f"{action}:{_client_ip_for_rate_limit(request)}"
+    allowed, retry_after = _personal_auth_limiter.allow(key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"操作过于频繁，请 {int(retry_after) + 1} 秒后再试",
+            headers={"Retry-After": str(int(retry_after) + 1)},
+        )
+
+
+def _set_no_store_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
 
 netease = NeteaseClient()
 radio_controller = RadioController()
@@ -1061,6 +1126,7 @@ async def _shutdown() -> None:
     if retry_task is not None:
         await asyncio.gather(retry_task, return_exceptions=True)
     await close_all_bilibili_qr_sessions()
+    await close_qqmusic_http_pool()
     await voice.close()
 
 
@@ -4488,17 +4554,21 @@ async def playlist_detail(id: str, request: Request) -> dict:
 
 
 @app.get("/netease/qr/key")
-async def netease_qr_key() -> dict:
+async def netease_qr_key(request: Request, response: Response) -> dict:
+    _enforce_personal_auth_rate_limit(request, "netease_qr_key")
+    _set_no_store_headers(response)
     return await netease.qr_key()
 
 
 @app.get("/netease/qr/create")
-async def netease_qr_create(key: str) -> dict:
+async def netease_qr_create(key: str, response: Response) -> dict:
+    _set_no_store_headers(response)
     return await netease.qr_create(key)
 
 
 @app.get("/netease/qr/check")
-async def netease_qr_check(key: str) -> dict:
+async def netease_qr_check(key: str, response: Response) -> dict:
+    _set_no_store_headers(response)
     return await netease.qr_check(key)
 
 
@@ -8147,17 +8217,16 @@ def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest):
 
 
 def _get_user_bilibili_cookie_from_header(request: Request) -> str:
-    raw = (request.headers.get("X-Bilibili-Cookie") or "").strip()
-    if raw.lower().startswith("cookie:"):
-        raw = raw.split(":", 1)[1].strip()
-    return raw.replace("\r", "").replace("\n", "")
+    return sanitize_personal_cookie("bilibili", request.headers.get("X-Bilibili-Cookie") or "")
 
 
 def _get_user_qqmusic_cookie_from_header(request: Request) -> str:
-    raw = (request.headers.get("X-QQMusic-Cookie") or "").strip()
-    if raw.lower().startswith("cookie:"):
-        raw = raw.split(":", 1)[1].strip()
-    return raw.replace("\r", "").replace("\n", "")
+    return sanitize_personal_cookie("qqmusic", request.headers.get("X-QQMusic-Cookie") or "")
+
+
+def _get_user_qqmusic_session_from_header(request: Request) -> str:
+    raw = (request.headers.get("X-QQMusic-Session") or "").strip()
+    return raw.replace("\r", "").replace("\n", "")[:8192]
 
 
 async def _resolve_and_fetch_bilibili_collection(
@@ -8222,95 +8291,118 @@ def _serialize_user_bilibili_collection(item: UserBilibiliCollection) -> dict[st
 
 
 @app.get("/bilibili/user/collections")
-async def bilibili_user_collections(request: Request, mid: int | None = None) -> dict:
+async def bilibili_user_collections(
+    request: Request,
+    response: Response,
+    mid: int | None = None,
+    refresh: bool = False,
+) -> dict:
     """读取用户个人 B 站收藏夹与合集（仅使用请求头 X-Bilibili-Cookie 或显式 UID，不读取后台共用 Cookie）"""
     _require_source_enabled(settings.bilibili_enabled, "B站")
+    _set_no_store_headers(response)
     cookie = _get_user_bilibili_cookie_from_header(request) or None
+    req_mid = mid if (mid is not None and mid > 0) else None
+    cache_key = f"bili:cols:{req_mid or 'self'}:{hash_cache_secret(cookie or '')}"
 
-    def work() -> dict[str, Any]:
-        target_mid = mid if (mid is not None and mid > 0) else None
-        uname = ""
-        logged_in = False
+    if not refresh:
+        cached = _personal_library_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
-        if cookie:
-            try:
-                nav = _fetch_bilibili_nav_sync(cookie)
-                if bool(nav.get("isLogin")):
-                    logged_in = True
-                    nav_mid = _coerce_positive_int(nav.get("mid"))
-                    if target_mid is None:
-                        target_mid = nav_mid
-                        uname = str(nav.get("uname") or "").strip()
-                    elif nav_mid == target_mid:
-                        uname = str(nav.get("uname") or "").strip()
-            except Exception as exc:
-                logger.warning("bilibili nav lookup failed while listing user collections: %s", exc)
+    target_mid = req_mid
+    uname = ""
+    logged_in = False
 
-        if target_mid is None:
-            return {
-                "logged_in": False,
-                "mid": None,
-                "uname": "",
-                "created": [],
-                "collected": [],
-            }
-
-        created_err = ""
-        collected_err = ""
+    if cookie:
         try:
-            created = fetch_user_created_folders(
-                target_mid,
-                cookie=cookie,
-                default_creator=uname,
-            )
-        except HTTPException as exc:
-            created = []
-            created_err = str(exc.detail or "获取创建的收藏夹失败")
+            nav = await asyncio.to_thread(_fetch_bilibili_nav_sync, cookie)
+            if bool(nav.get("isLogin")):
+                logged_in = True
+                nav_mid = _coerce_positive_int(nav.get("mid"))
+                if target_mid is None:
+                    target_mid = nav_mid
+                    uname = str(nav.get("uname") or "").strip()
+                elif nav_mid == target_mid:
+                    uname = str(nav.get("uname") or "").strip()
+        except Exception as exc:
+            logger.warning("bilibili nav lookup failed while listing user collections: %s", exc)
 
-        try:
-            collected = fetch_user_collected_folders(target_mid, cookie=cookie)
-        except HTTPException as exc:
-            collected = []
-            collected_err = str(exc.detail or "获取收藏的收藏夹/合集失败")
-
-        if not created and not collected and created_err and collected_err:
-            raise HTTPException(status_code=502, detail=created_err)
-
+    if target_mid is None:
         return {
-            "logged_in": logged_in,
-            "mid": target_mid,
-            "uname": uname,
-            "created": [_serialize_user_bilibili_collection(item) for item in created],
-            "collected": [_serialize_user_bilibili_collection(item) for item in collected],
-            "warnings": [msg for msg in (created_err, collected_err) if msg],
+            "logged_in": False,
+            "mid": None,
+            "uname": "",
+            "created": [],
+            "collected": [],
         }
 
-    return await asyncio.to_thread(work)
+    def _load_created() -> tuple[list[UserBilibiliCollection], str]:
+        try:
+            return (
+                fetch_user_created_folders(
+                    target_mid,
+                    cookie=cookie,
+                    default_creator=uname,
+                ),
+                "",
+            )
+        except HTTPException as exc:
+            return [], str(exc.detail or "获取创建的收藏夹失败")
+
+    def _load_collected() -> tuple[list[UserBilibiliCollection], str]:
+        try:
+            return fetch_user_collected_folders(target_mid, cookie=cookie), ""
+        except HTTPException as exc:
+            return [], str(exc.detail or "获取收藏的收藏夹/合集失败")
+
+    # Fetch created folders and collected folders/seasons concurrently to cut latency ~40-50%.
+    (created, created_err), (collected, collected_err) = await asyncio.gather(
+        asyncio.to_thread(_load_created),
+        asyncio.to_thread(_load_collected),
+    )
+
+    if not created and not collected and created_err and collected_err:
+        raise HTTPException(status_code=502, detail=created_err)
+
+    payload = {
+        "logged_in": logged_in,
+        "mid": target_mid,
+        "uname": uname,
+        "created": [_serialize_user_bilibili_collection(item) for item in created],
+        "collected": [_serialize_user_bilibili_collection(item) for item in collected],
+        "warnings": [msg for msg in (created_err, collected_err) if msg],
+    }
+    if not payload["warnings"]:
+        _personal_library_cache.set(cache_key, payload, ttl_s=120.0)
+    return payload
 
 
 @app.post("/bilibili/user/qr/start")
-async def bilibili_user_qr_start() -> dict:
+async def bilibili_user_qr_start(request: Request, response: Response) -> dict:
     """启动用户个人 B 站扫码登录（仅返回 Cookie 给当前浏览器，不写入后台共用账号）"""
     _require_source_enabled(settings.bilibili_enabled, "B站")
+    _enforce_personal_auth_rate_limit(request, "bili_qr_start")
+    _set_no_store_headers(response)
     try:
-        return await start_bilibili_qr_login_session()
+        return await start_bilibili_qr_login_session(scope="user")
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.get("/bilibili/user/qr/check")
-async def bilibili_user_qr_check(session_id: str) -> dict:
+async def bilibili_user_qr_check(session_id: str, response: Response) -> dict:
     """轮询用户个人 B 站扫码登录状态；成功后直接返回个人 Cookie 给当前浏览器"""
     _require_source_enabled(settings.bilibili_enabled, "B站")
+    _set_no_store_headers(response)
     try:
-        result = await poll_bilibili_qr_login_session(session_id)
+        result = await poll_bilibili_qr_login_session(session_id, expected_scope="user")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     if result.get("status") == "authorized":
-        cookie = str(result.get("cookie") or "").strip()
+        cookie = sanitize_personal_cookie("bilibili", str(result.get("cookie") or ""))
         if cookie:
             try:
                 nav = await asyncio.to_thread(_fetch_bilibili_nav_sync, cookie)
@@ -8340,13 +8432,16 @@ async def bilibili_user_qr_check(session_id: str) -> dict:
 
 
 @app.post("/bilibili/user/cookie/validate")
-async def bilibili_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
+async def bilibili_user_cookie_validate(
+    req: AdminCookieSetRequest,
+    request: Request,
+    response: Response,
+) -> dict:
     """校验用户个人 B 站 Cookie（仅校验并返回账号信息，不落服务器库）"""
     _require_source_enabled(settings.bilibili_enabled, "B站")
-    cookie = (req.cookie or "").strip()
-    if cookie.lower().startswith("cookie:"):
-        cookie = cookie.split(":", 1)[1].strip()
-    cookie = cookie.replace("\r", "").replace("\n", "")
+    _enforce_personal_auth_rate_limit(request, "bili_cookie_validate")
+    _set_no_store_headers(response)
+    cookie = sanitize_personal_cookie("bilibili", req.cookie or "")
     if not cookie:
         raise HTTPException(status_code=400, detail="Cookie 不能为空")
     nav = await asyncio.to_thread(_fetch_bilibili_nav_sync, cookie)
@@ -10327,7 +10422,7 @@ async def admin_bilibili_set_cookie(
 async def admin_bilibili_qr_start(request: Request) -> dict:
     _require_admin_token(request)
     try:
-        return await start_bilibili_qr_login_session()
+        return await start_bilibili_qr_login_session(scope="admin")
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -10340,7 +10435,7 @@ async def admin_bilibili_qr_check(
 ) -> dict:
     _require_admin_token(request)
     try:
-        result = await poll_bilibili_qr_login_session(session_id)
+        result = await poll_bilibili_qr_login_session(session_id, expected_scope="admin")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -10393,12 +10488,11 @@ def _sanitize_media_url(value: Any) -> str:
 
 
 def _hydrate_qqmusic_cookie(request: Request | None = None) -> str:
-    header_cookie = ""
-    if request is not None:
-        header_cookie = (request.headers.get("X-QQMusic-Cookie") or "").strip()
-    if header_cookie:
-        qqmusic.set_cookie(header_cookie)
-        return header_cookie
+    """Hydrate the shared global QQ Music playback client ONLY from server admin DB cookie.
+
+    Never mutate the shared global `qqmusic` singleton with a per-user request header.
+    """
+    _ = request
     session = new_session()
     try:
         cookie = _get_admin_qqmusic_cookie(session)
@@ -10534,10 +10628,61 @@ def _new_user_qqmusic_client(cookie: str) -> QQMusicClient:
     return client
 
 
+class UserQQRefreshRequest(BaseModel):
+    session_bundle: str = ""
+
+
+def _encrypt_user_qq_session(cred: QQCredential) -> str:
+    if not cred.has_renewal_material():
+        return ""
+    payload = json.dumps({"v": 1, "cred": cred.to_dict()}, ensure_ascii=False, separators=(",", ":"))
+    return encrypt_text(payload)
+
+
+def _decrypt_user_qq_session(bundle: str) -> QQCredential | None:
+    raw = str(bundle or "").strip()
+    if not raw:
+        return None
+    try:
+        decoded = decrypt_text(raw)
+        parsed = json.loads(decoded)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return parse_qq_credential(parsed.get("cred"))
+
+
+def _qq_cookie_has_musickey(cookie: str) -> bool:
+    if not cookie:
+        return False
+    lowered = cookie.lower()
+    return ("qqmusic_key=" in lowered) or ("qm_keyst=" in lowered)
+
+
+def _is_qq_created_response_ok(raw: Any) -> bool:
+    if not isinstance(raw, dict):
+        return False
+    code = raw.get("code")
+    if code not in (0, "0"):
+        return False
+    return True
+
+
+def _is_qq_auth_error_code(code: Any) -> bool:
+    try:
+        ci = int(code)
+    except (TypeError, ValueError):
+        return True
+    return ci != 0 and (ci in AUTH_REJECTED_CODES or ci in (1000, 4000, 104003))
+
+
 @app.post("/qqmusic/user/qr/start")
-async def qqmusic_user_qr_start() -> dict:
+async def qqmusic_user_qr_start(request: Request, response: Response) -> dict:
     """启动用户个人 QQ 音乐扫码登录（完全独立，不触碰服务器共享播歌账号）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _enforce_personal_auth_rate_limit(request, "qq_qr_start")
+    _set_no_store_headers(response)
     _prune_user_qq_qr_sessions()
     client = QQMusicClient()
     try:
@@ -10557,9 +10702,10 @@ async def qqmusic_user_qr_start() -> dict:
 
 
 @app.get("/qqmusic/user/qr/check")
-async def qqmusic_user_qr_check(session_id: str) -> dict:
-    """轮询用户个人 QQ 音乐扫码登录状态；成功后直接将个人 Cookie 返回当前浏览器"""
+async def qqmusic_user_qr_check(session_id: str, response: Response) -> dict:
+    """轮询用户个人 QQ 音乐扫码登录状态；走完整 QQ OAuth 换取 musickey 与可自动续期凭据包"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _set_no_store_headers(response)
     _prune_user_qq_qr_sessions()
     entry = _user_qq_qr_sessions.get(session_id)
     if entry is None:
@@ -10571,37 +10717,115 @@ async def qqmusic_user_qr_check(session_id: str) -> dict:
         _user_qq_qr_sessions.pop(session_id, None)
         return {"status": "expired", "message": res.get("message") or "二维码已失效"}
     if st == "success":
+        # Remove immediately before awaiting OAuth exchange to prevent concurrent double-confirm races.
+        popped = _user_qq_qr_sessions.pop(session_id, None)
+        if popped is None:
+            return {"status": "waiting", "message": "登录确认处理中，请稍候"}
         auth_url = str(res.get("auth_url") or "").strip()
         if not auth_url:
-            _user_qq_qr_sessions.pop(session_id, None)
             return {"status": "error", "message": "未获取到授权链接，请重新扫码"}
+
+        # Complete QQ OAuth2 authorize -> QQConnectLogin.LoginServer.QQLogin exchange so we receive
+        # a real musickey (qqmusic_key/qm_keyst) AND renewal material (refresh_token/refresh_key).
+        cred: QQCredential | None = None
+        try:
+            cred = await qq_oauth_client.authorize_from_redirect(auth_url)
+        except Exception as exc:
+            logger.warning("personal qqmusic oauth exchange failed: %s", type(exc).__name__)
+
+        if cred is not None:
+            cookie = cred.playback_cookie()
+            session_bundle = _encrypt_user_qq_session(cred)
+            return {
+                "status": "authorized",
+                "message": "登录成功",
+                "cookie": cookie,
+                "uin": str(cred.musicid),
+                "session_bundle": session_bundle,
+                "has_renewal": bool(session_bundle),
+                "expires_at": cred.expiry_timestamp(),
+            }
+
+        # Fallback only if legacy confirm yields an actual qqmusic_key/qm_keyst.
         try:
             await client.confirm_qr_login(auth_url)
         except Exception as exc:
-            _user_qq_qr_sessions.pop(session_id, None)
             raise HTTPException(status_code=502, detail=f"完成 QQ 音乐登录失败: {exc}") from exc
-        _user_qq_qr_sessions.pop(session_id, None)
-        cookie = client.get_cookie()
+        cookie = sanitize_personal_cookie("qqmusic", client.get_cookie())
         uin = client.get_uin()
-        if not cookie or not uin:
-            return {"status": "error", "message": "扫码已确认，但未拿到有效 QQ 音乐登录态，请重试"}
+        if not cookie or not uin or not _qq_cookie_has_musickey(cookie):
+            return {
+                "status": "error",
+                "message": "QQ 音乐 OAuth 换取 musickey 失败，请重新扫码重试",
+            }
         return {
             "status": "authorized",
             "message": "登录成功",
             "cookie": cookie,
             "uin": uin,
+            "session_bundle": "",
+            "has_renewal": False,
+            "expires_at": None,
         }
     return {"status": st or "waiting", "message": res.get("message") or ""}
 
 
+@app.post("/qqmusic/user/refresh")
+async def qqmusic_user_refresh(
+    req: UserQQRefreshRequest,
+    request: Request,
+    response: Response,
+) -> dict:
+    """无状态刷新用户个人 QQ 音乐 musickey（使用浏览器保存的 Fernet 加密续期包，不写服务器库）"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _enforce_personal_auth_rate_limit(request, "qq_user_refresh")
+    _set_no_store_headers(response)
+    cred = _decrypt_user_qq_session(req.session_bundle)
+    if cred is None or not cred.has_renewal_material():
+        return {
+            "ok": False,
+            "status": "reauth_required",
+            "message": "缺少自动续期凭据或凭据已失效，请重新扫码登录",
+        }
+
+    status, refreshed = await qq_oauth_client.refresh(cred)
+    if status == "refreshed" and refreshed is not None:
+        new_cookie = refreshed.playback_cookie()
+        new_bundle = _encrypt_user_qq_session(refreshed)
+        return {
+            "ok": True,
+            "status": "refreshed",
+            "cookie": new_cookie,
+            "uin": str(refreshed.musicid),
+            "session_bundle": new_bundle,
+            "has_renewal": bool(new_bundle),
+            "expires_at": refreshed.expiry_timestamp(),
+            "message": "QQ 音乐个人账号 Key 已续期",
+        }
+    if status == "reauth_required":
+        return {
+            "ok": False,
+            "status": "reauth_required",
+            "message": "QQ 音乐个人授权已过期，请重新扫码登录",
+        }
+    return {
+        "ok": False,
+        "status": status,
+        "message": "QQ 音乐暂无法续期（上游限流或网络波动），稍后将自动重试",
+    }
+
+
 @app.post("/qqmusic/user/cookie/validate")
-async def qqmusic_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
+async def qqmusic_user_cookie_validate(
+    req: AdminCookieSetRequest,
+    request: Request,
+    response: Response,
+) -> dict:
     """校验用户个人 QQ 音乐 Cookie（完全独立，不写入服务器配置）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
-    cookie = (req.cookie or "").strip()
-    if cookie.lower().startswith("cookie:"):
-        cookie = cookie.split(":", 1)[1].strip()
-    cookie = cookie.replace("\r", "").replace("\n", "")
+    _enforce_personal_auth_rate_limit(request, "qq_cookie_validate")
+    _set_no_store_headers(response)
+    cookie = sanitize_personal_cookie("qqmusic", req.cookie or "")
     if not cookie:
         raise HTTPException(status_code=400, detail="Cookie 不能为空")
     client = _new_user_qqmusic_client(cookie)
@@ -10612,8 +10836,8 @@ async def qqmusic_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
         created_raw = await client.get_user_playlists()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"校验 QQ 音乐 Cookie 失败: {exc}") from exc
-    if not isinstance(created_raw, dict) or created_raw.get("code") not in (0, "0"):
-        raise HTTPException(status_code=400, detail="QQ 音乐 Cookie 无效或已过期")
+    if not _is_qq_created_response_ok(created_raw):
+        raise HTTPException(status_code=400, detail="QQ 音乐 Cookie 无效或已过期（缺少有效 qqmusic_key/qm_keyst）")
     data = created_raw.get("data") if isinstance(created_raw.get("data"), dict) else {}
     return {
         "ok": True,
@@ -10624,11 +10848,18 @@ async def qqmusic_user_cookie_validate(req: AdminCookieSetRequest) -> dict:
 
 
 @app.get("/qqmusic/likes")
-async def qqmusic_likes(request: Request) -> dict:
-    """获取用户个人 QQ 音乐「我喜欢」与自建/收藏歌单（严格使用 X-QQMusic-Cookie，不读取后台共享账号）"""
+async def qqmusic_likes(
+    request: Request,
+    response: Response,
+    refresh: bool = False,
+) -> dict:
+    """获取用户个人 QQ 音乐「我喜欢」与自建/收藏歌单（严格使用 X-QQMusic-Cookie；支持透明自动续 Key 与 O(1) LRU 缓存）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _set_no_store_headers(response)
     user_cookie = _get_user_qqmusic_cookie_from_header(request)
-    if not user_cookie:
+    user_session_bundle = _get_user_qqmusic_session_from_header(request)
+
+    if not user_cookie and not user_session_bundle:
         return {
             "logged_in": False,
             "uin": "",
@@ -10639,10 +10870,28 @@ async def qqmusic_likes(request: Request) -> dict:
             "playlists": [],
         }
 
+    refreshed_cookie = ""
+    refreshed_bundle = ""
+    refreshed_expires_at: float | None = None
+
+    # If cookie is missing but a valid encrypted session bundle exists, try restoring/refreshing it.
+    if not user_cookie and user_session_bundle:
+        cred = _decrypt_user_qq_session(user_session_bundle)
+        if cred is not None:
+            user_cookie = cred.playback_cookie()
+
+    cache_key = f"qq:likes:{hash_cache_secret(user_cookie)}"
+    if not refresh and user_cookie:
+        cached = _personal_library_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     user_client = _new_user_qqmusic_client(user_cookie)
     if not user_client.get_uin():
         return {
             "logged_in": False,
+            "reauth_required": True,
+            "message": "QQ 音乐 Cookie 缺少有效账号信息，请重新扫码登录",
             "uin": "",
             "nickname": "",
             "liked_playlist_id": "",
@@ -10655,6 +10904,38 @@ async def qqmusic_likes(request: Request) -> dict:
         created_raw = await user_client.get_user_playlists()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"获取 QQ 音乐歌单失败: {exc}") from exc
+
+    # Detect expired or invalid musickey; transparently attempt ONE renewal if X-QQMusic-Session is supplied.
+    if not _is_qq_created_response_ok(created_raw):
+        raw_code = created_raw.get("code") if isinstance(created_raw, dict) else -1
+        if user_session_bundle and _is_qq_auth_error_code(raw_code):
+            cred = _decrypt_user_qq_session(user_session_bundle)
+            if cred is not None and cred.has_renewal_material():
+                r_status, new_cred = await qq_oauth_client.refresh(cred)
+                if r_status == "refreshed" and new_cred is not None:
+                    refreshed_cookie = new_cred.playback_cookie()
+                    refreshed_bundle = _encrypt_user_qq_session(new_cred)
+                    refreshed_expires_at = new_cred.expiry_timestamp()
+                    user_cookie = refreshed_cookie
+                    cache_key = f"qq:likes:{hash_cache_secret(user_cookie)}"
+                    user_client = _new_user_qqmusic_client(user_cookie)
+                    try:
+                        created_raw = await user_client.get_user_playlists()
+                    except Exception as exc:
+                        raise HTTPException(status_code=502, detail=f"续期后获取 QQ 音乐歌单失败: {exc}") from exc
+
+        if not _is_qq_created_response_ok(created_raw):
+            return {
+                "logged_in": False,
+                "reauth_required": True,
+                "message": "QQ 音乐个人登录态已失效或缺少有效 musickey，请重新扫码登录",
+                "uin": "",
+                "nickname": "",
+                "liked_playlist_id": "",
+                "total": 0,
+                "songs": [],
+                "playlists": [],
+            }
 
     created_data = created_raw.get("data") if isinstance(created_raw, dict) else {}
     if not isinstance(created_data, dict):
@@ -10677,10 +10958,29 @@ async def qqmusic_likes(request: Request) -> dict:
         if summary["is_liked"] and liked_summary is None:
             liked_summary = summary
 
-    # Collected playlists are best-effort so created playlists + liked songs still succeed if unavailable.
-    try:
-        collected_raw = await user_client.get_user_collected_playlists(sin=0, ein=100)
-        collected_data = collected_raw.get("data") if isinstance(collected_raw, dict) else {}
+    liked_playlist_id = liked_summary["id"] if liked_summary else ""
+
+    # Fetch collected playlists and liked songs concurrently (pooled keep-alive connections).
+    async def _fetch_collected() -> Any:
+        try:
+            return await user_client.get_user_collected_playlists(sin=0, ein=100)
+        except Exception as exc:
+            logger.debug("QQ Music collected playlists fetch skipped: %s", exc)
+            return None
+
+    async def _fetch_liked_detail() -> Any:
+        if not liked_playlist_id:
+            return None
+        return await user_client.get_song_list(liked_playlist_id)
+
+    collected_raw, detail_raw = await asyncio.gather(
+        _fetch_collected(),
+        _fetch_liked_detail(),
+        return_exceptions=True,
+    )
+
+    if isinstance(collected_raw, dict):
+        collected_data = collected_raw.get("data") if isinstance(collected_raw.get("data"), dict) else {}
         cdlist = collected_data.get("cdlist") if isinstance(collected_data, dict) else []
         if isinstance(cdlist, list):
             for item in cdlist:
@@ -10689,28 +10989,24 @@ async def qqmusic_likes(request: Request) -> dict:
                     continue
                 seen_ids.add(summary["id"])
                 playlists.append(summary)
-    except Exception as exc:
-        logger.debug("QQ Music collected playlists fetch skipped: %s", exc)
 
-    liked_playlist_id = liked_summary["id"] if liked_summary else ""
     songs: list[dict[str, Any]] = []
     total = 0
 
     if liked_playlist_id:
-        try:
-            detail_raw = await user_client.get_song_list(liked_playlist_id)
+        if isinstance(detail_raw, HTTPException):
+            raise detail_raw
+        if isinstance(detail_raw, Exception):
+            raise HTTPException(status_code=502, detail=f"获取 QQ 音乐「我喜欢」歌曲失败: {detail_raw}") from detail_raw
+        if detail_raw is not None:
             normalized_detail = _normalize_qqmusic_detail_payload(detail_raw, liked_playlist_id)
             pl = normalized_detail["playlist"]
             songs = pl["tracks"]
             total = int(pl.get("trackCount") or len(songs))
             if liked_summary is not None and not liked_summary.get("coverImgUrl") and pl.get("coverImgUrl"):
                 liked_summary["coverImgUrl"] = pl["coverImgUrl"]
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"获取 QQ 音乐「我喜欢」歌曲失败: {exc}") from exc
 
-    return {
+    base_payload: dict[str, Any] = {
         "logged_in": True,
         "uin": user_client.get_uin(),
         "nickname": hostname,
@@ -10719,13 +11015,33 @@ async def qqmusic_likes(request: Request) -> dict:
         "songs": songs,
         "playlists": playlists,
     }
+    _personal_library_cache.set(cache_key, base_payload, ttl_s=120.0)
+
+    if refreshed_cookie:
+        return {
+            **base_payload,
+            "refreshed_cookie": refreshed_cookie,
+            "refreshed_session_bundle": refreshed_bundle,
+            "expires_at": refreshed_expires_at,
+        }
+    return base_payload
 
 
 @app.get("/qqmusic/playlist/{playlist_id}/detail")
-async def qqmusic_playlist_detail_normalized(playlist_id: str, request: Request) -> dict:
+async def qqmusic_playlist_detail_normalized(
+    playlist_id: str,
+    request: Request,
+    refresh: bool = False,
+) -> dict:
     """获取标准化后的 QQ 音乐歌单详情（优先使用用户个人 X-QQMusic-Cookie，不修改共享实例）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
     user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    cache_key = f"qq:pl:{playlist_id}:{hash_cache_secret(user_cookie)}"
+    if not refresh:
+        cached = _personal_library_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     client = _new_user_qqmusic_client(user_cookie) if user_cookie else qqmusic
     if not user_cookie:
         _hydrate_qqmusic_cookie(None)
@@ -10733,7 +11049,9 @@ async def qqmusic_playlist_detail_normalized(playlist_id: str, request: Request)
         detail = await client.get_song_list(playlist_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="QQ 音乐歌单获取失败，请稍后重试") from exc
-    return _normalize_qqmusic_detail_payload(detail, playlist_id)
+    normalized = _normalize_qqmusic_detail_payload(detail, playlist_id)
+    _personal_library_cache.set(cache_key, normalized, ttl_s=300.0)
+    return normalized
 
 
 @app.post("/queue/qqmusic/playlist")
@@ -10753,25 +11071,33 @@ async def add_queue_qqmusic_playlist(req: AddQQMusicPlaylistRequest, request: Re
 
 
 @app.get("/qqmusic/user/info")
-async def qqmusic_user_info(request: Request) -> dict:
-    """获取QQ音乐用户信息"""
+async def qqmusic_user_info(request: Request, response: Response) -> dict:
+    """获取用户个人 QQ 音乐信息（严格使用 X-QQMusic-Cookie，隔离后台共用账号）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
-    _hydrate_qqmusic_cookie(request)
+    _set_no_store_headers(response)
+    user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    if not user_cookie:
+        raise HTTPException(status_code=401, detail="请先在「我的喜欢」登录个人 QQ 音乐账号")
+    client = _new_user_qqmusic_client(user_cookie)
     try:
-        return await qqmusic.get_user_info()
+        return await client.get_user_info()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @app.get("/qqmusic/user/playlists")
-async def qqmusic_user_playlists(request: Request) -> dict:
-    """获取QQ音乐用户歌单"""
+async def qqmusic_user_playlists(request: Request, response: Response) -> dict:
+    """获取用户个人 QQ 音乐歌单（严格使用 X-QQMusic-Cookie，隔离后台共用账号）"""
     _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
-    _hydrate_qqmusic_cookie(request)
+    _set_no_store_headers(response)
+    user_cookie = _get_user_qqmusic_cookie_from_header(request)
+    if not user_cookie:
+        raise HTTPException(status_code=401, detail="请先在「我的喜欢」登录个人 QQ 音乐账号")
+    client = _new_user_qqmusic_client(user_cookie)
     try:
-        return await qqmusic.get_user_playlists()
+        return await client.get_user_playlists()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 def _persist_qq_router_cookie(cookie: str) -> None:

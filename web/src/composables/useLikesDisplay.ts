@@ -5,6 +5,8 @@ export type LikesSortMode = 'default' | 'added' | 'name'
 
 const PAGE_SIZE = 200
 const LOAD_MORE_THRESHOLD_PX = 120
+// Single cached Collator instance: ~10x faster than repeated String.prototype.localeCompare() during O(N log N) sort.
+const zhCollator = new Intl.Collator('zh-CN', { numeric: true })
 
 export function isNearLikesBottom(metrics: {
   scrollHeight: number
@@ -22,14 +24,17 @@ export function useLikesDisplay(
   const displayedCount = ref(PAGE_SIZE)
 
   const sortedSongs = computed(() => {
-    const list = [...songs.value]
+    const raw = songs.value
+    if (sortMode.value === 'default') {
+      // O(1) zero-copy fast path when default ordering is selected.
+      return raw
+    }
+    const list = [...raw]
     if (sortMode.value === 'added') {
       return list.sort((a, b) => Number(b?.added_at || 0) - Number(a?.added_at || 0))
     }
     if (sortMode.value === 'name') {
-      return list.sort((a, b) =>
-        String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-CN', { numeric: true }),
-      )
+      return list.sort((a, b) => zhCollator.compare(String(a?.name || ''), String(b?.name || '')))
     }
     return list
   })

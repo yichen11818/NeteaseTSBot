@@ -8,7 +8,9 @@ const DB_NAME = hostDatabaseName('tsbot_likes_cache_db')
 const DB_VERSION = 1
 const STORE_NAME = 'likes'
 const CACHE_VERSION = 3
+const PLATFORM_CACHE_VERSION = 1
 const IDB_OPEN_TIMEOUT_MS = 3000
+const MAX_L1_MEMORY_ENTRIES = 6
 
 export interface CompactLikedArtist {
   name: string
@@ -42,11 +44,37 @@ interface LikesCacheRecord {
   data: CompactLikesData
 }
 
+interface GenericCacheRecord<T = unknown> {
+  key: string
+  version: number
+  timestamp: number
+  ttlMs?: number
+  cookieHash: string
+  data: T
+}
+
 let dbPromise: Promise<IDBDatabase | null> | null = null
 const memoryCache = new Map<string, LikesCacheRecord>()
+const platformMemoryCache = new Map<string, GenericCacheRecord>()
+
+function setBoundedMap<T>(map: Map<string, T>, key: string, value: T, maxSize = MAX_L1_MEMORY_ENTRIES): void {
+  // O(1) LRU promotion + bounded eviction via Map insertion order.
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > maxSize) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey === undefined) break
+    map.delete(oldestKey)
+  }
+}
 
 export function currentLikesCacheKey(): string {
   return serverStorageKey(LEGACY_LIKES_CACHE_KEY)
+}
+
+export function currentPlatformCacheKey(platform: 'qqmusic' | 'bilibili', suffix = ''): string {
+  const cleanSuffix = suffix ? `:${suffix}` : ''
+  return serverStorageKey(`tsbot_likes_cache:${platform}${cleanSuffix}`)
 }
 
 export function hashCookie(cookie: string): string {
@@ -344,7 +372,7 @@ export async function readLikesCache(cacheKey: string, cookie: string): Promise<
   const stored = await readIdbRecord(cacheKey)
   if (!stored) return null
   if (isValidRecord(stored, cookieHash)) {
-    memoryCache.set(cacheKey, stored)
+    setBoundedMap(memoryCache, cacheKey, stored)
     return stored.data
   }
 
@@ -361,12 +389,115 @@ export async function writeLikesCache(cacheKey: string, cookie: string, data: Co
     cookieHash: hashCookie(cookie),
     data,
   }
-  memoryCache.set(cacheKey, record)
+  setBoundedMap(memoryCache, cacheKey, record)
   await writeIdbRecord(record)
 }
 
 export async function clearLikesCache(cacheKey = currentLikesCacheKey()): Promise<void> {
   memoryCache.delete(cacheKey)
   clearLegacyLocalStorageLikesCache(cacheKey)
+  await deleteIdbRecord(cacheKey)
+}
+
+export function compactQqLikesData(raw: any): any {
+  const songs = (Array.isArray(raw?.songs) ? raw.songs : []).map((song: any) => {
+    const songMid = String(song?.song_mid || song?.songmid || song?.mid || '').trim()
+    const artist = String(
+      song?.artist ||
+        ((song?.ar || song?.artists || song?.singer || []) as any[])
+          .map((a) => String(a?.name || '').trim())
+          .filter(Boolean)
+          .join(', '),
+    ).trim()
+    const album = typeof song?.album === 'string' && song.album
+      ? song.album
+      : String(song?.al?.name || song?.album?.name || '').trim()
+    const cover = String(song?.artwork_url || song?.al?.picUrl || '').trim()
+    const dt = Number(song?.dt || song?.duration_ms || 0) || 0
+    return {
+      id: song?.id ?? songMid,
+      source: 'qqmusic',
+      song_mid: songMid,
+      name: String(song?.name || song?.title || ''),
+      artist,
+      album,
+      album_mid: String(song?.album_mid || song?.albummid || ''),
+      artwork_url: cover,
+      dt,
+    }
+  })
+  return {
+    logged_in: Boolean(raw?.logged_in),
+    uin: String(raw?.uin || ''),
+    nickname: String(raw?.nickname || ''),
+    liked_playlist_id: String(raw?.liked_playlist_id || ''),
+    total: typeof raw?.total === 'number' && Number.isFinite(raw.total) ? raw.total : songs.length,
+    songs,
+    playlists: Array.isArray(raw?.playlists) ? raw.playlists : [],
+  }
+}
+
+function isValidGenericRecord<T>(
+  record: unknown,
+  cookieHash: string,
+  defaultTtlMs: number,
+  now = Date.now(),
+): record is GenericCacheRecord<T> {
+  if (!record || typeof record !== 'object') return false
+  const candidate = record as Partial<GenericCacheRecord<T>>
+  if (candidate.version !== PLATFORM_CACHE_VERSION) return false
+  if (candidate.cookieHash !== cookieHash) return false
+  if (typeof candidate.timestamp !== 'number' || !Number.isFinite(candidate.timestamp)) return false
+  const ttl = typeof candidate.ttlMs === 'number' && candidate.ttlMs > 0 ? candidate.ttlMs : defaultTtlMs
+  if (now - candidate.timestamp > ttl) return false
+  return candidate.data !== undefined && candidate.data !== null
+}
+
+export async function readPlatformCache<T = any>(
+  cacheKey: string,
+  secretKey: string,
+  ttlMs = LIKES_CACHE_DURATION_MS,
+): Promise<T | null> {
+  const cookieHash = hashCookie(secretKey)
+  const inMemory = platformMemoryCache.get(cacheKey)
+  if (inMemory) {
+    if (isValidGenericRecord<T>(inMemory, cookieHash, ttlMs)) {
+      setBoundedMap(platformMemoryCache, cacheKey, inMemory)
+      return inMemory.data as T
+    }
+    platformMemoryCache.delete(cacheKey)
+  }
+
+  const stored = (await readIdbRecord(cacheKey)) as unknown
+  if (!stored) return null
+  if (isValidGenericRecord<T>(stored, cookieHash, ttlMs)) {
+    setBoundedMap(platformMemoryCache, cacheKey, stored)
+    return stored.data
+  }
+
+  await deleteIdbRecord(cacheKey)
+  return null
+}
+
+export async function writePlatformCache<T = any>(
+  cacheKey: string,
+  secretKey: string,
+  data: T,
+  ttlMs = LIKES_CACHE_DURATION_MS,
+): Promise<void> {
+  const record: GenericCacheRecord<T> = {
+    key: cacheKey,
+    version: PLATFORM_CACHE_VERSION,
+    timestamp: Date.now(),
+    ttlMs,
+    cookieHash: hashCookie(secretKey),
+    data,
+  }
+  setBoundedMap(platformMemoryCache, cacheKey, record)
+  await writeIdbRecord(record as unknown as LikesCacheRecord)
+}
+
+export async function clearPlatformCache(cacheKey: string): Promise<void> {
+  platformMemoryCache.delete(cacheKey)
   await deleteIdbRecord(cacheKey)
 }

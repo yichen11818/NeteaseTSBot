@@ -8,11 +8,21 @@ import {
   getUserBilibiliCookie,
   getUserNeteaseCookie,
   getUserQqCookie,
+  getUserQqExpiresAt,
+  getUserQqSession,
+  hasUserQqRenewal,
   setUserBilibiliCookie,
   setUserNeteaseCookie,
   setUserQqCookie,
+  setUserQqSession,
   type PersonalAccountPlatform,
 } from '../utils/userAccounts'
+import {
+  clearLikesCache,
+  clearPlatformCache,
+  currentLikesCacheKey,
+  currentPlatformCacheKey,
+} from '../utils/likesCache'
 import {
   X,
   QrCode,
@@ -26,6 +36,7 @@ import {
   Music,
   Tv,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-vue-next'
 import { useI18n } from '../i18n'
 
@@ -46,16 +57,20 @@ const activePlatform = ref<PersonalAccountPlatform>(props.initialPlatform || 'ne
 
 const neteaseCookie = ref('')
 const qqCookie = ref('')
+const qqHasRenewal = ref(false)
+const qqExpiresAt = ref<number | null>(null)
 const biliCookie = ref('')
 
 const manualInput = ref('')
 const busy = ref(false)
+const refreshingKey = ref(false)
 const statusText = ref('')
 const errorText = ref('')
 
 const qrImg = ref('')
 const qrHint = ref('')
 let pollTimer: number | null = null
+let autoCloseTimer: number | null = null
 let pollGen = 0
 
 const availableTabs = computed<Array<{ id: PersonalAccountPlatform; label: string }>>(() => {
@@ -92,7 +107,33 @@ const qrScanGuide = computed(() => {
 function syncStoredCookies() {
   neteaseCookie.value = getUserNeteaseCookie()
   qqCookie.value = getUserQqCookie()
+  qqHasRenewal.value = hasUserQqRenewal()
+  qqExpiresAt.value = getUserQqExpiresAt()
   biliCookie.value = getUserBilibiliCookie()
+}
+
+function formatExpiryLabel(tsMs: number | null): string {
+  if (!tsMs) return ''
+  const diffHours = Math.round((tsMs - Date.now()) / 3600_000)
+  if (diffHours <= 0) return bi('即将到期，下次访问自动续期', 'Expiring soon, auto-renews next visit')
+  if (diffHours < 24) return bi(`约 ${diffHours} 小时后自动续 Key`, `Auto-renews in ~${diffHours}h`)
+  const days = Math.floor(diffHours / 24)
+  return bi(`约 ${days} 天内有效（到期前自动续 Key）`, `Valid ~${days}d (auto-renews before expiry)`)
+}
+
+function cancelAutoClose() {
+  if (autoCloseTimer !== null) {
+    window.clearTimeout(autoCloseTimer)
+    autoCloseTimer = null
+  }
+}
+
+function scheduleAutoClose() {
+  cancelAutoClose()
+  autoCloseTimer = window.setTimeout(() => {
+    autoCloseTimer = null
+    if (props.open) handleClose()
+  }, 900)
 }
 
 function stopQrPolling() {
@@ -101,6 +142,7 @@ function stopQrPolling() {
     window.clearInterval(pollTimer)
     pollTimer = null
   }
+  cancelAutoClose()
   qrImg.value = ''
   qrHint.value = ''
 }
@@ -161,6 +203,7 @@ async function startQrLogin() {
             syncStoredCookies()
             statusText.value = bi('网易云个人账号登录成功（仅保存在当前浏览器）', 'Signed in to personal NetEase account (saved in this browser only)')
             emit('updated', 'netease')
+            scheduleAutoClose()
           }
         } catch {
           // keep polling on transient error
@@ -196,12 +239,18 @@ async function startQrLogin() {
               return
             }
             setUserQqCookie(cookie)
+            setUserQqSession(String(chk?.session_bundle || ''), chk?.expires_at ?? null)
             syncStoredCookies()
             statusText.value = bi(
-              `QQ 音乐个人账号登录成功（UIN ${chk?.uin || ''}，仅保存在当前浏览器）`,
-              `Signed in to personal QQ Music account (UIN ${chk?.uin || ''}, browser-local only)`,
+              chk?.has_renewal
+                ? `QQ 音乐个人账号登录成功（UIN ${chk?.uin || ''}，已开启自动续 Key）`
+                : `QQ 音乐个人账号登录成功（UIN ${chk?.uin || ''}，仅保存在当前浏览器）`,
+              chk?.has_renewal
+                ? `Signed in to personal QQ Music (UIN ${chk?.uin || ''}, auto-renewal enabled)`
+                : `Signed in to personal QQ Music (UIN ${chk?.uin || ''}, browser-local only)`,
             )
             emit('updated', 'qqmusic')
+            scheduleAutoClose()
           }
         } catch (e: any) {
           if (gen !== pollGen) return
@@ -245,6 +294,7 @@ async function startQrLogin() {
             `Signed in to personal Bilibili account (${chk?.uname || `UID ${chk?.mid || ''}`}, browser-local only)`,
           )
           emit('updated', 'bilibili')
+          scheduleAutoClose()
         }
       } catch (e: any) {
         if (gen !== pollGen) return
@@ -277,12 +327,14 @@ async function saveManualCookie() {
       manualInput.value = ''
       statusText.value = bi('网易云个人 Cookie 已保存（仅存于当前浏览器）', 'Personal NetEase Cookie saved locally')
       emit('updated', 'netease')
+      scheduleAutoClose()
       return
     }
 
     if (platform === 'qqmusic') {
       const res = await apiPost<any>('/qqmusic/user/cookie/validate', { cookie: raw })
       setUserQqCookie(String(res?.cookie || raw))
+      setUserQqSession('', null)
       syncStoredCookies()
       manualInput.value = ''
       statusText.value = bi(
@@ -290,6 +342,7 @@ async function saveManualCookie() {
         `Verified personal QQ Music account (${res?.nickname || `UIN ${res?.uin || ''}`})`,
       )
       emit('updated', 'qqmusic')
+      scheduleAutoClose()
       return
     }
 
@@ -302,10 +355,41 @@ async function saveManualCookie() {
       `Verified personal Bilibili account (${res?.uname || `UID ${res?.mid || ''}`})`,
     )
     emit('updated', 'bilibili')
+    scheduleAutoClose()
   } catch (e: any) {
     errorText.value = String(e?.message ?? e)
   } finally {
     busy.value = false
+  }
+}
+
+async function refreshQqKeyNow() {
+  const bundle = getUserQqSession()
+  if (!bundle || refreshingKey.value) return
+  refreshingKey.value = true
+  errorText.value = ''
+  statusText.value = ''
+  try {
+    const res = await apiPost<any>('/qqmusic/user/refresh', { session_bundle: bundle })
+    if (res?.ok && res?.cookie) {
+      setUserQqCookie(String(res.cookie))
+      setUserQqSession(String(res.session_bundle || bundle), res.expires_at ?? null)
+      syncStoredCookies()
+      statusText.value = bi('QQ 音乐个人 Key 续期成功', 'Personal QQ Music key renewed')
+      emit('updated', 'qqmusic')
+    } else if (res?.status === 'reauth_required') {
+      clearUserQqCookie()
+      void clearPlatformCache(currentPlatformCacheKey('qqmusic'))
+      syncStoredCookies()
+      errorText.value = String(res?.message || bi('授权已失效，请重新扫码登录', 'Authorization expired, please re-scan QR'))
+      emit('updated', 'qqmusic')
+    } else {
+      errorText.value = String(res?.message || bi('暂无法续期，请稍后再试', 'Unable to renew right now'))
+    }
+  } catch (e: any) {
+    errorText.value = String(e?.message ?? e)
+  } finally {
+    refreshingKey.value = false
   }
 }
 
@@ -315,10 +399,13 @@ function logoutCurrent() {
   const platform = activePlatform.value
   if (platform === 'qqmusic') {
     clearUserQqCookie()
+    void clearPlatformCache(currentPlatformCacheKey('qqmusic'))
   } else if (platform === 'bilibili') {
     clearUserBilibiliCookie()
+    void clearPlatformCache(currentPlatformCacheKey('bilibili', 'self'))
   } else {
     clearUserNeteaseCookie()
+    void clearLikesCache(currentLikesCacheKey())
   }
   syncStoredCookies()
   statusText.value = bi('已退出当前浏览器的个人账号（不影响服务器后台共用账号）', 'Signed out of browser-local personal account')
@@ -431,6 +518,16 @@ onUnmounted(() => {
 
             <div class="flex items-center gap-2">
               <button
+                v-if="activePlatform === 'qqmusic' && qqHasRenewal"
+                type="button"
+                class="btn-secondary text-xs py-1.5 px-2.5"
+                :disabled="refreshingKey || busy"
+                @click="refreshQqKeyNow"
+              >
+                <RefreshCw :size="13" :class="{ 'animate-spin': refreshingKey }" />
+                {{ bi('续 Key', 'Renew') }}
+              </button>
+              <button
                 type="button"
                 class="btn-primary text-xs py-1.5 px-3"
                 :disabled="busy"
@@ -450,6 +547,21 @@ onUnmounted(() => {
                 {{ bi('退出', 'Sign Out') }}
               </button>
             </div>
+          </div>
+
+          <!-- QQ Music Key Auto-Renewal Hint -->
+          <div
+            v-if="activePlatform === 'qqmusic' && qqCookie"
+            class="rounded-xl px-3.5 py-2 text-xs flex items-center justify-between gap-2 border"
+            :class="qqHasRenewal ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800' : 'bg-amber-50/70 border-amber-200 text-amber-800'"
+          >
+            <span v-if="qqHasRenewal">
+              {{ bi('已启用个人自动续 Key（凭据加密存在本地，服务器不存个人账号）', 'Personal key auto-renewal enabled (encrypted locally; server stores nothing)') }}
+              <span v-if="qqExpiresAt" class="opacity-80"> · {{ formatExpiryLabel(qqExpiresAt) }}</span>
+            </span>
+            <span v-else>
+              {{ bi('当前为手动 Cookie（QQ 音乐 Key 约 1–3 天过期且无法自动续期，建议改用上方扫码登录）', 'Manual Cookie does not support auto-renewal (QQ Music keys expire in ~1–3d; QR login enables auto-renewal)') }}
+            </span>
           </div>
 
           <!-- QR Display -->

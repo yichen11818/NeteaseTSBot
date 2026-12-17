@@ -1960,8 +1960,27 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       result = {
         status: 'authorized',
         uin: '10001',
-        cookie: 'uin=o10001; qqmusic_key=demo_personal_qq_key',
+        cookie: 'uin=o10001; qqmusic_uin=10001; qm_keyst=demo_personal_qq_key; qqmusic_key=demo_personal_qq_key; login_type=2; tmeLoginType=2',
+        session_bundle: 'demo_encrypted_qq_renewal_bundle_v1',
+        has_renewal: true,
+        expires_at: Math.floor(Date.now() / 1000) + 72 * 3600,
         message: '演示模式登录成功',
+      }
+    }
+  } else if (route === '/qqmusic/user/refresh' && method === 'POST') {
+    const bundle = String(body.session_bundle || '').trim()
+    if (!bundle) {
+      result = { ok: false, status: 'reauth_required', message: '缺少自动续期凭据' }
+    } else {
+      result = {
+        ok: true,
+        status: 'refreshed',
+        uin: '10001',
+        cookie: 'uin=o10001; qqmusic_uin=10001; qm_keyst=demo_refreshed_qq_key; qqmusic_key=demo_refreshed_qq_key; login_type=2; tmeLoginType=2',
+        session_bundle: 'demo_encrypted_qq_renewal_bundle_v2',
+        has_renewal: true,
+        expires_at: Math.floor(Date.now() / 1000) + 72 * 3600,
+        message: '演示模式：QQ 音乐个人 Key 已续期',
       }
     }
   } else if (route === '/qqmusic/user/cookie/validate' && method === 'POST') {

@@ -38,12 +38,25 @@ import FloatingToast from '../components/FloatingToast.vue'
 import PersonalAccountModal from '../components/PersonalAccountModal.vue'
 import {
   bilibiliUserHeaders,
+  clearUserQqCookie,
   getUserBilibiliCookie,
   getUserNeteaseCookie,
   getUserQqCookie,
+  getUserQqSession,
   qqUserHeaders,
+  setUserQqCookie,
+  setUserQqSession,
+  shouldRefreshUserQqSession,
   type PersonalAccountPlatform,
 } from '../utils/userAccounts'
+import {
+  clearPlatformCache,
+  compactQqLikesData,
+  currentPlatformCacheKey,
+  readPlatformCache,
+  writePlatformCache,
+} from '../utils/likesCache'
+import { DEMO_MODE } from '../demoMode'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useNeteaseLikes } from '../composables/useNeteaseLikes'
 import LikesSortSelector from '../components/LikesSortSelector.vue'
@@ -72,6 +85,20 @@ const enabledSources = ref({
 const activePlatform = ref<PlatformTab>(loadSavedPlatform())
 const sortMode = ref<SortMode>(loadSortMode())
 const searchQuery = ref('')
+const debouncedSearchQuery = ref('')
+let searchDebounceTimer: number | null = null
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer)
+  if (!val) {
+    debouncedSearchQuery.value = ''
+    searchDebounceTimer = null
+    return
+  }
+  searchDebounceTimer = window.setTimeout(() => {
+    debouncedSearchQuery.value = val
+    searchDebounceTimer = null
+  }, 120)
+})
 
 // --- NetEase state ---
 const { error: neteaseError, likes: neteaseLikes, loading: neteaseLoading, load: loadNetease } = useNeteaseLikes()
@@ -80,7 +107,7 @@ const {
   visibleSongs: visibleNeteaseSongs,
   hasMore: hasMoreNetease,
   loadMore: loadMoreNetease,
-} = useLikesDisplay(neteaseSongList, searchQuery, sortMode)
+} = useLikesDisplay(neteaseSongList, debouncedSearchQuery, sortMode)
 
 // --- QQ Music state ---
 const qqSubTab = ref<QqSubTab>('songs')
@@ -94,10 +121,10 @@ const {
   visibleSongs: visibleQqSongs,
   hasMore: hasMoreQq,
   loadMore: loadMoreQq,
-} = useLikesDisplay(qqSongList, searchQuery, sortMode)
+} = useLikesDisplay(qqSongList, debouncedSearchQuery, sortMode)
 
 const filteredQqPlaylists = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = debouncedSearchQuery.value.trim().toLowerCase()
   if (!q) return qqPlaylists.value
   return qqPlaylists.value.filter((pl) => {
     const name = String(pl?.name || '').toLowerCase()
@@ -155,7 +182,7 @@ const filteredBiliCollections = computed(() => {
   } else if (biliFilter.value === 'collected_season') {
     list = list.filter((c) => c.category === 'collected' && c.kind === 'season')
   }
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = debouncedSearchQuery.value.trim().toLowerCase()
   if (!q) return list
   return list.filter((c) => {
     const title = String(c?.title || '').toLowerCase()
@@ -409,14 +436,98 @@ async function loadFeatures() {
   }
 }
 
+let qqRefreshInFlight: Promise<void> | null = null
+
+async function maybeProactiveRefreshQqSession(): Promise<void> {
+  if (DEMO_MODE || !shouldRefreshUserQqSession()) return
+  const bundle = getUserQqSession()
+  if (!bundle) return
+  if (qqRefreshInFlight) {
+    await qqRefreshInFlight
+    return
+  }
+  qqRefreshInFlight = (async () => {
+    try {
+      const res = await apiPost<any>('/qqmusic/user/refresh', { session_bundle: bundle })
+      if (res?.ok && res?.cookie) {
+        setUserQqCookie(String(res.cookie))
+        setUserQqSession(String(res.session_bundle || bundle), res.expires_at ?? null)
+        refreshPersonalLoginState()
+      } else if (res?.status === 'reauth_required') {
+        clearUserQqCookie()
+        await clearPlatformCache(currentPlatformCacheKey('qqmusic'))
+        refreshPersonalLoginState()
+      }
+    } catch {
+      // Keep existing cookie on transient network error; reactive refresh in /qqmusic/likes still applies.
+    } finally {
+      qqRefreshInFlight = null
+    }
+  })()
+  await qqRefreshInFlight
+}
+
 async function loadQqLikes(force = false) {
   if (qqLoading.value) return
   if (qqLoaded.value && !force) return
   qqLoading.value = true
   qqError.value = ''
   try {
-    qqData.value = await apiGet<any>('/qqmusic/likes', qqUserHeaders())
+    await maybeProactiveRefreshQqSession()
+    const cacheKey = currentPlatformCacheKey('qqmusic')
+    const cookie = getUserQqCookie()
+    const session = getUserQqSession()
+
+    if (!cookie && !session && !DEMO_MODE) {
+      await clearPlatformCache(cacheKey)
+      qqData.value = {
+        logged_in: false,
+        uin: '',
+        nickname: '',
+        liked_playlist_id: '',
+        total: 0,
+        songs: [],
+        playlists: [],
+      }
+      qqLoaded.value = true
+      return
+    }
+
+    if (!force && (cookie || DEMO_MODE)) {
+      const cached = await readPlatformCache<any>(cacheKey, cookie || 'demo')
+      if (cached && cached.logged_in) {
+        qqData.value = cached
+        qqLoaded.value = true
+        return
+      }
+    }
+
+    const query = force ? '?refresh=1' : ''
+    const res = await apiGet<any>(`/qqmusic/likes${query}`, qqUserHeaders())
+
+    if (res?.refreshed_cookie) {
+      setUserQqCookie(String(res.refreshed_cookie))
+      setUserQqSession(String(res.refreshed_session_bundle || session), res.expires_at ?? null)
+      refreshPersonalLoginState()
+      showActionNotice(bi('QQ 音乐个人 Key 已自动续期', 'Personal QQ Music key auto-renewed'))
+    }
+
+    if (res?.reauth_required) {
+      clearUserQqCookie()
+      await clearPlatformCache(cacheKey)
+      refreshPersonalLoginState()
+      qqData.value = res
+      qqLoaded.value = true
+      if (res?.message) showActionError(String(res.message))
+      return
+    }
+
+    const compacted = res?.logged_in ? compactQqLikesData(res) : res
+    qqData.value = compacted
     qqLoaded.value = true
+    if (compacted?.logged_in) {
+      await writePlatformCache(cacheKey, getUserQqCookie() || 'demo', compacted)
+    }
   } catch (e: any) {
     qqError.value = String(e?.message ?? e)
   } finally {
@@ -431,12 +542,40 @@ async function loadBiliCollections(force = false, explicitMid?: string) {
   biliError.value = ''
   try {
     const midStr = (explicitMid !== undefined ? explicitMid : biliUidInput.value).trim()
-    const query = midStr && /^\d+$/.test(midStr) ? `?mid=${encodeURIComponent(midStr)}` : ''
-    biliData.value = await apiGet<any>(`/bilibili/user/collections${query}`, bilibiliUserHeaders())
+    const validMid = midStr && /^\d+$/.test(midStr) ? midStr : ''
+    const cookie = getUserBilibiliCookie()
+    const cacheKey = currentPlatformCacheKey('bilibili', validMid || 'self')
+    const cacheSecret = `${validMid}:${cookie || (DEMO_MODE ? 'demo' : '')}`
+
+    if (!validMid && !cookie && !DEMO_MODE) {
+      await clearPlatformCache(cacheKey)
+      biliData.value = { logged_in: false, mid: null, uname: '', created: [], collected: [], warnings: [] }
+      biliLoaded.value = true
+      return
+    }
+
+    if (!force) {
+      const cached = await readPlatformCache<any>(cacheKey, cacheSecret, 30 * 60 * 1000)
+      if (cached) {
+        biliData.value = cached
+        biliLoaded.value = true
+        return
+      }
+    }
+
+    const params = new URLSearchParams()
+    if (validMid) params.set('mid', validMid)
+    if (force) params.set('refresh', '1')
+    const qs = params.toString()
+    const res = await apiGet<any>(`/bilibili/user/collections${qs ? `?${qs}` : ''}`, bilibiliUserHeaders())
+    biliData.value = res
     biliLoaded.value = true
-    if (midStr && /^\d+$/.test(midStr)) {
+    if (res && (!Array.isArray(res.warnings) || res.warnings.length === 0)) {
+      await writePlatformCache(cacheKey, cacheSecret, res, 30 * 60 * 1000)
+    }
+    if (validMid) {
       try {
-        localStorage.setItem(BILI_UID_STORAGE_KEY, midStr)
+        localStorage.setItem(BILI_UID_STORAGE_KEY, validMid)
       } catch {
         // ignore
       }
@@ -636,6 +775,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (loadMoreFrame) cancelAnimationFrame(loadMoreFrame)
+  if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer)
 })
 </script>
 

@@ -45,6 +45,7 @@ _BILIBILI_LOCALE_JSON = json.dumps(
     separators=(",", ":"),
 )
 _BILIBILI_QR_SESSION_TTL_S = 300.0
+_BILIBILI_QR_MAX_SESSIONS = 32
 _BILIBILI_PLAYWRIGHT_TIMEOUT_MS = 20000
 _BILIBILI_SUBTITLE_RESOURCE_RE = re.compile(r"(aisubtitle\.hdslb\.com|subtitle|caption)", re.IGNORECASE)
 _PLAYWRIGHT_RUNTIME_CHECK_TIMEOUT_S = 8.0
@@ -58,6 +59,7 @@ class _BilibiliQrSession:
     client: httpx.AsyncClient
     qrcode_key: str
     qr_url: str
+    scope: str = "admin"
     created_at: float = field(default_factory=time.time)
     authorized_cookie: str = ""
     closed: bool = False
@@ -262,8 +264,9 @@ async def close_all_bilibili_qr_sessions() -> None:
             logger.warning("failed to close bilibili qr session client: %s", session.session_id)
 
 
-async def start_bilibili_qr_login_session() -> dict[str, Any]:
+async def start_bilibili_qr_login_session(*, scope: str = "admin") -> dict[str, Any]:
     _ensure_qrcode_available()
+    normalized_scope = (scope or "admin").strip().lower() or "admin"
     client = httpx.AsyncClient(
         timeout=20.0,
         follow_redirects=True,
@@ -303,12 +306,27 @@ async def start_bilibili_qr_login_session() -> dict[str, Any]:
         client=client,
         qrcode_key=qrcode_key,
         qr_url=qr_url,
+        scope=normalized_scope,
     )
     qr_image_base64 = _render_qr_png_base64(qr_url)
 
+    evicted: list[_BilibiliQrSession] = []
     async with _qr_sessions_lock:
         await _cleanup_qr_sessions_locked()
+        # Enforce strict O(1) upper bound on live QR clients to prevent FD / memory exhaustion.
+        while len(_qr_sessions) >= _BILIBILI_QR_MAX_SESSIONS:
+            oldest_id = min(_qr_sessions.items(), key=lambda item: item[1].created_at)[0]
+            old = _qr_sessions.pop(oldest_id, None)
+            if old is not None:
+                old.closed = True
+                evicted.append(old)
         _qr_sessions[session_id] = session
+
+    for old in evicted:
+        try:
+            await old.client.aclose()
+        except Exception:
+            logger.warning("failed to close evicted bilibili qr session client: %s", old.session_id)
 
     return {
         "session_id": session_id,
@@ -365,11 +383,15 @@ async def _finalize_bilibili_qr_session(session: _BilibiliQrSession, auth_url: s
     return cookie
 
 
-async def poll_bilibili_qr_login_session(session_id: str) -> dict[str, Any]:
+async def poll_bilibili_qr_login_session(
+    session_id: str, *, expected_scope: str | None = None
+) -> dict[str, Any]:
     async with _qr_sessions_lock:
         await _cleanup_qr_sessions_locked()
         session = _qr_sessions.get(session_id)
     if session is None:
+        raise KeyError("bilibili qr session not found or expired")
+    if expected_scope is not None and session.scope != expected_scope:
         raise KeyError("bilibili qr session not found or expired")
 
     response = await session.client.get(

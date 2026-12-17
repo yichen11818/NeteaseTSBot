@@ -15,12 +15,37 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
+from http.cookiejar import CookieJar
+import threading
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import HTTPException
 
 from .logger import logger
+
+
+class _StatelessCookieJar(CookieJar):
+    def set_cookie(self, cookie) -> None:  # noqa: ANN001, ARG002
+        return
+
+
+_ORIG_HTTPX_CLIENT = httpx.Client
+_POOLED_SYNC_CLIENT_LOCK = threading.Lock()
+_POOLED_SYNC_CLIENT: httpx.Client | None = None
+
+
+def _get_pooled_sync_client() -> httpx.Client:
+    global _POOLED_SYNC_CLIENT
+    with _POOLED_SYNC_CLIENT_LOCK:
+        if _POOLED_SYNC_CLIENT is None or _POOLED_SYNC_CLIENT.is_closed:
+            _POOLED_SYNC_CLIENT = _ORIG_HTTPX_CLIENT(
+                timeout=_REQUEST_TIMEOUT_S,
+                follow_redirects=True,
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
+                cookies=_StatelessCookieJar(),
+            )
+        return _POOLED_SYNC_CLIENT
 
 _API_ROOT = "https://api.bilibili.com"
 _FAV_PAGE_SIZE = 20
@@ -207,15 +232,23 @@ def _request(path: str, params: dict[str, object], *, cookie: str | None = None)
             }
         )
     try:
-        with httpx.Client(
-            timeout=_REQUEST_TIMEOUT_S,
-            follow_redirects=True,
-            headers=headers,
-            cookies=cookies,
-        ) as client:
-            response = client.get(f"{_API_ROOT}{path}", params=params)
+        if httpx.Client is _ORIG_HTTPX_CLIENT:
+            req_headers = dict(headers)
+            req_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+            client = _get_pooled_sync_client()
+            response = client.get(f"{_API_ROOT}{path}", params=params, headers=req_headers)
             response.raise_for_status()
             payload = response.json()
+        else:
+            with httpx.Client(
+                timeout=_REQUEST_TIMEOUT_S,
+                follow_redirects=True,
+                headers=headers,
+                cookies=cookies,
+            ) as client:
+                response = client.get(f"{_API_ROOT}{path}", params=params)
+                response.raise_for_status()
+                payload = response.json()
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"bilibili collection request failed: {exc}") from exc
     except ValueError as exc:

@@ -7,8 +7,11 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 import backend.main as main
+from backend import bilibili_auth
 from backend.bilibili_collections import CollectionItem, CollectionPreview, UserBilibiliCollection
+from backend.cache_utils import BoundedTTLCache, SlidingWindowRateLimiter, hash_cache_secret, sanitize_personal_cookie
 from backend.qqmusic import QQMusicClient
+from backend.qqmusic_session import QQCredential
 
 
 class QQAndBilibiliLikesCollectionsTests(unittest.TestCase):
@@ -20,6 +23,8 @@ class QQAndBilibiliLikesCollectionsTests(unittest.TestCase):
         main.settings.bilibili_enabled = True
         main._user_qq_qr_sessions.clear()
         main._rapid_finish_timestamps.clear()
+        main._personal_library_cache.clear()
+        main._personal_auth_limiter.clear()
         main.radio_controller.reset_failures()
 
     def tearDown(self) -> None:
@@ -27,6 +32,8 @@ class QQAndBilibiliLikesCollectionsTests(unittest.TestCase):
         main.settings.bilibili_enabled = self._orig_bili_enabled
         main._user_qq_qr_sessions.clear()
         main._rapid_finish_timestamps.clear()
+        main._personal_library_cache.clear()
+        main._personal_auth_limiter.clear()
         main.radio_controller.reset_failures()
 
     def test_qqmusic_likes_never_uses_shared_admin_cookie(self) -> None:
@@ -117,7 +124,7 @@ class QQAndBilibiliLikesCollectionsTests(unittest.TestCase):
         finally:
             main.qqmusic.set_cookie(orig_cookie)
 
-    def test_qqmusic_personal_qr_and_cookie_validate_without_admin_auth(self) -> None:
+    def test_qqmusic_personal_qr_oauth_and_auto_renewal(self) -> None:
         with patch.object(
             QQMusicClient,
             "get_qr_key",
@@ -125,36 +132,209 @@ class QQAndBilibiliLikesCollectionsTests(unittest.TestCase):
         ):
             start = self.client.post("/qqmusic/user/qr/start")
         self.assertEqual(start.status_code, 200)
+        self.assertIn("no-store", start.headers.get("cache-control", ""))
         sid = start.json()["session_id"]
         self.assertTrue(sid)
 
-        async def fake_confirm(self_client: QQMusicClient, _auth_url: str) -> dict:
-            self_client.set_cookie("uin=654321; qqmusic_key=user_qr_key")
-            return {"ok": True, "uin": "654321"}
-
+        issued_cred = QQCredential(
+            musicid=654321,
+            musickey="Q_H_L_initial_musickey_123",
+            openid="OPENID1",
+            access_token="ACCESS1",
+            refresh_token="REFRESH1",
+            refresh_key="RKEY1",
+            musickey_create_time=1797500000,
+            key_expires_in=259200,
+        )
         with (
             patch.object(
                 QQMusicClient,
                 "check_qr_status",
-                new=AsyncMock(return_value={"status": "success", "auth_url": "https://ptlogin/ok"}),
+                new=AsyncMock(return_value={"status": "success", "auth_url": "https://ptlogin/ok?uin=654321&ptsigx=abc"}),
             ),
-            patch.object(QQMusicClient, "confirm_qr_login", new=fake_confirm),
+            patch.object(
+                main.qq_oauth_client,
+                "authorize_from_redirect",
+                new=AsyncMock(return_value=issued_cred),
+            ),
         ):
             chk = self.client.get(f"/qqmusic/user/qr/check?session_id={sid}")
         self.assertEqual(chk.status_code, 200)
-        self.assertEqual(chk.json()["status"], "authorized")
-        self.assertEqual(chk.json()["uin"], "654321")
-        self.assertIn("user_qr_key", chk.json()["cookie"])
+        self.assertIn("no-store", chk.headers.get("cache-control", ""))
+        body = chk.json()
+        self.assertEqual(body["status"], "authorized")
+        self.assertEqual(body["uin"], "654321")
+        self.assertIn("Q_H_L_initial_musickey_123", body["cookie"])
+        self.assertTrue(body["has_renewal"])
+        bundle = body["session_bundle"]
+        self.assertTrue(bundle)
+        # Encrypted bundle must NOT expose plaintext refresh tokens.
+        self.assertNotIn("REFRESH1", bundle)
+        self.assertNotIn("RKEY1", bundle)
+
+        # Explicit /qqmusic/user/refresh rotates the musickey using the encrypted bundle.
+        refreshed_cred = QQCredential(
+            musicid=654321,
+            musickey="Q_H_L_rotated_musickey_456",
+            openid="OPENID1",
+            access_token="ACCESS2",
+            refresh_token="REFRESH2",
+            refresh_key="RKEY2",
+            musickey_create_time=1797600000,
+            key_expires_in=259200,
+        )
+        with patch.object(
+            main.qq_oauth_client,
+            "refresh",
+            new=AsyncMock(return_value=("refreshed", refreshed_cred)),
+        ):
+            r = self.client.post("/qqmusic/user/refresh", json={"session_bundle": bundle})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["ok"])
+        self.assertIn("Q_H_L_rotated_musickey_456", r.json()["cookie"])
+        self.assertTrue(r.json()["session_bundle"])
+
+        # Reactive refresh inside /qqmusic/likes when initial musickey gets code=1000.
+        with (
+            patch.object(
+                QQMusicClient,
+                "get_user_playlists",
+                new=AsyncMock(
+                    side_effect=[
+                        {"code": 1000, "msg": "expired"},
+                        {"code": 0, "data": {"hostname": "Alice", "disslist": []}},
+                    ]
+                ),
+            ),
+            patch.object(
+                QQMusicClient,
+                "get_user_collected_playlists",
+                new=AsyncMock(return_value={"code": 0, "data": {"cdlist": []}}),
+            ),
+            patch.object(
+                main.qq_oauth_client,
+                "refresh",
+                new=AsyncMock(return_value=("refreshed", refreshed_cred)),
+            ),
+        ):
+            likes_res = self.client.get(
+                "/qqmusic/likes",
+                headers={
+                    "X-QQMusic-Cookie": "uin=654321; qqmusic_key=expired_key",
+                    "X-QQMusic-Session": bundle,
+                },
+            )
+        self.assertEqual(likes_res.status_code, 200)
+        likes_body = likes_res.json()
+        self.assertTrue(likes_body["logged_in"])
+        self.assertEqual(likes_body["nickname"], "Alice")
+        self.assertIn("Q_H_L_rotated_musickey_456", likes_body["refreshed_cookie"])
+
+        # Expired cookie WITHOUT renewal bundle must report reauth_required instead of fake empty logged_in=True.
+        with patch.object(
+            QQMusicClient,
+            "get_user_playlists",
+            new=AsyncMock(return_value={"code": 1000, "msg": "not logged in"}),
+        ):
+            expired_res = self.client.get(
+                "/qqmusic/likes?refresh=1",
+                headers={"X-QQMusic-Cookie": "uin=654321; qqmusic_key=dead_key"},
+            )
+        self.assertEqual(expired_res.status_code, 200)
+        self.assertFalse(expired_res.json()["logged_in"])
+        self.assertTrue(expired_res.json().get("reauth_required"))
 
         with patch.object(
             QQMusicClient,
             "get_user_playlists",
             new=AsyncMock(return_value={"code": 0, "data": {"hostname": "Alice", "disslist": []}}),
         ):
-            val = self.client.post("/qqmusic/user/cookie/validate", json={"cookie": "uin=654321; qqmusic_key=ok"})
+            val = self.client.post(
+                "/qqmusic/user/cookie/validate",
+                json={"cookie": "uin=654321; qqmusic_key=ok; unrelated_tracker=dropme"},
+            )
         self.assertEqual(val.status_code, 200)
         self.assertEqual(val.json()["uin"], "654321")
         self.assertEqual(val.json()["nickname"], "Alice")
+        self.assertNotIn("unrelated_tracker", val.json()["cookie"])
+
+    def test_legacy_qqmusic_user_endpoints_isolated_from_shared_bot_cookie(self) -> None:
+        orig_cookie = main.qqmusic.get_cookie()
+        try:
+            main.qqmusic.set_cookie("uin=888888; qqmusic_key=admin_vip_secret")
+            # Anonymous requests must return 401 and NOT expose server admin account.
+            self.assertEqual(self.client.get("/qqmusic/user/info").status_code, 401)
+            self.assertEqual(self.client.get("/qqmusic/user/playlists").status_code, 401)
+
+            # Requests with personal cookie must NOT overwrite global shared qqmusic singleton.
+            with patch.object(
+                QQMusicClient,
+                "get_user_playlists",
+                new=AsyncMock(return_value={"code": 0, "data": {"hostname": "Bob", "disslist": []}}),
+            ):
+                res = self.client.get(
+                    "/qqmusic/user/playlists",
+                    headers={"X-QQMusic-Cookie": "uin=111222; qqmusic_key=bob_key"},
+                )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(main.qqmusic.get_uin(), "888888")
+        finally:
+            main.qqmusic.set_cookie(orig_cookie)
+
+    def test_bounded_cache_rate_limiter_cookie_sanitizer_and_bilibili_qr_scope(self) -> None:
+        import asyncio
+
+        # 1. BoundedTTLCache O(1) LRU + byte cap + TTL
+        cache = BoundedTTLCache(max_entries=2, max_total_bytes=2048, default_ttl_s=60.0)
+        self.assertTrue(cache.set("k1", {"v": "a"}, now=100.0))
+        self.assertTrue(cache.set("k2", {"v": "b"}, now=100.0))
+        # Touch k1 so k2 becomes LRU
+        self.assertEqual(cache.get("k1", now=101.0), {"v": "a"})
+        self.assertTrue(cache.set("k3", {"v": "c"}, now=102.0))
+        self.assertIsNone(cache.get("k2", now=102.0))
+        self.assertEqual(cache.get("k1", now=102.0), {"v": "a"})
+        # Expired TTL
+        self.assertIsNone(cache.get("k1", now=170.0))
+        self.assertNotEqual(hash_cache_secret("secret_cookie"), "secret_cookie")
+
+        # 2. SlidingWindowRateLimiter
+        limiter = SlidingWindowRateLimiter(max_requests=2, window_s=10.0, max_keys=16)
+        self.assertEqual(limiter.allow("ip1", now=10.0)[0], True)
+        self.assertEqual(limiter.allow("ip1", now=11.0)[0], True)
+        allowed, retry_after = limiter.allow("ip1", now=12.0)
+        self.assertFalse(allowed)
+        self.assertGreaterEqual(retry_after, 7.0)
+        self.assertEqual(limiter.allow("ip1", now=21.0)[0], True)
+
+        # 3. Minimal cookie field pruning
+        pruned_bili = sanitize_personal_cookie("bilibili", "SESSDATA=s1; bili_jct=j1; _ga=junk; random_track=xyz")
+        self.assertIn("SESSDATA=s1", pruned_bili)
+        self.assertIn("bili_jct=j1", pruned_bili)
+        self.assertNotIn("_ga", pruned_bili)
+        self.assertNotIn("random_track", pruned_bili)
+
+        # 4. Bilibili QR scope isolation (admin session cannot be polled by user scope)
+        class _DummyClient:
+            async def aclose(self) -> None:
+                return
+
+        async def _check_scope() -> None:
+            async with bilibili_auth._qr_sessions_lock:
+                bilibili_auth._qr_sessions["admin-only-sid"] = bilibili_auth._BilibiliQrSession(
+                    session_id="admin-only-sid",
+                    client=_DummyClient(),  # type: ignore[arg-type]
+                    qrcode_key="qk",
+                    qr_url="https://bili/qr",
+                    scope="admin",
+                )
+            try:
+                with self.assertRaises(KeyError):
+                    await bilibili_auth.poll_bilibili_qr_login_session("admin-only-sid", expected_scope="user")
+            finally:
+                async with bilibili_auth._qr_sessions_lock:
+                    bilibili_auth._qr_sessions.pop("admin-only-sid", None)
+
+        asyncio.run(_check_scope())
 
     def test_qqmusic_playlist_detail_and_queue_endpoint(self) -> None:
         detail_resp = {
