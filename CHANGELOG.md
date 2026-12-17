@@ -2,6 +2,14 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.5](docs/releases/v1.4.5.md) - 2026-12-17
+
+- **个人多平台喜欢/收藏隔离与 QQ/B 站扩展**：在「我的喜欢」「本地收藏」与统一歌单详情页新增 QQ 音乐喜欢/歌单及 B 站收藏夹/合集/分 P 支持；个人喜欢接口严格按浏览器请求头隔离，新增免管理员登录的个人扫码与 Cookie 弹窗，遗留 `/qqmusic/user/{info,playlists}` 彻底杜绝回退或污染全局管理员 Cookie
+- **QQ 音乐个人 OAuth 扫码修复与自动续 Key**：修复 `/qqmusic/user/qr/check` 补全 OAuth 重定向换取 `musickey` 与 Fernet 加密 `session_bundle`，新增 `POST /qqmusic/user/refresh` 及失效自动无感续期
+- **网易云内置跨源解灰与本地收藏自愈**：外置 `/song/url/match` 失效时，后端经 `/song/detail` 校验真曲目后自动回退本机已启用的 QQ 音乐 / 酷狗严格匹配取流（配 `O(1)` 有界引用缓存）；前端本地收藏自动跨源修复失效旧 ID / 误归类 QQ 封面并原地更新 `localStorage`，同步修复 `buildNeteaseQueuePayload` 规范 ID 优先级与 `HistoryView` Top 重播参数错误
+- **语音重连防崩溃与防闪烁加固**：修复 `vendor/tsclientlib-0.2.0` 重连二次 poll panic 与通道关闭误报播完；保留握手失败指数退避并对 `ConnectFailedBanned` 强制 ≥ 30s 退避；后端永不断歌电台新增断连门禁、最小触发间隔与极短播完熔断
+- **安全性与 O(1) 缓存/传输性能优化**：新增个人认证 IP 限流、`no-store` 响应头、B 站扫码会话池上限/作用域隔离、绕过 SSE `/events` 的 GZip 压缩、后端 `BoundedTTLCache`（`O(1)` LRU / 8 MiB 上限）、无状态 `httpx` 连接池与前端 IndexedDB 紧凑缓存 / `WeakMap` 搜索 / 120ms 防抖
+
 ## [v1.4.4](docs/releases/v1.4.4.md) - 2026-12-16
 
 - **播放完成后自动移出队列（`backend.remove_played_from_queue`）**：在设置页「队列与播控行为」新增独立开关（默认关闭，支持 `TSBOT_REMOVE_PLAYED_FROM_QUEUE` 环境变量，即时生效）；顺序 / 随机播放下自然切歌、睡眠定时结束或自动衔接永不断歌电台时自动移出已播曲目，单曲/列表循环模式自动保护且保留历史记录；新增队列删除 SSE 实时广播与队列页「播完自动移出」状态胶囊
