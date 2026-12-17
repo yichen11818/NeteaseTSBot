@@ -34,7 +34,11 @@ from .bilibili_collections import (
     CollectionItem,
     CollectionPreview,
     CollectionRef,
+    UserBilibiliCollection,
+    canonical_collection_url,
     fetch_collection,
+    fetch_user_collected_folders,
+    fetch_user_created_folders,
     parse_collection_url,
     season_ref_from_view,
 )
@@ -674,6 +678,12 @@ class AddBilibiliCollectionRequest(BaseModel):
     collection_id: int | None = None
     mid: int | None = None
     limit: int = 100
+    play_now: bool = False
+
+
+class AddQQMusicPlaylistRequest(BaseModel):
+    playlist_id: str
+    play_first: bool = False
 
 
 class VolumeUpdateRequest(BaseModel):
@@ -8044,8 +8054,16 @@ def _multi_page_collection_preview(view_data: dict, video_id: str, *, limit: int
     if not items:
         return None
     return CollectionPreview(
-        "pages", 0, None, str(base.get("title") or video_id), len(parts), items,
+        "pages",
+        0,
+        None,
+        str(base.get("title") or video_id),
+        len(parts),
+        items,
         len(parts) > len(items),
+        cover=str(base.get("artwork_url") or ""),
+        creator=str(base.get("artist") or ""),
+        description=str(view_data.get("desc") or "").strip(),
     )
 
 
@@ -8087,6 +8105,11 @@ async def _resolve_and_fetch_bilibili_collection(
 
 
 def _bilibili_collection_payload(preview) -> dict:
+    first_bvid = preview.items[0].bvid if preview.items else ""
+    url = canonical_collection_url(preview.kind, preview.id, preview.mid, video_id=first_bvid)
+    cover = str(getattr(preview, "cover", "") or "")
+    if not cover and preview.items:
+        cover = str(preview.items[0].artwork_url or "")
     return {
         "kind": preview.kind,
         "id": preview.id,
@@ -8094,9 +8117,14 @@ def _bilibili_collection_payload(preview) -> dict:
         "title": preview.title,
         "total": preview.total,
         "truncated": preview.truncated,
+        "cover": cover,
+        "creator": str(getattr(preview, "creator", "") or ""),
+        "description": str(getattr(preview, "description", "") or ""),
+        "url": url,
         "items": [
             {
                 "video_id": item.bvid,
+                "track_id": item.track_id or f"bilibili:{item.bvid}",
                 "title": item.title,
                 "duration_ms": item.duration_ms,
                 "artwork_url": item.artwork_url,
@@ -8105,6 +8133,88 @@ def _bilibili_collection_payload(preview) -> dict:
             for item in preview.items
         ],
     }
+
+
+def _serialize_user_bilibili_collection(item: UserBilibiliCollection) -> dict[str, Any]:
+    return {
+        "kind": item.kind,
+        "id": item.id,
+        "mid": item.mid,
+        "title": item.title,
+        "cover": item.cover,
+        "media_count": item.media_count,
+        "creator": item.creator,
+        "category": item.category,
+        "attr": item.attr,
+        "intro": item.intro,
+        "url": item.url,
+    }
+
+
+@app.get("/bilibili/user/collections")
+async def bilibili_user_collections(mid: int | None = None) -> dict:
+    _require_source_enabled(settings.bilibili_enabled, "B站")
+    cookie = _get_admin_bilibili_cookie_or_none()
+
+    def work() -> dict[str, Any]:
+        target_mid = mid if (mid is not None and mid > 0) else None
+        uname = ""
+        logged_in = False
+
+        if cookie:
+            try:
+                nav = _fetch_bilibili_nav_sync(cookie)
+                if bool(nav.get("isLogin")):
+                    logged_in = True
+                    nav_mid = _coerce_positive_int(nav.get("mid"))
+                    if target_mid is None:
+                        target_mid = nav_mid
+                        uname = str(nav.get("uname") or "").strip()
+                    elif nav_mid == target_mid:
+                        uname = str(nav.get("uname") or "").strip()
+            except Exception as exc:
+                logger.warning("bilibili nav lookup failed while listing user collections: %s", exc)
+
+        if target_mid is None:
+            return {
+                "logged_in": False,
+                "mid": None,
+                "uname": "",
+                "created": [],
+                "collected": [],
+            }
+
+        created_err = ""
+        collected_err = ""
+        try:
+            created = fetch_user_created_folders(
+                target_mid,
+                cookie=cookie,
+                default_creator=uname,
+            )
+        except HTTPException as exc:
+            created = []
+            created_err = str(exc.detail or "获取创建的收藏夹失败")
+
+        try:
+            collected = fetch_user_collected_folders(target_mid, cookie=cookie)
+        except HTTPException as exc:
+            collected = []
+            collected_err = str(exc.detail or "获取收藏的收藏夹/合集失败")
+
+        if not created and not collected and created_err and collected_err:
+            raise HTTPException(status_code=502, detail=created_err)
+
+        return {
+            "logged_in": logged_in,
+            "mid": target_mid,
+            "uname": uname,
+            "created": [_serialize_user_bilibili_collection(item) for item in created],
+            "collected": [_serialize_user_bilibili_collection(item) for item in collected],
+            "warnings": [msg for msg in (created_err, collected_err) if msg],
+        }
+
+    return await asyncio.to_thread(work)
 
 
 @app.get("/bilibili/video/pages")
@@ -8130,10 +8240,22 @@ async def bilibili_video_pages(video_id: str) -> dict:
 
 
 @app.get("/bilibili/collections/resolve")
-async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
+async def bilibili_collection_resolve(
+    url: str = "",
+    kind: str = "",
+    collection_id: int | None = None,
+    mid: int | None = None,
+    limit: int = 12,
+) -> dict:
     _require_source_enabled(settings.bilibili_enabled, "B站")
     limit = max(1, min(int(limit or 12), 200))
-    req = AddBilibiliCollectionRequest(url=url, limit=limit)
+    req = AddBilibiliCollectionRequest(
+        url=url,
+        kind=kind,
+        collection_id=collection_id,
+        mid=mid,
+        limit=limit,
+    )
     preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
     return _bilibili_collection_payload(preview)
 
@@ -8183,6 +8305,15 @@ async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> di
     logger.info(
         "queued %s videos from bilibili %s %s", len(ids), preview.kind, preview.id
     )
+    if req.play_now and ids:
+        await _continue_auto_play(
+            None,
+            repeat_finished=False,
+            preferred_item_id=int(ids[0]),
+            requested_by="web",
+        )
+    else:
+        await _auto_start_if_idle(requested_by="web")
     return {
         "ok": True,
         "kind": preview.kind,
@@ -10102,9 +10233,252 @@ async def admin_bilibili_qr_check(
     }
 
 
+def _sanitize_media_url(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        return f"https:{raw}"
+    if raw.lower().startswith("http://"):
+        return "https://" + raw[7:]
+    if raw.lower().startswith("https://"):
+        return raw
+    return ""
+
+
+def _hydrate_qqmusic_cookie(request: Request | None = None) -> str:
+    header_cookie = ""
+    if request is not None:
+        header_cookie = (request.headers.get("X-QQMusic-Cookie") or "").strip()
+    if header_cookie:
+        qqmusic.set_cookie(header_cookie)
+        return header_cookie
+    session = new_session()
+    try:
+        cookie = _get_admin_qqmusic_cookie(session)
+    finally:
+        session.close()
+    if cookie:
+        qqmusic.set_cookie(cookie)
+    return cookie
+
+
+def _normalize_qqmusic_playlist_summary(
+    raw: dict[str, Any],
+    *,
+    category: str,
+    default_creator: str = "",
+) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    raw_id = raw.get("tid") if category == "created" else (raw.get("dissid") or raw.get("disstid") or raw.get("tid"))
+    playlist_id = _coerce_positive_int(raw_id)
+    if playlist_id is None:
+        return None
+    dirid = int(raw.get("dirid") or 0) if str(raw.get("dirid") or "").lstrip("-").isdigit() else 0
+    name = str(raw.get("diss_name") or raw.get("dissname") or raw.get("title") or "").strip()
+    if not name:
+        return None
+    cover = _sanitize_media_url(raw.get("diss_cover") or raw.get("logo") or raw.get("picurl") or "")
+    song_count = _coerce_positive_int(raw.get("song_cnt") or raw.get("songnum") or raw.get("total_song_num")) or 0
+    play_count = _coerce_positive_int(raw.get("listen_num") or raw.get("listennum")) or 0
+    creator_name = str(raw.get("nickname") or raw.get("creator_name") or default_creator).strip()
+    is_liked = category == "created" and (dirid == 201 or name == "我喜欢")
+    return {
+        "id": str(playlist_id),
+        "source": "qqmusic",
+        "kind": "playlist",
+        "name": name,
+        "coverImgUrl": cover,
+        "song_count": song_count,
+        "trackCount": song_count,
+        "playCount": play_count,
+        "dirid": dirid,
+        "is_liked": is_liked,
+        "category": category,
+        "creator": {"nickname": creator_name} if creator_name else None,
+        "url": f"https://y.qq.com/n/ryqq/playlist/{playlist_id}",
+    }
+
+
+def _normalize_qqmusic_detail_payload(detail: dict[str, Any], playlist_id: str) -> dict[str, Any]:
+    if not isinstance(detail, dict) or detail.get("code") not in (0, "0"):
+        raise HTTPException(status_code=502, detail="QQ 音乐未返回歌单详情，请检查歌单是否可访问")
+    cdlist = detail.get("cdlist")
+    if isinstance(cdlist, list) and not cdlist:
+        raise HTTPException(status_code=404, detail="QQ 音乐歌单不存在或不可访问")
+    if not isinstance(cdlist, list) or not isinstance(cdlist[0], dict):
+        raise HTTPException(status_code=502, detail="QQ 音乐返回了无效的歌单详情")
+    cd = cdlist[0]
+    raw_songs = cd.get("songlist") if isinstance(cd.get("songlist"), list) else []
+    tracks: list[dict[str, Any]] = []
+    for song in raw_songs:
+        if not isinstance(song, dict):
+            continue
+        norm = _normalize_qqmusic_song(song)
+        if norm is None:
+            continue
+        singers = [
+            {"name": str(s.get("name") or "").strip()}
+            for s in (song.get("singer") or [])
+            if isinstance(s, dict) and str(s.get("name") or "").strip()
+        ]
+        if not singers and norm["artist"]:
+            singers = [{"name": norm["artist"]}]
+        tracks.append(
+            {
+                **norm,
+                "id": str(song.get("songid") or norm["song_mid"]),
+                "name": norm["title"],
+                "ar": singers,
+                "al": {
+                    "name": norm["album"],
+                    "picUrl": norm["artwork_url"],
+                },
+                "dt": norm["duration_ms"],
+            }
+        )
+
+    cover = _sanitize_media_url(cd.get("logo") or "")
+    if not cover and tracks:
+        cover = str(tracks[0].get("artwork_url") or "")
+    creator_nick = str(cd.get("nickname") or "").strip()
+    creator_avatar = _sanitize_media_url(cd.get("headurl") or "")
+    disstid = str(cd.get("disstid") or playlist_id).strip() or playlist_id
+    return {
+        "playlist": {
+            "id": disstid,
+            "source": "qqmusic",
+            "kind": "playlist",
+            "name": str(cd.get("dissname") or f"QQ 音乐歌单 {disstid}").strip(),
+            "coverImgUrl": cover,
+            "description": str(cd.get("desc") or "").strip(),
+            "playCount": _coerce_positive_int(cd.get("visitnum")) or 0,
+            "trackCount": _coerce_positive_int(cd.get("total_song_num")) or len(tracks),
+            "createTime": (_coerce_positive_int(cd.get("ctime")) or 0) * 1000,
+            "creator": {
+                "nickname": creator_nick,
+                "avatarUrl": creator_avatar,
+            },
+            "url": f"https://y.qq.com/n/ryqq/playlist/{disstid}",
+            "tracks": tracks,
+        }
+    }
+
+
+@app.get("/qqmusic/likes")
+async def qqmusic_likes(request: Request) -> dict:
+    """获取 QQ 音乐当前登录账号的「我喜欢」歌曲列表以及自建/收藏歌单"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    cookie = _hydrate_qqmusic_cookie(request)
+    if not cookie or not qqmusic.get_uin():
+        return {
+            "logged_in": False,
+            "uin": "",
+            "nickname": "",
+            "liked_playlist_id": "",
+            "total": 0,
+            "songs": [],
+            "playlists": [],
+        }
+
+    try:
+        created_raw = await qqmusic.get_user_playlists()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"获取 QQ 音乐歌单失败: {exc}") from exc
+
+    created_data = created_raw.get("data") if isinstance(created_raw, dict) else {}
+    if not isinstance(created_data, dict):
+        created_data = {}
+    hostname = str(created_data.get("hostname") or "").strip()
+    raw_created_list = created_data.get("disslist") if isinstance(created_data.get("disslist"), list) else []
+
+    playlists: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    liked_summary: dict[str, Any] | None = None
+
+    for item in raw_created_list:
+        summary = _normalize_qqmusic_playlist_summary(item, category="created", default_creator=hostname)
+        if not summary:
+            continue
+        if summary["id"] in seen_ids:
+            continue
+        seen_ids.add(summary["id"])
+        playlists.append(summary)
+        if summary["is_liked"] and liked_summary is None:
+            liked_summary = summary
+
+    # Collected playlists are best-effort so created playlists + liked songs still succeed if unavailable.
+    try:
+        collected_raw = await qqmusic.get_user_collected_playlists(sin=0, ein=100)
+        collected_data = collected_raw.get("data") if isinstance(collected_raw, dict) else {}
+        cdlist = collected_data.get("cdlist") if isinstance(collected_data, dict) else []
+        if isinstance(cdlist, list):
+            for item in cdlist:
+                summary = _normalize_qqmusic_playlist_summary(item, category="collected")
+                if not summary or summary["id"] in seen_ids:
+                    continue
+                seen_ids.add(summary["id"])
+                playlists.append(summary)
+    except Exception as exc:
+        logger.debug("QQ Music collected playlists fetch skipped: %s", exc)
+
+    liked_playlist_id = liked_summary["id"] if liked_summary else ""
+    songs: list[dict[str, Any]] = []
+    total = 0
+
+    if liked_playlist_id:
+        try:
+            detail_raw = await qqmusic.get_song_list(liked_playlist_id)
+            normalized_detail = _normalize_qqmusic_detail_payload(detail_raw, liked_playlist_id)
+            pl = normalized_detail["playlist"]
+            songs = pl["tracks"]
+            total = int(pl.get("trackCount") or len(songs))
+            if liked_summary is not None and not liked_summary.get("coverImgUrl") and pl.get("coverImgUrl"):
+                liked_summary["coverImgUrl"] = pl["coverImgUrl"]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"获取 QQ 音乐「我喜欢」歌曲失败: {exc}") from exc
+
+    return {
+        "logged_in": True,
+        "uin": qqmusic.get_uin(),
+        "nickname": hostname,
+        "liked_playlist_id": liked_playlist_id,
+        "total": total,
+        "songs": songs,
+        "playlists": playlists,
+    }
+
+
+@app.get("/qqmusic/playlist/{playlist_id}/detail")
+async def qqmusic_playlist_detail_normalized(playlist_id: str, request: Request) -> dict:
+    """获取标准化后的 QQ 音乐歌单详情（对齐网易云歌单详情结构）"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _hydrate_qqmusic_cookie(request)
+    try:
+        detail = await qqmusic.get_song_list(playlist_id)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="QQ 音乐歌单获取失败，请稍后重试") from exc
+    return _normalize_qqmusic_detail_payload(detail, playlist_id)
+
+
+@app.post("/queue/qqmusic/playlist")
+async def add_queue_qqmusic_playlist(req: AddQQMusicPlaylistRequest) -> dict:
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    pid = str(req.playlist_id or "").strip()
+    if not pid:
+        raise HTTPException(status_code=400, detail="playlist_id is required")
+    result = await _enqueue_qq_playlist_by_id(pid, requested_by="web", play_first=bool(req.play_first))
+    return {"ok": True, **result}
+
+
 @app.get("/qqmusic/user/info")
-async def qqmusic_user_info() -> dict:
+async def qqmusic_user_info(request: Request) -> dict:
     """获取QQ音乐用户信息"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _hydrate_qqmusic_cookie(request)
     try:
         return await qqmusic.get_user_info()
     except Exception as e:
@@ -10112,8 +10486,10 @@ async def qqmusic_user_info() -> dict:
 
 
 @app.get("/qqmusic/user/playlists")
-async def qqmusic_user_playlists() -> dict:
+async def qqmusic_user_playlists(request: Request) -> dict:
     """获取QQ音乐用户歌单"""
+    _require_source_enabled(settings.qqmusic_enabled, "QQ 音乐")
+    _hydrate_qqmusic_cookie(request)
     try:
         return await qqmusic.get_user_playlists()
     except Exception as e:

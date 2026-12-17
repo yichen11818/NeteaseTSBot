@@ -37,12 +37,21 @@ export type ParsedTrackRef = {
   item_id?: string
 }
 
+export type FavoritePlaylistSource = 'netease' | 'qqmusic' | 'bilibili'
+export type FavoritePlaylistKind = 'playlist' | 'fav' | 'season' | 'pages'
+
 export type FavoritePlaylist = {
-  id: number
+  id: number | string
+  key?: string
+  source?: FavoritePlaylistSource
+  kind?: FavoritePlaylistKind
+  mid?: number | string
+  url?: string
   name: string
   coverImgUrl?: string
   picUrl?: string
   playCount?: number
+  trackCount?: number
   creator?: { nickname?: string }
   _fav_at?: number
 }
@@ -518,27 +527,155 @@ function normalizeSong(input: any): FavoriteSong | null {
   }
 }
 
-function normalizePlaylist(input: any): FavoritePlaylist | null {
-  const id = Number(input?.id)
-  if (!Number.isFinite(id) || id <= 0) return null
+function sanitizeCoverUrl(value: any): string | undefined {
+  const raw = normalizeProtocolUrl(value)
+  if (!raw || raw.startsWith('?')) return undefined
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('/')) return raw
+  return undefined
+}
 
-  const name = String(input?.name || '').trim()
+export function getFavoritePlaylistSource(input: any): FavoritePlaylistSource {
+  const rawSource = String(input?.source ?? '').trim().toLowerCase()
+  if (rawSource === 'qqmusic' || rawSource === 'bilibili' || rawSource === 'netease') {
+    return rawSource
+  }
+  const rawKey = String(input?.key ?? '').trim().toLowerCase()
+  if (rawKey.startsWith('qqmusic:')) return 'qqmusic'
+  if (rawKey.startsWith('bilibili:')) return 'bilibili'
+  const rawKind = String(input?.kind ?? '').trim().toLowerCase()
+  if (rawKind === 'fav' || rawKind === 'season' || rawKind === 'pages') return 'bilibili'
+  const rawUrl = String(input?.url ?? '').trim()
+  if (isBilibiliUrl(rawUrl)) return 'bilibili'
+  if (/(?:^|\/\/|\.)y\.qq\.com\//i.test(rawUrl)) return 'qqmusic'
+  return 'netease'
+}
+
+export function getFavoritePlaylistKind(
+  input: any,
+  source: FavoritePlaylistSource = getFavoritePlaylistSource(input),
+): FavoritePlaylistKind {
+  if (source === 'bilibili') {
+    const rawKind = String(input?.kind ?? '').trim().toLowerCase()
+    if (rawKind === 'season' || rawKind === 'pages' || rawKind === 'fav') {
+      return rawKind
+    }
+    const rawKey = String(input?.key ?? '').trim().toLowerCase()
+    if (rawKey.startsWith('bilibili:season:')) return 'season'
+    if (rawKey.startsWith('bilibili:pages:')) return 'pages'
+    return 'fav'
+  }
+  return 'playlist'
+}
+
+function normalizePlaylistIdentifier(
+  input: any,
+  source: FavoritePlaylistSource,
+  kind: FavoritePlaylistKind,
+): number | string | null {
+  if (source === 'bilibili' && kind === 'pages') {
+    const bvid =
+      normalizeBilibiliVideoId(input?.id)
+      || normalizeBilibiliVideoId(input?.video_id)
+      || normalizeBilibiliVideoId(input?.url)
+    return bvid || null
+  }
+  const raw = String(input?.id ?? input?.collection_id ?? '').trim()
+  if (!raw) return null
+  if (source === 'netease') {
+    const num = Number(raw)
+    return Number.isFinite(num) && num > 0 ? num : null
+  }
+  if (/^\d+$/.test(raw) && Number(raw) > 0) {
+    return source === 'bilibili' ? Number(raw) : raw
+  }
+  return source === 'qqmusic' ? raw : null
+}
+
+export function getFavoritePlaylistKey(input: any): string {
+  if (typeof input === 'number') {
+    return Number.isFinite(input) && input > 0 ? `netease:${input}` : ''
+  }
+  if (typeof input === 'string') {
+    const raw = input.trim()
+    if (!raw) return ''
+    if (raw.includes(':')) return raw
+    const num = Number(raw)
+    return Number.isFinite(num) && num > 0 ? `netease:${num}` : ''
+  }
+  if (!input || typeof input !== 'object') return ''
+
+  const source = getFavoritePlaylistSource(input)
+  const kind = getFavoritePlaylistKind(input, source)
+  const id = normalizePlaylistIdentifier(input, source, kind)
+  if (id === null || id === '') {
+    const rawKey = String(input?.key ?? '').trim()
+    return rawKey.includes(':') ? rawKey : ''
+  }
+  if (source === 'bilibili') {
+    return `bilibili:${kind}:${id}`
+  }
+  return `${source}:${id}`
+}
+
+export function buildFavoritePlaylistRoute(pl: FavoritePlaylist): string {
+  const source = getFavoritePlaylistSource(pl)
+  const kind = getFavoritePlaylistKind(pl, source)
+  const id = encodeURIComponent(String(pl.id))
+  if (source === 'netease') {
+    return `/playlist/${id}`
+  }
+  const params = new URLSearchParams()
+  params.set('source', source)
+  if (source === 'bilibili') {
+    params.set('kind', kind)
+    if (pl.mid !== undefined && pl.mid !== null && String(pl.mid).trim()) {
+      params.set('mid', String(pl.mid).trim())
+    }
+    if (pl.url) {
+      params.set('url', pl.url)
+    }
+  }
+  return `/playlist/${id}?${params.toString()}`
+}
+
+function normalizePlaylist(input: any): FavoritePlaylist | null {
+  if (!input || typeof input !== 'object') return null
+  const source = getFavoritePlaylistSource(input)
+  const kind = getFavoritePlaylistKind(input, source)
+  const id = normalizePlaylistIdentifier(input, source, kind)
+  if (id === null || id === '') return null
+
+  const name = String(input?.name || input?.title || '').trim()
   if (!name) return null
 
-  const coverImgUrl = input?.coverImgUrl ? String(input.coverImgUrl) : undefined
-  const picUrl = input?.picUrl ? String(input.picUrl) : undefined
-  const playCount = Number(input?.playCount)
+  const coverImgUrl = sanitizeCoverUrl(input?.coverImgUrl || input?.cover)
+  const picUrl = sanitizeCoverUrl(input?.picUrl)
+  const playCount = Number(input?.playCount ?? input?.listen_num)
+  const trackCount = Number(input?.trackCount ?? input?.song_count ?? input?.media_count ?? input?.total)
 
-  const creator = input?.creator && typeof input.creator === 'object'
-    ? { nickname: input.creator.nickname ? String(input.creator.nickname) : undefined }
-    : undefined
+  const creatorNickname =
+    typeof input?.creator === 'string'
+      ? input.creator.trim()
+      : String(input?.creator?.nickname || input?.creator_name || '').trim()
+  const creator = creatorNickname ? { nickname: creatorNickname } : undefined
+
+  const midRaw = input?.mid !== undefined && input?.mid !== null ? String(input.mid).trim() : ''
+  const mid = midRaw && /^\d+$/.test(midRaw) && Number(midRaw) > 0 ? Number(midRaw) : (midRaw || undefined)
+  const url = normalizeProtocolUrl(input?.url) || undefined
+  const key = source === 'bilibili' ? `bilibili:${kind}:${id}` : `${source}:${id}`
 
   return {
     id,
+    key,
+    source,
+    kind,
+    mid,
+    url,
     name,
     coverImgUrl,
     picUrl,
-    playCount: Number.isFinite(playCount) ? playCount : undefined,
+    playCount: Number.isFinite(playCount) && playCount >= 0 ? playCount : undefined,
+    trackCount: Number.isFinite(trackCount) && trackCount >= 0 ? trackCount : undefined,
     creator,
   }
 }
@@ -608,21 +745,32 @@ export function getFavoritePlaylists(): FavoritePlaylist[] {
   const raw = localStorage.getItem(PLAYLISTS_KEY)
   const arr = safeParseJson<any[]>(raw, [])
   if (!Array.isArray(arr)) return []
-  return arr.filter(Boolean)
+  return arr
+    .map((item): FavoritePlaylist | null => {
+      const normalized = normalizePlaylist(item)
+      if (!normalized) return null
+      const favAt = Number(item?._fav_at)
+      return {
+        ...normalized,
+        _fav_at: Number.isFinite(favAt) && favAt > 0 ? favAt : undefined,
+      }
+    })
+    .filter((item): item is FavoritePlaylist => Boolean(item))
 }
 
-export function isFavoritePlaylist(playlistId: number | string): boolean {
-  const id = Number(playlistId)
-  if (!Number.isFinite(id) || id <= 0) return false
-  return getFavoritePlaylists().some((playlist) => Number(playlist?.id) === id)
+export function isFavoritePlaylist(target: number | string | Partial<FavoritePlaylist>): boolean {
+  const key = getFavoritePlaylistKey(target)
+  if (!key) return false
+  return getFavoritePlaylists().some((playlist) => getFavoritePlaylistKey(playlist) === key)
 }
 
 export function toggleFavoritePlaylist(playlistLike: any): boolean {
   const playlist = normalizePlaylist(playlistLike)
   if (!playlist) return false
 
+  const targetKey = getFavoritePlaylistKey(playlist)
   const list = getFavoritePlaylists()
-  const idx = list.findIndex((item) => Number(item?.id) === playlist.id)
+  const idx = list.findIndex((item) => getFavoritePlaylistKey(item) === targetKey)
 
   if (idx >= 0) {
     list.splice(idx, 1)
@@ -637,9 +785,9 @@ export function toggleFavoritePlaylist(playlistLike: any): boolean {
   return true
 }
 
-export function removeFavoritePlaylist(playlistId: number | string): void {
-  const id = Number(playlistId)
-  if (!Number.isFinite(id) || id <= 0) return
-  const list = getFavoritePlaylists().filter((playlist) => Number(playlist?.id) !== id)
+export function removeFavoritePlaylist(target: number | string | Partial<FavoritePlaylist>): void {
+  const key = getFavoritePlaylistKey(target)
+  if (!key) return
+  const list = getFavoritePlaylists().filter((playlist) => getFavoritePlaylistKey(playlist) !== key)
   localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(list))
 }

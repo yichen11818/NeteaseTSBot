@@ -53,7 +53,15 @@ import {
 } from '../utils/aggregatedSearch'
 import { DOCS_URL } from '../projectLinks'
 import { useI18n } from '../i18n'
-import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import {
+  buildFavoritePlaylistRoute,
+  getFavoriteSongKey,
+  getFavoriteSongs,
+  isFavoritePlaylist,
+  isFavoriteSong,
+  toggleFavoritePlaylist,
+  toggleFavoriteSong,
+} from '../utils/favorites'
 import { buildNeteaseQueuePayload } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import { useTransientMessage } from '../composables/useTransientMessage'
@@ -657,9 +665,46 @@ function collectionBadgeTitle(song: any): string {
   return bi('加入全部分P', 'Queue all parts')
 }
 
+const collectionBookmarkState = ref(false)
+
+function toSearchBiliBookmarkPayload(preview: any) {
+  if (!preview) return null
+  const kind: 'fav' | 'season' | 'pages' =
+    preview.kind === 'season' ? 'season' : preview.kind === 'pages' ? 'pages' : 'fav'
+  const id = kind === 'pages' ? String(preview.items?.[0]?.video_id || '') : preview.id
+  if (!id) return null
+  return {
+    id,
+    source: 'bilibili' as const,
+    kind,
+    mid: preview.mid ?? undefined,
+    url: preview.url || collectionUrl.value.trim() || undefined,
+    name: String(preview.title || ''),
+    coverImgUrl: preview.cover || preview.items?.[0]?.artwork_url || undefined,
+    trackCount: Number(preview.total || preview.items?.length || 0) || undefined,
+    creator: preview.creator ? { nickname: preview.creator } : undefined,
+  }
+}
+
+function refreshCollectionBookmarkState() {
+  const payload = toSearchBiliBookmarkPayload(collectionPreview.value)
+  collectionBookmarkState.value = payload ? isFavoritePlaylist(payload) : false
+}
+
+function toggleBookmarkResolvedCollection() {
+  const payload = toSearchBiliBookmarkPayload(collectionPreview.value)
+  if (!payload) return
+  const added = toggleFavoritePlaylist(payload)
+  collectionBookmarkState.value = added
+  collectionStatus.value = added
+    ? bi(`已将「${payload.name}」加入本地收藏`, `Bookmarked "${payload.name}" locally`)
+    : bi(`已从本地收藏移除「${payload.name}」`, `Removed "${payload.name}" from bookmarks`)
+}
+
 async function resolveBilibiliCollection() {
   collectionStatus.value = ''
   collectionPreview.value = null
+  collectionBookmarkState.value = false
   const url = collectionUrl.value.trim()
   if (!url) return
   collectionBusy.value = true
@@ -668,9 +713,10 @@ async function resolveBilibiliCollection() {
       `/bilibili/collections/resolve?url=${encodeURIComponent(url)}&limit=12`
     )
     collectionPreview.value = res
+    refreshCollectionBookmarkState()
     collectionStatus.value = bi(
-      `已识别${res.kind === 'fav' ? '收藏夹' : '合集'}「${res.title}」，共 ${res.total} 个视频`,
-      `Resolved ${res.kind === 'fav' ? 'folder' : 'collection'} "${res.title}" (${res.total} videos)`,
+      `已识别${res.kind === 'fav' ? '收藏夹' : res.kind === 'pages' ? '多P视频' : '合集'}「${res.title}」，共 ${res.total} 个视频`,
+      `Resolved ${res.kind === 'fav' ? 'folder' : res.kind === 'pages' ? 'multi-P video' : 'collection'} "${res.title}" (${res.total} videos)`,
     )
   } catch (e: any) {
     collectionStatus.value = String(e?.message ?? e)
@@ -1414,7 +1460,27 @@ onMounted(async () => {
           </div>
         </div>
 
-        <p v-if="collectionStatus" class="mt-2 text-xs text-gray-600">{{ collectionStatus }}</p>
+        <div v-if="collectionStatus || collectionPreview" class="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p v-if="collectionStatus" class="text-xs text-gray-600">{{ collectionStatus }}</p>
+          <div v-if="collectionPreview" class="flex items-center gap-2 ml-auto">
+            <RouterLink
+              v-if="toSearchBiliBookmarkPayload(collectionPreview)"
+              :to="buildFavoritePlaylistRoute(toSearchBiliBookmarkPayload(collectionPreview)!)"
+              class="px-2.5 py-1 bg-white border border-gray-200 text-gray-700 rounded-lg text-xs font-medium hover:border-gray-300 transition-colors"
+            >
+              {{ bi('查看全部', 'View All') }}
+            </RouterLink>
+            <button
+              type="button"
+              @click="toggleBookmarkResolvedCollection"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors inline-flex items-center gap-1"
+              :class="collectionBookmarkState ? 'bg-pink-50 text-pink-600 border-pink-200' : 'bg-white text-gray-700 border-gray-200 hover:border-pink-300 hover:text-pink-600'"
+            >
+              <Heart :size="13" :fill="collectionBookmarkState ? 'currentColor' : 'none'" />
+              {{ collectionBookmarkState ? bi('已本地收藏', 'Bookmarked') : bi('本地收藏', 'Bookmark') }}
+            </button>
+          </div>
+        </div>
 
         <div
           v-if="collectionPreview?.items?.length"

@@ -1,24 +1,32 @@
 <script setup lang="ts">
-import { artworkUrl } from '../utils/artwork'
+import { artworkUrl, playlistCoverUrl } from '../utils/artwork'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Bookmark,
-  Heart,
   Music,
   ListMusic,
+  ListPlus,
   Trash2,
   Play,
   Plus,
   ExternalLink,
+  Link2,
+  Loader2,
+  Tv,
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
-import { apiPost } from '../api'
+import FloatingToast from '../components/FloatingToast.vue'
+import { apiGet, apiPost } from '../api'
 import { useTransientMessage } from '../composables/useTransientMessage'
-import { buildNeteaseQueuePayload } from '../utils/queue'
+import { buildNeteaseQueuePayload, enqueueNeteaseTracks } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import {
+  buildFavoritePlaylistRoute,
+  getFavoritePlaylistKey,
+  getFavoritePlaylistKind,
+  getFavoritePlaylistSource,
   getFavoriteSongKey,
   getFavoritePlaylists,
   getFavoriteSongs,
@@ -27,6 +35,7 @@ import {
   removeFavoriteSong,
   toggleFavoritePlaylist,
   type FavoritePlaylist,
+  type FavoritePlaylistSource,
   type FavoriteSong,
 } from '../utils/favorites'
 import { formatSourceBadge, useI18n } from '../i18n'
@@ -35,9 +44,18 @@ const { t, bi } = useI18n()
 const router = useRouter()
 
 const activeTab = ref<'songs' | 'playlists'>('songs')
+const songSourceFilter = ref<string>('all')
+const playlistSourceFilter = ref<'all' | FavoritePlaylistSource>('all')
 const songs = ref<FavoriteSong[]>([])
 const playlists = ref<FavoritePlaylist[]>([])
+
+const quickAddSource = ref<'auto' | FavoritePlaylistSource>('auto')
+const quickAddInput = ref('')
+const quickAddBusy = ref(false)
+const queueingPlaylistKey = ref('')
+
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
+const { message: actionNotice, showMessage: showActionNotice } = useTransientMessage()
 
 function refresh() {
   songs.value = getFavoriteSongs()
@@ -48,8 +66,40 @@ const sortedSongs = computed(() => {
   return [...songs.value].sort((a, b) => Number(b._fav_at || 0) - Number(a._fav_at || 0))
 })
 
+const songSourceOptions = computed(() => {
+  const counts = new Map<string, number>()
+  for (const song of sortedSongs.value) {
+    const src = getSongSource(song)
+    counts.set(src, (counts.get(src) || 0) + 1)
+  }
+  return Array.from(counts.entries()).map(([source, count]) => ({
+    source,
+    label: formatSourceBadge(source),
+    count,
+  }))
+})
+
+const filteredSongs = computed(() => {
+  if (songSourceFilter.value === 'all') return sortedSongs.value
+  return sortedSongs.value.filter((song) => getSongSource(song) === songSourceFilter.value)
+})
+
 const sortedPlaylists = computed(() => {
   return [...playlists.value].sort((a, b) => Number(b._fav_at || 0) - Number(a._fav_at || 0))
+})
+
+const playlistCounts = computed(() => {
+  const counts = { netease: 0, qqmusic: 0, bilibili: 0 }
+  for (const pl of sortedPlaylists.value) {
+    const src = getFavoritePlaylistSource(pl)
+    counts[src] += 1
+  }
+  return counts
+})
+
+const filteredPlaylists = computed(() => {
+  if (playlistSourceFilter.value === 'all') return sortedPlaylists.value
+  return sortedPlaylists.value.filter((pl) => getFavoritePlaylistSource(pl) === playlistSourceFilter.value)
 })
 
 function formatDuration(durationMs?: number): string {
@@ -132,6 +182,24 @@ function getBilibiliVideoId(song: FavoriteSong): string {
   if (!match) return ''
   const token = match[1]
   return token.toLowerCase().startsWith('bv') ? `BV${token.slice(2)}` : token.toLowerCase()
+}
+
+function getPlaylistBadge(pl: FavoritePlaylist): { label: string; cls: string } {
+  const src = getFavoritePlaylistSource(pl)
+  if (src === 'qqmusic') {
+    return { label: bi('QQ音乐', 'QQ Music'), cls: 'bg-emerald-600/85 text-white' }
+  }
+  if (src === 'bilibili') {
+    const kind = getFavoritePlaylistKind(pl, src)
+    if (kind === 'season') {
+      return { label: bi('B站合集', 'Bili Series'), cls: 'bg-purple-600/85 text-white' }
+    }
+    if (kind === 'pages') {
+      return { label: bi('B站分P', 'Bili Multi-P'), cls: 'bg-pink-600/85 text-white' }
+    }
+    return { label: bi('B站收藏夹', 'Bili Folder'), cls: 'bg-pink-600/85 text-white' }
+  }
+  return { label: bi('网易云', 'NetEase'), cls: 'bg-red-600/85 text-white' }
 }
 
 async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
@@ -275,7 +343,177 @@ async function addToQueue(song: FavoriteSong) {
 }
 
 function openPlaylist(playlist: FavoritePlaylist) {
-  void router.push(`/playlist/${playlist.id}`)
+  void router.push(buildFavoritePlaylistRoute(playlist))
+}
+
+async function enqueueSavedPlaylist(pl: FavoritePlaylist) {
+  const key = getFavoritePlaylistKey(pl)
+  if (!key || queueingPlaylistKey.value === key) return
+  queueingPlaylistKey.value = key
+  try {
+    const src = getFavoritePlaylistSource(pl)
+    if (src === 'qqmusic') {
+      const res = await apiPost<any>('/queue/qqmusic/playlist', {
+        playlist_id: String(pl.id),
+        play_first: false,
+      })
+      showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.added ?? 0} 首曲目`, `Queued ${res?.added ?? 0} track(s) from "${res?.title || pl.name}"`))
+      return
+    }
+    if (src === 'bilibili') {
+      const kind = getFavoritePlaylistKind(pl, src)
+      if (kind === 'pages') {
+        const res = await apiPost<any>('/queue/bilibili', {
+          video_id: String(pl.id),
+          include_all_pages: true,
+          title: pl.name,
+          artist: pl.creator?.nickname || '',
+          album: '',
+          play_now: false,
+          cover_url: pl.coverImgUrl || '',
+        })
+        showActionNotice(bi(`已加入《${pl.name}》共 ${res?.count ?? 0} 个分P`, `Queued ${res?.count ?? 0} parts from "${pl.name}"`))
+      } else {
+        const res = await apiPost<any>('/queue/bilibili/collection', {
+          url: pl.url || '',
+          kind,
+          collection_id: /^\d+$/.test(String(pl.id)) ? Number(pl.id) : undefined,
+          mid: pl.mid && /^\d+$/.test(String(pl.mid)) ? Number(pl.mid) : undefined,
+          limit: 100,
+          play_now: false,
+        })
+        showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.count ?? 0} 个视频`, `Queued ${res?.count ?? 0} video(s) from "${res?.title || pl.name}"`))
+      }
+      return
+    }
+    const detailRes = await apiGet<any>(`/netease/playlist/${encodeURIComponent(String(pl.id))}/detail`)
+    const tracks = detailRes?.playlist?.tracks || []
+    if (!tracks.length) {
+      throw new Error(bi('歌单为空或无法获取歌曲', 'Playlist is empty or could not be loaded'))
+    }
+    const res = await enqueueNeteaseTracks(tracks)
+    showActionNotice(bi(`已加入《${pl.name}》共 ${res.addedCount} 首曲目`, `Queued ${res.addedCount} track(s) from "${pl.name}"`))
+  } catch (e: any) {
+    showActionError(bi(`批量加入队列失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
+  } finally {
+    queueingPlaylistKey.value = ''
+  }
+}
+
+function parseQuickAddTarget(rawInput: string, mode: 'auto' | FavoritePlaylistSource): { source: FavoritePlaylistSource; value: string } | null {
+  const text = rawInput.trim()
+  if (!text) return null
+
+  const extractUrl = (s: string) => {
+    const m = s.match(/https?:\/\/[^\s]+/i)
+    return m ? m[0] : s
+  }
+  const cleaned = extractUrl(text)
+
+  if (mode === 'bilibili' || (mode === 'auto' && /(?:bilibili\.com|b23\.tv|\bBV[0-9A-Za-z]+\b|\bav\d+\b)/i.test(cleaned))) {
+    return { source: 'bilibili', value: cleaned }
+  }
+
+  const qqMatch = cleaned.match(/(?:y\.qq\.com\/n\/ryqq\/playlist\/|y\.qq\.com\/.*?[?&](?:id|disstid)=|qq(?:music)?:)(\d+)/i)
+  if (qqMatch) {
+    return { source: 'qqmusic', value: qqMatch[1] }
+  }
+  if (mode === 'qqmusic') {
+    const digits = cleaned.match(/(\d{4,})/)
+    return digits ? { source: 'qqmusic', value: digits[1] } : null
+  }
+
+  const neteaseMatch = cleaned.match(/(?:music\.163\.com\/.*?playlist(?:\?id=|\/)|netease:)(\d+)/i)
+  if (neteaseMatch) {
+    return { source: 'netease', value: neteaseMatch[1] }
+  }
+  if (/^\d{4,}$/.test(cleaned)) {
+    return { source: 'netease', value: cleaned }
+  }
+
+  return null
+}
+
+async function handleQuickAddPlaylist() {
+  const raw = quickAddInput.value.trim()
+  if (!raw || quickAddBusy.value) return
+  const target = parseQuickAddTarget(raw, quickAddSource.value)
+  if (!target) {
+    showActionError(
+      bi(
+        '无法识别链接或 ID，请粘贴网易云歌单、QQ 音乐歌单或 B 站收藏夹/合集链接',
+        'Could not recognize URL or ID. Paste a NetEase playlist, QQ Music playlist, or Bilibili folder/series link.',
+      ),
+    )
+    return
+  }
+
+  quickAddBusy.value = true
+  try {
+    let bookmarkPayload: FavoritePlaylist | null = null
+    if (target.source === 'bilibili') {
+      const res = await apiGet<any>(`/bilibili/collections/resolve?url=${encodeURIComponent(target.value)}&limit=12`)
+      const kind = res?.kind === 'season' ? 'season' : res?.kind === 'pages' ? 'pages' : 'fav'
+      const id = kind === 'pages' ? String(res?.items?.[0]?.video_id || '') : res?.id
+      bookmarkPayload = {
+        id,
+        source: 'bilibili',
+        kind,
+        mid: res?.mid ?? undefined,
+        url: res?.url || target.value,
+        name: res?.title || bi('B站收藏夹 / 合集', 'Bilibili Collection'),
+        coverImgUrl: res?.cover || res?.items?.[0]?.artwork_url || undefined,
+        trackCount: Number(res?.total || 0) || undefined,
+        creator: res?.creator ? { nickname: res.creator } : undefined,
+      }
+    } else if (target.source === 'qqmusic') {
+      const res = await apiGet<any>(`/qqmusic/playlist/${encodeURIComponent(target.value)}/detail`)
+      const pl = res?.playlist
+      if (!pl) throw new Error(bi('未找到 QQ 音乐歌单', 'QQ Music playlist not found'))
+      bookmarkPayload = {
+        id: String(pl.id || target.value),
+        source: 'qqmusic',
+        kind: 'playlist',
+        name: pl.name,
+        coverImgUrl: pl.coverImgUrl || undefined,
+        playCount: pl.playCount,
+        trackCount: pl.trackCount,
+        creator: pl.creator,
+        url: pl.url,
+      }
+    } else {
+      const res = await apiGet<any>(`/netease/playlist/${encodeURIComponent(target.value)}/detail`)
+      const pl = res?.playlist
+      if (!pl) throw new Error(bi('未找到网易云歌单', 'NetEase playlist not found'))
+      bookmarkPayload = {
+        id: Number(pl.id),
+        source: 'netease',
+        kind: 'playlist',
+        name: pl.name,
+        coverImgUrl: pl.coverImgUrl || undefined,
+        playCount: pl.playCount,
+        trackCount: Array.isArray(pl.tracks) ? pl.tracks.length : pl.trackCount,
+        creator: pl.creator,
+      }
+    }
+
+    if (bookmarkPayload) {
+      const key = getFavoritePlaylistKey(bookmarkPayload)
+      const alreadySaved = playlists.value.some((p) => getFavoritePlaylistKey(p) === key)
+      if (!alreadySaved) {
+        toggleFavoritePlaylist(bookmarkPayload)
+        refresh()
+        showActionNotice(bi(`已收藏《${bookmarkPayload.name}》到本地`, `Bookmarked "${bookmarkPayload.name}" locally`))
+      } else {
+        showActionNotice(bi(`《${bookmarkPayload.name}》已在本地收藏中`, `"${bookmarkPayload.name}" is already bookmarked`))
+      }
+      quickAddInput.value = ''
+    }
+  } catch (e: any) {
+    showActionError(bi(`添加收藏失败: ${String(e?.message ?? e)}`, `Failed to add bookmark: ${String(e?.message ?? e)}`))
+  } finally {
+    quickAddBusy.value = false
+  }
 }
 
 function unfavSong(song: FavoriteSong) {
@@ -283,13 +521,8 @@ function unfavSong(song: FavoriteSong) {
   refresh()
 }
 
-function unfavPlaylist(id: number) {
-  removeFavoritePlaylist(id)
-  refresh()
-}
-
-function togglePlaylist(pl: FavoritePlaylist) {
-  toggleFavoritePlaylist(pl)
+function unfavPlaylist(pl: FavoritePlaylist) {
+  removeFavoritePlaylist(pl)
   refresh()
 }
 
@@ -307,7 +540,7 @@ onMounted(refresh)
           <div class="flex items-center gap-3 min-w-0">
             <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ t('nav.favorites') }}</h1>
             <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              {{ bi('仅保存在当前浏览器本地的歌曲与歌单', 'Songs and playlists saved locally in this browser only') }}
+              {{ bi('仅保存在当前浏览器本地的歌曲、歌单与 B 站收藏夹 / 合集', 'Songs, playlists, and Bilibili collections saved locally in this browser') }}
             </span>
           </div>
         </div>
@@ -335,7 +568,7 @@ onMounted(refresh)
             @click="activeTab = 'playlists'"
           >
             <ListMusic :size="14" />
-            <span>{{ bi('歌单', 'Playlists') }}</span>
+            <span>{{ bi('歌单 / 合集', 'Lists') }}</span>
             <span class="opacity-60">{{ sortedPlaylists.length }}</span>
           </button>
         </div>
@@ -343,183 +576,314 @@ onMounted(refresh)
     </div>
 
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
+      <!-- ==================== SONGS TAB ==================== -->
       <template v-if="activeTab === 'songs'">
         <EmptyState
           v-if="sortedSongs.length === 0"
           :icon="Music"
           :title="bi('暂无本地收藏歌曲', 'No bookmarked songs yet')"
-          :description="bi('你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地', 'Click the heart icon on Netease, QQ Music, or Bilibili search results to bookmark tracks locally')"
+          :description="bi('你可以在网易云、QQ音乐或 B 站搜索与喜欢列表里点击心形收藏到本地', 'Click the heart icon on NetEase, QQ Music, or Bilibili results to bookmark tracks locally')"
         />
 
-        <div v-else class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden max-w-6xl mx-auto fade-in">
-          <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
-            <span class="text-center">#</span>
-            <span>{{ bi('标题', 'Title') }}</span>
-            <span>{{ bi('歌手', 'Artist') }}</span>
-            <span>{{ bi('专辑', 'Album') }}</span>
-            <span class="text-right">{{ bi('时长', 'Duration') }}</span>
-            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
+        <div v-else class="max-w-6xl mx-auto space-y-4 fade-in">
+          <div v-if="songSourceOptions.length > 1" class="theme-filter-group inline-flex flex-wrap rounded-xl p-1">
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="songSourceFilter === 'all' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="songSourceFilter = 'all'"
+            >
+              {{ bi('全部', 'All') }} {{ sortedSongs.length }}
+            </button>
+            <button
+              v-for="opt in songSourceOptions"
+              :key="opt.source"
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="songSourceFilter === opt.source ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="songSourceFilter = opt.source"
+            >
+              {{ opt.label }} {{ opt.count }}
+            </button>
           </div>
 
-          <div class="divide-y divide-gray-100">
-            <div
-              v-for="(song, index) in sortedSongs"
-              :key="getFavoriteSongKey(song) || song.id"
-              class="grid music-grid-std group px-4 py-2.5 music-list-row"
-            >
-              <div class="music-list-index hidden lg:block text-center text-xs text-gray-400 font-mono tabular-nums font-medium">
-                {{ index + 1 }}
-              </div>
+          <div class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+            <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
+              <span class="text-center">#</span>
+              <span>{{ bi('标题', 'Title') }}</span>
+              <span>{{ bi('歌手', 'Artist') }}</span>
+              <span>{{ bi('专辑', 'Album') }}</span>
+              <span class="text-right">{{ bi('时长', 'Duration') }}</span>
+              <span class="text-right">{{ bi('操作', 'Actions') }}</span>
+            </div>
 
-              <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm bg-gray-100">
-                  <img
-                    v-if="getSongArtwork(song)"
-                    referrerpolicy="no-referrer"
-                    :src="artworkUrl(getSongArtwork(song))"
-                    :alt="song.name"
-                    class="w-full h-full object-cover"
-                  />
-                  <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
-                    <Music :size="16" class="opacity-80" />
+            <div class="divide-y divide-gray-100">
+              <div
+                v-for="(song, index) in filteredSongs"
+                :key="getFavoriteSongKey(song) || song.id"
+                class="grid music-grid-std group px-4 py-2.5 music-list-row"
+              >
+                <div class="music-list-index hidden lg:block text-center text-xs text-gray-400 font-mono tabular-nums font-medium">
+                  {{ index + 1 }}
+                </div>
+
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm bg-gray-100">
+                    <img
+                      v-if="getSongArtwork(song)"
+                      referrerpolicy="no-referrer"
+                      :src="artworkUrl(getSongArtwork(song))"
+                      :alt="song.name"
+                      class="w-full h-full object-cover"
+                    />
+                    <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                      <Music :size="16" class="opacity-80" />
+                    </div>
+                    <div
+                      class="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+                      @click="playSong(song)"
+                    >
+                      <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
+                    </div>
                   </div>
-                  <div
-                    class="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
+
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="music-list-title font-semibold text-gray-900 truncate text-sm transition-colors" :title="song.name">
+                        {{ song.name }}
+                      </span>
+                      <span class="shrink-0 whitespace-nowrap rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500">
+                        {{ getSongSourceLabel(song) }}
+                      </span>
+                    </div>
+                    <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
+                      {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="getSongArtists(song)">
+                  {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
+                </div>
+
+                <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="getSongAlbum(song)">
+                  {{ getSongAlbum(song) || '—' }}
+                </div>
+
+                <div class="hidden lg:block text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
+                  {{ formatDuration(song.dt) }}
+                </div>
+
+                <div class="flex items-center justify-end gap-1">
+                  <a
+                    v-if="(isBilibiliSong(song) || getSongSource(song) === 'ytdlp' || getSongSource(song) === 'url') && getSongWebpageUrl(song)"
+                    :href="getSongWebpageUrl(song)"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    class="music-list-action"
+                    :title="isBilibiliSong(song) ? bi('打开原视频', 'Open original video') : bi('打开原链接', 'Open original link')"
+                  >
+                    <ExternalLink :size="16" />
+                  </a>
+
+                  <button
+                    type="button"
+                    class="music-list-action"
+                    :title="bi('添加到队列', 'Add to queue')"
+                    @click="addToQueue(song)"
+                  >
+                    <Plus :size="16" />
+                  </button>
+
+                  <button
+                    type="button"
+                    class="music-list-action"
+                    :title="bi('立即播放', 'Play now')"
                     @click="playSong(song)"
                   >
-                    <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
-                  </div>
+                    <Play :size="16" />
+                  </button>
+
+                  <button
+                    type="button"
+                    class="music-list-action music-list-action--danger"
+                    :title="bi('取消收藏', 'Remove bookmark')"
+                    @click="unfavSong(song)"
+                  >
+                    <Trash2 :size="16" />
+                  </button>
                 </div>
-
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="music-list-title font-semibold text-gray-900 truncate text-sm transition-colors" :title="song.name">
-                      {{ song.name }}
-                    </span>
-                    <span class="shrink-0 whitespace-nowrap rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500">
-                      {{ getSongSourceLabel(song) }}
-                    </span>
-                  </div>
-                  <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
-                    {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
-                  </div>
-                </div>
-              </div>
-
-              <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="getSongArtists(song)">
-                {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
-              </div>
-
-              <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="getSongAlbum(song)">
-                {{ getSongAlbum(song) || '—' }}
-              </div>
-
-              <div class="hidden lg:block text-right text-xs text-gray-400 font-mono tabular-nums whitespace-nowrap">
-                {{ formatDuration(song.dt) }}
-              </div>
-
-              <div class="flex items-center justify-end gap-1">
-                <a
-                  v-if="(isBilibiliSong(song) || getSongSource(song) === 'ytdlp' || getSongSource(song) === 'url') && getSongWebpageUrl(song)"
-                  :href="getSongWebpageUrl(song)"
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  class="music-list-action"
-                  :title="isBilibiliSong(song) ? bi('打开原视频', 'Open original video') : bi('打开原链接', 'Open original link')"
-                >
-                  <ExternalLink :size="16" />
-                </a>
-
-                <button
-                  type="button"
-                  class="music-list-action"
-                  :title="bi('添加到队列', 'Add to queue')"
-                  @click="addToQueue(song)"
-                >
-                  <Plus :size="16" />
-                </button>
-
-                <button
-                  type="button"
-                  class="music-list-action"
-                  :title="bi('立即播放', 'Play now')"
-                  @click="playSong(song)"
-                >
-                  <Play :size="16" />
-                </button>
-
-                <button
-                  type="button"
-                  class="music-list-action music-list-action--danger"
-                  :title="bi('取消收藏', 'Remove bookmark')"
-                  @click="unfavSong(song)"
-                >
-                  <Trash2 :size="16" />
-                </button>
               </div>
             </div>
           </div>
         </div>
       </template>
 
+      <!-- ==================== PLAYLISTS & COLLECTIONS TAB ==================== -->
       <template v-else>
-        <EmptyState
-          v-if="sortedPlaylists.length === 0"
-          :icon="ListMusic"
-          :title="bi('暂无本地收藏歌单', 'No bookmarked playlists yet')"
-          :description="bi('你可以在歌单广场或歌单详情页点击心形收藏到本地', 'Click the heart icon in Playlists or a playlist detail page to bookmark it locally')"
-        />
-
-        <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6 max-w-6xl mx-auto">
-          <div
-            v-for="pl in sortedPlaylists"
-            :key="pl.id"
-            class="group relative flex flex-col gap-3"
-          >
-            <div
-              class="relative aspect-square rounded-xl overflow-hidden shadow-sm transition-all duration-300 group-hover:shadow-xl group-hover:-translate-y-1 cursor-pointer"
-              @click="openPlaylist(pl)"
+        <div class="max-w-6xl mx-auto space-y-5 fade-in">
+          <!-- Quick-Add Bar for NetEase / QQ Music / Bilibili Collections -->
+          <div class="bg-white rounded-2xl border border-gray-200 p-3.5 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <select
+              v-model="quickAddSource"
+              :aria-label="bi('选择链接来源', 'Select link source')"
+              class="px-2.5 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 rounded-lg text-xs font-medium text-gray-700 outline-none shrink-0"
             >
-              <img
-                v-if="pl.coverImgUrl || pl.picUrl"
-                referrerpolicy="no-referrer"
-                :src="(pl.coverImgUrl || pl.picUrl) + '?param=300y300'"
-                :alt="pl.name"
-                class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+              <option value="auto">{{ bi('自动识别', 'Auto Detect') }}</option>
+              <option value="netease">{{ bi('网易云歌单', 'NetEase Playlist') }}</option>
+              <option value="qqmusic">{{ bi('QQ音乐歌单', 'QQ Music Playlist') }}</option>
+              <option value="bilibili">{{ bi('B站收藏 / 合集', 'Bilibili Folder/Series') }}</option>
+            </select>
+
+            <div class="relative flex-1 min-w-0">
+              <Link2 :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                v-model="quickAddInput"
+                type="text"
+                :placeholder="bi('粘贴网易云歌单、QQ音乐歌单或 B 站收藏夹 / 合集链接直接收藏...', 'Paste a NetEase playlist, QQ Music playlist, or Bilibili folder / series link...')"
+                class="w-full pl-9 pr-3 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-blue-500 rounded-lg text-xs sm:text-sm outline-none transition-all"
+                @keyup.enter="handleQuickAddPlaylist"
               />
-              <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
-                <ListMusic :size="24" class="opacity-85" />
-              </div>
             </div>
 
-            <div class="min-w-0">
-              <h3 class="font-bold text-gray-900 text-sm line-clamp-2 leading-snug group-hover:text-blue-600 transition-colors mb-1" :title="pl.name">
-                {{ pl.name }}
-              </h3>
-              <p class="text-xs text-gray-500 truncate">{{ pl.creator?.nickname }}</p>
-            </div>
+            <button
+              type="button"
+              class="btn-primary text-xs py-2 px-3.5 shrink-0 justify-center"
+              :disabled="quickAddBusy || !quickAddInput.trim()"
+              @click="handleQuickAddPlaylist"
+            >
+              <Loader2 v-if="quickAddBusy" :size="14" class="animate-spin" />
+              <Plus v-else :size="14" />
+              <span>{{ bi('添加到本地收藏', 'Add Bookmark') }}</span>
+            </button>
+          </div>
 
-            <div class="flex items-center gap-2">
-              <button
-                class="btn-secondary text-xs py-1 px-2 flex-1 justify-center"
+          <!-- Source Filter Pills -->
+          <div v-if="sortedPlaylists.length > 0" class="theme-filter-group inline-flex flex-wrap rounded-xl p-1">
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="playlistSourceFilter === 'all' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="playlistSourceFilter = 'all'"
+            >
+              {{ bi('全部', 'All') }} {{ sortedPlaylists.length }}
+            </button>
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="playlistSourceFilter === 'netease' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="playlistSourceFilter = 'netease'"
+            >
+              {{ bi('网易云', 'NetEase') }} {{ playlistCounts.netease }}
+            </button>
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="playlistSourceFilter === 'qqmusic' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="playlistSourceFilter = 'qqmusic'"
+            >
+              {{ bi('QQ音乐', 'QQ Music') }} {{ playlistCounts.qqmusic }}
+            </button>
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium transition-all"
+              :class="playlistSourceFilter === 'bilibili' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="playlistSourceFilter = 'bilibili'"
+            >
+              {{ bi('B站收藏 / 合集', 'Bilibili') }} {{ playlistCounts.bilibili }}
+            </button>
+          </div>
+
+          <EmptyState
+            v-if="sortedPlaylists.length === 0"
+            :icon="ListMusic"
+            :title="bi('暂无本地收藏歌单或合集', 'No bookmarked playlists or collections yet')"
+            :description="bi('可以在「我的喜欢」「歌单广场」或上方输入框粘贴网易云 / QQ音乐歌单、B站收藏夹与合集收藏到本地', 'Bookmark NetEase playlists, QQ Music playlists, or Bilibili folders & series from Liked, Playlists, or the quick-add box above')"
+          />
+
+          <EmptyState
+            v-else-if="filteredPlaylists.length === 0"
+            :icon="ListMusic"
+            :title="bi('当前分类暂无收藏', 'No bookmarks in this category')"
+            :description="bi('切换其他分类，或在上方直接粘贴对应平台的链接添加收藏', 'Switch categories or paste a link above to add one')"
+          />
+
+          <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-5">
+            <div
+              v-for="pl in filteredPlaylists"
+              :key="getFavoritePlaylistKey(pl)"
+              class="group relative flex flex-col gap-2.5 bg-white rounded-2xl border border-gray-200/80 p-2.5 shadow-sm hover:shadow-md transition-all"
+            >
+              <div
+                class="relative aspect-square rounded-xl overflow-hidden shadow-sm bg-gray-100 cursor-pointer"
                 @click="openPlaylist(pl)"
               >
-                {{ bi('查看', 'View') }}
-              </button>
-              <button
-                class="btn-secondary text-xs py-1 px-2"
-                :title="bi('取消收藏', 'Remove bookmark')"
-                @click="unfavPlaylist(pl.id)"
-              >
-                <Trash2 :size="14" />
-              </button>
-              <button
-                class="btn-secondary text-xs py-1 px-2 text-red-500"
-                :title="bi('已收藏', 'Bookmarked')"
-                @click="togglePlaylist(pl)"
-              >
-                <Heart :size="14" fill="currentColor" />
-              </button>
+                <img
+                  v-if="playlistCoverUrl(pl.coverImgUrl || pl.picUrl, '300y300')"
+                  referrerpolicy="no-referrer"
+                  :src="playlistCoverUrl(pl.coverImgUrl || pl.picUrl, '300y300')"
+                  :alt="pl.name"
+                  class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+                <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                  <Tv v-if="getFavoritePlaylistSource(pl) === 'bilibili'" :size="26" class="opacity-85" />
+                  <ListMusic v-else :size="26" class="opacity-85" />
+                </div>
+
+                <!-- Source / Type Badge -->
+                <span
+                  class="absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-md shadow-sm"
+                  :class="getPlaylistBadge(pl).cls"
+                >
+                  {{ getPlaylistBadge(pl).label }}
+                </span>
+
+                <span
+                  v-if="pl.trackCount && pl.trackCount > 0"
+                  class="absolute bottom-2 right-2 rounded-md bg-black/60 text-white px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md tabular-nums"
+                >
+                  {{ getFavoritePlaylistSource(pl) === 'bilibili' ? bi(`${pl.trackCount} 个视频`, `${pl.trackCount}`) : bi(`${pl.trackCount} 首`, `${pl.trackCount}`) }}
+                </span>
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <h3
+                  class="font-bold text-gray-900 text-sm line-clamp-2 leading-snug group-hover:text-blue-600 transition-colors cursor-pointer mb-0.5"
+                  :title="pl.name"
+                  @click="openPlaylist(pl)"
+                >
+                  {{ pl.name }}
+                </h3>
+                <p v-if="pl.creator?.nickname" class="text-xs text-gray-500 truncate">{{ pl.creator.nickname }}</p>
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  class="btn-secondary text-xs py-1 px-2 flex-1 justify-center"
+                  @click="openPlaylist(pl)"
+                >
+                  {{ bi('查看', 'View') }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary text-xs py-1 px-2"
+                  :disabled="queueingPlaylistKey === getFavoritePlaylistKey(pl)"
+                  :title="bi('全部加入队列', 'Queue all')"
+                  @click="enqueueSavedPlaylist(pl)"
+                >
+                  <Loader2 v-if="queueingPlaylistKey === getFavoritePlaylistKey(pl)" :size="14" class="animate-spin" />
+                  <ListPlus v-else :size="14" />
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary text-xs py-1 px-2 text-red-500 hover:bg-red-50 hover:border-red-200"
+                  :title="bi('取消收藏', 'Remove bookmark')"
+                  @click="unfavPlaylist(pl)"
+                >
+                  <Trash2 :size="14" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -527,4 +891,5 @@ onMounted(refresh)
     </div>
   </div>
   <FloatingErrorToast :message="actionError" />
+  <FloatingToast :message="actionNotice" type="success" @close="actionNotice = ''" />
 </template>

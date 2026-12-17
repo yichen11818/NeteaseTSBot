@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { artworkUrl } from './artwork'
+import { artworkUrl, playlistCoverUrl } from './artwork'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -39,5 +39,17 @@ describe('cover URLs', () => {
     const customBase = await import('./artwork')
     expect(customBase.artworkUrl('/api/jellyfin/image/abc?tag=1'))
       .toBe('https://bot.example/api/jellyfin/image/abc?tag=1')
+  })
+
+  it('upgrades QQ Music covers, rejects relative query artifacts, and only appends NetEase size params to 126.net URLs', () => {
+    expect(artworkUrl('http://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg?n=1'))
+      .toBe('https://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg?n=1')
+    expect(artworkUrl('?n=1')).toBe('')
+    expect(playlistCoverUrl('https://p1.music.126.net/cover.jpg', '300y300'))
+      .toBe('https://p1.music.126.net/cover.jpg?param=300y300')
+    expect(playlistCoverUrl('http://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg?n=1', '300y300'))
+      .toBe('https://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg?n=1')
+    expect(playlistCoverUrl('http://i0.hdslb.com/bfs/archive/cover.jpg', '300y300'))
+      .toBe('https://i0.hdslb.com/bfs/archive/cover.jpg')
   })
 })

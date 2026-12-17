@@ -73,6 +73,57 @@ class CollectionPreview:
     total: int
     items: list[CollectionItem] = field(default_factory=list)
     truncated: bool = False
+    cover: str = ""
+    creator: str = ""
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class UserBilibiliCollection:
+    kind: str  # "fav" | "season"
+    id: int
+    mid: int | None
+    title: str
+    cover: str = ""
+    media_count: int = 0
+    creator: str = ""
+    category: str = "created"  # "created" | "collected"
+    attr: int = 0
+    intro: str = ""
+    url: str = ""
+
+
+def canonical_collection_url(
+    kind: str,
+    collection_id: int | str,
+    mid: int | None = None,
+    video_id: str = "",
+) -> str:
+    normalized_kind = str(kind or "").strip().lower()
+    if normalized_kind == "fav":
+        if mid and int(mid) > 0:
+            return f"https://space.bilibili.com/{int(mid)}/favlist?fid={collection_id}"
+        return f"https://www.bilibili.com/list/ml{collection_id}"
+    if normalized_kind == "season":
+        if mid and int(mid) > 0:
+            return f"https://space.bilibili.com/{int(mid)}/channel/collectiondetail?sid={collection_id}"
+        return ""
+    if normalized_kind == "pages" and video_id:
+        return f"https://www.bilibili.com/video/{video_id}"
+    return ""
+
+
+def _normalize_cover_url(value: object) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        return f"https:{raw}"
+    if raw.lower().startswith("http://"):
+        return "https://" + raw[7:]
+    if raw.lower().startswith("https://"):
+        return raw
+    return ""
 
 
 def _positive_int(value: object) -> int | None:
@@ -238,7 +289,23 @@ def fetch_fav_preview(ref: CollectionRef, *, limit: int = _MAX_ITEMS, cookie: st
         or len(items)
     )
     truncated = len(items) >= limit and total > len(items)
-    return CollectionPreview("fav", ref.id, ref.mid, title, total, items, truncated)
+    owner_mid = ref.mid or _positive_int(info.get("mid")) or _positive_int(upper.get("mid"))
+    cover = _normalize_cover_url(info.get("cover")) or (
+        _normalize_cover_url(items[0].artwork_url) if items else ""
+    )
+    description = _clean_title(info.get("intro"))
+    return CollectionPreview(
+        "fav",
+        ref.id,
+        owner_mid,
+        title,
+        total,
+        items,
+        truncated,
+        cover=cover,
+        creator=artist,
+        description=description,
+    )
 
 
 def fetch_season_preview(
@@ -296,7 +363,22 @@ def fetch_season_preview(
 
     total = _positive_int(info.get("media_count")) or len(items)
     truncated = len(items) >= limit and total > len(items)
-    return CollectionPreview("season", ref.id, mid, title, total, items, truncated)
+    cover = _normalize_cover_url(info.get("cover")) or (
+        _normalize_cover_url(items[0].artwork_url) if items else ""
+    )
+    description = _clean_title(info.get("intro"))
+    return CollectionPreview(
+        "season",
+        ref.id,
+        mid,
+        title,
+        total,
+        items,
+        truncated,
+        cover=cover,
+        creator=artist,
+        description=description,
+    )
 
 
 def fetch_collection(ref: CollectionRef, *, limit: int = _MAX_ITEMS, cookie: str | None = None) -> CollectionPreview:
@@ -320,6 +402,126 @@ def season_ref_from_view(view_data: dict) -> CollectionRef | None:
     owner = ugc.get("owner") if isinstance(ugc.get("owner"), dict) else {}
     mid = _positive_int(ugc.get("mid")) or _positive_int(owner.get("mid"))
     return CollectionRef("season", season_id, mid)
+
+
+def _parse_user_collection_entry(
+    raw: dict,
+    *,
+    category: str,
+    default_mid: int | None = None,
+    default_creator: str = "",
+) -> UserBilibiliCollection | None:
+    if not isinstance(raw, dict):
+        return None
+    col_id = _positive_int(raw.get("id"))
+    if col_id is None:
+        return None
+    item_type = int(raw.get("type") or 0) if str(raw.get("type") or "").lstrip("-").isdigit() else 0
+    kind = "season" if (category == "collected" and item_type == 21) else "fav"
+    upper = raw.get("upper") if isinstance(raw.get("upper"), dict) else {}
+    owner_mid = _positive_int(raw.get("mid")) or _positive_int(upper.get("mid")) or default_mid
+    title = _clean_title(raw.get("title")) or (f"合集 {col_id}" if kind == "season" else f"收藏夹 {col_id}")
+    cover = _normalize_cover_url(raw.get("cover"))
+    media_count = _positive_int(raw.get("media_count")) or 0
+    creator = _clean_title(upper.get("name")) or default_creator
+    attr_raw = raw.get("attr")
+    attr = int(attr_raw) if isinstance(attr_raw, int) else 0
+    intro = _clean_title(raw.get("intro"))
+    return UserBilibiliCollection(
+        kind=kind,
+        id=col_id,
+        mid=owner_mid,
+        title=title,
+        cover=cover,
+        media_count=media_count,
+        creator=creator,
+        category=category,
+        attr=attr,
+        intro=intro,
+        url=canonical_collection_url(kind, col_id, owner_mid),
+    )
+
+
+def fetch_user_created_folders(
+    mid: int,
+    *,
+    cookie: str | None = None,
+    default_creator: str = "",
+    max_pages: int = 5,
+) -> list[UserBilibiliCollection]:
+    """List favourite folders created by a Bilibili user."""
+    results: list[UserBilibiliCollection] = []
+    seen_ids: set[int] = set()
+    page_size = 20
+
+    try:
+        for page in range(1, max(1, max_pages) + 1):
+            data = _request(
+                "/x/v3/fav/folder/created/list",
+                {"up_mid": mid, "pn": page, "ps": page_size, "platform": "web"},
+                cookie=cookie,
+            )
+            entries = data.get("list") or []
+            if not isinstance(entries, list) or not entries:
+                break
+            for raw in entries:
+                parsed = _parse_user_collection_entry(
+                    raw, category="created", default_mid=mid, default_creator=default_creator
+                )
+                if parsed and parsed.id not in seen_ids:
+                    seen_ids.add(parsed.id)
+                    results.append(parsed)
+            if not data.get("has_more"):
+                break
+        if results:
+            return results
+    except HTTPException:
+        pass
+
+    data = _request("/x/v3/fav/folder/created/list-all", {"up_mid": mid}, cookie=cookie)
+    entries = data.get("list") or []
+    if isinstance(entries, list):
+        for raw in entries:
+            parsed = _parse_user_collection_entry(
+                raw, category="created", default_mid=mid, default_creator=default_creator
+            )
+            if parsed and parsed.id not in seen_ids:
+                seen_ids.add(parsed.id)
+                results.append(parsed)
+    return results
+
+
+def fetch_user_collected_folders(
+    mid: int,
+    *,
+    cookie: str | None = None,
+    max_pages: int = 5,
+) -> list[UserBilibiliCollection]:
+    """List favourite folders and UGC seasons collected/subscribed by a Bilibili user."""
+    results: list[UserBilibiliCollection] = []
+    seen_keys: set[tuple[str, int]] = set()
+    page_size = 20
+
+    for page in range(1, max(1, max_pages) + 1):
+        data = _request(
+            "/x/v3/fav/folder/collected/list",
+            {"up_mid": mid, "pn": page, "ps": page_size, "platform": "web"},
+            cookie=cookie,
+        )
+        entries = data.get("list") or []
+        if not isinstance(entries, list) or not entries:
+            break
+        for raw in entries:
+            parsed = _parse_user_collection_entry(raw, category="collected")
+            if not parsed:
+                continue
+            key = (parsed.kind, parsed.id)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                results.append(parsed)
+        if not data.get("has_more"):
+            break
+    return results
 
 
 def log_collection_failure(kind: str, ref_id: int, exc: Exception) -> None:

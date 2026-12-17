@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { onBeforeRouteLeave } from 'vue-router'
 import { apiGet } from '../api'
 import { enqueueNeteaseTracks, summarizeBulkEnqueueFailures } from '../utils/queue'
-import { getFavoritePlaylists, toggleFavoritePlaylist } from '../utils/favorites'
+import { getFavoritePlaylistSource, getFavoritePlaylists, toggleFavoritePlaylist } from '../utils/favorites'
 import { 
   ListMusic, 
   RefreshCw, 
@@ -40,7 +40,12 @@ const STATE_KEY = hostStorageKey('tsbot:state:/playlists')
 const favoritePlaylistIds = ref<Set<number>>(new Set())
 
 function refreshFavoritePlaylistIds() {
-  favoritePlaylistIds.value = new Set(getFavoritePlaylists().map((p) => Number(p.id)))
+  favoritePlaylistIds.value = new Set(
+    getFavoritePlaylists()
+      .filter((p) => getFavoritePlaylistSource(p) === 'netease')
+      .map((p) => Number(p.id))
+      .filter((id) => Number.isFinite(id) && id > 0),
+  )
 }
 
 function isLocalFavPlaylist(id: number | string): boolean {

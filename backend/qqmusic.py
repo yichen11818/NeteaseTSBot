@@ -873,6 +873,35 @@ class QQMusicClient:
         
         return await self._get(full_url)
 
+    async def get_user_collected_playlists(self, sin: int = 0, ein: int = 100) -> dict[str, Any]:
+        """获取用户收藏的歌单"""
+        if not self._cookie or not self._uin:
+            raise Exception("未设置 Cookie 或 UIN，请先登录")
+
+        url = "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg"
+        params = {
+            "format": "json",
+            "inCharset": "utf8",
+            "outCharset": "utf-8",
+            "notice": "0",
+            "platform": "yqq",
+            "needNewCode": "0",
+            "ct": "20",
+            "cv": "4747474",
+            "cid": "205360956",
+            "userid": self._uin,
+            "reqtype": "3",
+            "sin": str(max(0, int(sin))),
+            "ein": str(max(1, int(ein))),
+            "g_tk": self._get_gtk(),
+        }
+        param_str = "&".join([f"{k}={v}" for k, v in params.items()])
+        full_url = f"{url}?{param_str}"
+        return await self._get(
+            full_url,
+            headers={"Referer": "https://y.qq.com/portal/profile.html"},
+        )
+
     def _get_gtk(self) -> str:
         """计算 g_tk 参数"""
         if not self._cookie:

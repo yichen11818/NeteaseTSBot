@@ -1909,6 +1909,217 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       offset: 0,
       limit: 200,
     }
+  } else if (route === '/qqmusic/likes' && method === 'GET') {
+    const qqTracks = data.qqSongs.map((s) => ({
+      id: String(s.id),
+      source: 'qqmusic',
+      track_id: `qqmusic:${s.mid}`,
+      song_mid: s.mid,
+      name: s.name,
+      title: s.name,
+      artist: s.artists.join(', '),
+      album: s.album,
+      album_mid: '',
+      artwork_url: s.cover || fallbackCover,
+      ar: s.artists.map((name) => ({ name })),
+      al: { name: s.album, picUrl: s.cover || fallbackCover },
+      dt: s.durationSec * 1000,
+      duration_ms: s.durationSec * 1000,
+    }))
+    result = {
+      logged_in: true,
+      uin: '10001',
+      nickname: 'TSBot 演示账号',
+      liked_playlist_id: '646422645',
+      total: qqTracks.length,
+      songs: qqTracks,
+      playlists: [
+        {
+          id: '646422645',
+          source: 'qqmusic',
+          kind: 'playlist',
+          name: '我喜欢',
+          coverImgUrl: qqTracks[0]?.artwork_url || '',
+          song_count: qqTracks.length,
+          trackCount: qqTracks.length,
+          playCount: 1280,
+          dirid: 201,
+          is_liked: true,
+          category: 'created',
+          creator: { nickname: 'TSBot 演示账号' },
+          url: 'https://y.qq.com/n/ryqq/playlist/646422645',
+        },
+        {
+          id: '9319884303',
+          source: 'qqmusic',
+          kind: 'playlist',
+          name: 'KTV 精选（演示）',
+          coverImgUrl: qqTracks[1]?.artwork_url || qqTracks[0]?.artwork_url || '',
+          song_count: qqTracks.length,
+          trackCount: qqTracks.length,
+          playCount: 320,
+          dirid: 1,
+          is_liked: false,
+          category: 'created',
+          creator: { nickname: 'TSBot 演示账号' },
+          url: 'https://y.qq.com/n/ryqq/playlist/9319884303',
+        },
+      ],
+    }
+  } else if (/^\/qqmusic\/playlist\/[^/]+\/detail$/.test(route) && method === 'GET') {
+    const pid = decodeURIComponent(route.split('/')[3] || '')
+    const qqTracks = data.qqSongs.map((s) => ({
+      id: String(s.id),
+      source: 'qqmusic',
+      track_id: `qqmusic:${s.mid}`,
+      song_mid: s.mid,
+      name: s.name,
+      title: s.name,
+      artist: s.artists.join(', '),
+      album: s.album,
+      album_mid: '',
+      artwork_url: s.cover || fallbackCover,
+      ar: s.artists.map((name) => ({ name })),
+      al: { name: s.album, picUrl: s.cover || fallbackCover },
+      dt: s.durationSec * 1000,
+      duration_ms: s.durationSec * 1000,
+    }))
+    result = {
+      playlist: {
+        id: pid,
+        source: 'qqmusic',
+        kind: 'playlist',
+        name: pid === '646422645' ? '我喜欢' : `QQ 音乐歌单 ${pid}`,
+        coverImgUrl: qqTracks[0]?.artwork_url || '',
+        description: '演示模式 QQ 音乐歌单详情',
+        playCount: 1280,
+        trackCount: qqTracks.length,
+        createTime: Date.now() - 86400_000 * 30,
+        creator: { nickname: 'TSBot 演示账号', avatarUrl: '' },
+        url: `https://y.qq.com/n/ryqq/playlist/${pid}`,
+        tracks: qqTracks,
+      },
+    }
+  } else if (route === '/queue/qqmusic/playlist' && method === 'POST') {
+    const addedIds: number[] = []
+    for (const s of data.qqSongs) {
+      const item: Track = {
+        id: nextId++,
+        track_id: `qqmusic:${s.mid}`,
+        title: s.name,
+        artist: s.artists.join(' / '),
+        album: s.album,
+        artwork: s.cover || fallbackCover,
+        duration: s.durationSec,
+      }
+      queue.push(item)
+      addedIds.push(item.id)
+    }
+    if (body.play_first && addedIds.length) {
+      choose(addedIds[0])
+      playing = true
+    }
+    result = { ok: true, added: addedIds.length, failed: 0, title: 'QQ 音乐演示歌单', playback_error: '' }
+  } else if (route === '/bilibili/user/collections' && method === 'GET') {
+    const reqMid = Number(url.searchParams.get('mid') || 946974) || 946974
+    const firstCover = data.bilibiliVideos[0]?.cover || fallbackCover
+    const secondCover = data.bilibiliVideos[1]?.cover || firstCover
+    result = {
+      logged_in: true,
+      mid: reqMid,
+      uname: 'TSBot B站演示号',
+      created: [
+        {
+          kind: 'fav',
+          id: 3600132992,
+          mid: reqMid,
+          title: '默认收藏夹 · 演示音乐',
+          cover: firstCover,
+          media_count: data.bilibiliVideos.length,
+          creator: 'TSBot B站演示号',
+          category: 'created',
+          attr: 0,
+          intro: '演示 B 站自建收藏夹',
+          url: `https://space.bilibili.com/${reqMid}/favlist?fid=3600132992`,
+        },
+      ],
+      collected: [
+        {
+          kind: 'season',
+          id: 2046621,
+          mid: 946974,
+          title: '治愈系钢琴现场合集（演示）',
+          cover: secondCover,
+          media_count: data.bilibiliVideos.length,
+          creator: 'Demo UP',
+          category: 'collected',
+          attr: 0,
+          intro: '演示 B 站收藏合集',
+          url: 'https://space.bilibili.com/946974/channel/collectiondetail?sid=2046621',
+        },
+      ],
+      warnings: [],
+    }
+  } else if (route === '/bilibili/collections/resolve' && method === 'GET') {
+    const kindParam = String(url.searchParams.get('kind') || '').trim().toLowerCase()
+    const rawUrl = String(url.searchParams.get('url') || '').trim()
+    const isSeason = kindParam === 'season' || rawUrl.includes('collectiondetail') || rawUrl.includes('sid=')
+    const colId = Number(url.searchParams.get('collection_id') || (isSeason ? 2046621 : 3600132992)) || 3600132992
+    const colMid = Number(url.searchParams.get('mid') || 946974) || 946974
+    const items = data.bilibiliVideos.map((v) => ({
+      video_id: v.video_id,
+      track_id: `bilibili:${v.video_id}`,
+      title: v.title,
+      duration_ms: v.duration_ms,
+      artwork_url: v.cover || fallbackCover,
+      artist: v.artist,
+    }))
+    result = {
+      kind: isSeason ? 'season' : 'fav',
+      id: colId,
+      mid: colMid,
+      title: isSeason ? '治愈系钢琴现场合集（演示）' : '默认收藏夹 · 演示音乐',
+      total: items.length,
+      truncated: false,
+      cover: items[0]?.artwork_url || '',
+      creator: isSeason ? 'Demo UP' : 'TSBot B站演示号',
+      description: '演示模式 B 站收藏夹/合集详情',
+      url: rawUrl || (isSeason
+        ? `https://space.bilibili.com/${colMid}/channel/collectiondetail?sid=${colId}`
+        : `https://space.bilibili.com/${colMid}/favlist?fid=${colId}`),
+      items,
+    }
+  } else if (route === '/queue/bilibili/collection' && method === 'POST') {
+    const ids: number[] = []
+    for (const v of data.bilibiliVideos) {
+      const item: Track = {
+        id: nextId++,
+        track_id: `bilibili:${v.video_id}`,
+        title: v.title,
+        artist: v.artist,
+        album: 'B站收藏/合集',
+        artwork: v.cover || fallbackCover,
+        duration: Math.round((v.duration_ms || 0) / 1000),
+      }
+      queue.push(item)
+      ids.push(item.id)
+    }
+    if (body.play_now && ids.length) {
+      choose(ids[0])
+      playing = true
+    }
+    result = {
+      ok: true,
+      kind: body.kind || 'fav',
+      collection_id: Number(body.collection_id || 3600132992),
+      title: '演示 B 站列表',
+      total: ids.length,
+      truncated: false,
+      count: ids.length,
+      skipped: 0,
+      ids,
+      id: ids[0] || 0,
+    }
   } else if (/^\/lyrics\/\d+$/.test(route)) {
     const itemId = Number(route.split('/')[2])
     result = { lyrics: resolveLyricsForItem(itemId) }
