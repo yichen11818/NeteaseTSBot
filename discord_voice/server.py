@@ -461,6 +461,7 @@ class DiscordPyTransport:
         loop: asyncio.AbstractEventLoop,
         on_leave: Any = None,
         on_ui_event: Any = None,
+        initial_error: str = "",
     ) -> None:
         import discord  # type: ignore
 
@@ -477,6 +478,9 @@ class DiscordPyTransport:
         self._last_text_channel_id: int | None = None
         self._player_card_message: Any = None
         self._player_card_channel_id: int | None = None
+        self._last_error: str = ""
+        if initial_error:
+            self._set_last_error(initial_error)
         self._ready = asyncio.Event()
         self._idle_stop_event = asyncio.Event()
         self._voice_lock = asyncio.Lock()
@@ -503,6 +507,7 @@ class DiscordPyTransport:
         @client.event
         async def on_ready() -> None:
             logger.info("Discord bot logged in as %s (id=%s)", client.user, getattr(client.user, "id", "?"))
+            self._last_error = ""
             self._ready.set()
             if self._tree is not None and not self._did_sync_commands:
                 self._did_sync_commands = True
@@ -721,12 +726,27 @@ class DiscordPyTransport:
         vc = self._voice_client
         return bool(vc is not None and vc.is_connected())
 
+    @property
+    def last_error(self) -> str:
+        return "" if self.connected else self._last_error
+
+    def _set_last_error(self, msg: str) -> None:
+        cleaned = " ".join(str(msg or "").split())
+        if len(cleaned) > 300:
+            cleaned = cleaned[:297] + "..."
+        self._last_error = cleaned
+
     async def start(self) -> None:
         if not self._config.is_configured:
+            self._set_last_error("Discord Bot Token is not configured")
             logger.warning("TSBOT_DISCORD_TOKEN is not configured; waiting for Web settings apply.")
             await self._idle_stop_event.wait()
             return
-        await self.client.start(self._config.token)
+        try:
+            await self.client.start(self._config.token)
+        except Exception as exc:
+            self._set_last_error(f"{type(exc).__name__}: {exc}")
+            raise
 
     async def close(self) -> None:
         self._idle_stop_event.set()
@@ -752,9 +772,14 @@ class DiscordPyTransport:
             try:
                 channel = await self.client.fetch_channel(channel_id)
             except Exception as exc:
+                self._set_last_error(f"fetch_channel({channel_id}) failed: {type(exc).__name__}: {exc}")
                 logger.warning("Failed to fetch Discord voice channel %s: %s", channel_id, exc)
                 return
-        await self._connect_to_channel(channel)
+        try:
+            await self._connect_to_channel(channel)
+        except Exception:
+            # Error already logged and recorded on self._last_error inside _connect_to_channel.
+            return
 
     async def ensure_voice_for_member(self, member: Any) -> bool:
         """Auto-join the caller's voice channel when the bot is not currently in voice."""
@@ -821,12 +846,14 @@ class DiscordPyTransport:
                 else:
                     self._voice_client = await channel.connect(reconnect=True, self_deaf=True)
 
+                self._last_error = ""
                 logger.info(
                     "Connected to Discord voice channel: %s (%s)",
                     getattr(channel, "name", "?"),
                     getattr(channel, "id", "?"),
                 )
             except Exception as exc:
+                self._set_last_error(f"{type(exc).__name__}: {exc}")
                 logger.error("Failed to connect to Discord voice channel: %s", exc)
                 raise
 
@@ -1697,13 +1724,16 @@ class DiscordVoiceServicer:
         return self.pb2.CommandResponse(ok=True, message=f"volume={self.volume_percent}")
 
     async def GetStatus(self, request: Any, context: Any) -> Any:
+        connected = bool(self.transport.connected)
+        connection_error = "" if connected else str(getattr(self.transport, "last_error", "") or "")
         return self.pb2.StatusResponse(
             state=self.state,
             now_playing_title=self.now_playing_title,
             now_playing_source_url=self.now_playing_source_url,
             volume_percent=self.volume_percent,
             config_revision=self.config.config_revision,
-            teamspeak_connected=self.transport.connected,
+            teamspeak_connected=connected,
+            connection_error=connection_error,
         )
 
     async def SetAudioFx(self, request: Any, context: Any) -> Any:
@@ -1799,6 +1829,7 @@ async def _watch_config_revision(
 
 async def serve(listen_addr: str = "0.0.0.0:50051") -> None:
     pb2, pb2_grpc = _load_voice_protos()
+    last_startup_error = ""
 
     while True:
         config = load_discord_config()
@@ -1837,6 +1868,7 @@ async def serve(listen_addr: str = "0.0.0.0:50051") -> None:
             on_leave=_notify_leave,
             on_ui_event=_forward_ui,
             loop=loop,
+            initial_error=last_startup_error,
         )
         servicer = DiscordVoiceServicer(transport=transport, config=config, pb2=pb2)
         servicer_holder.append(servicer)
@@ -1862,13 +1894,20 @@ async def serve(listen_addr: str = "0.0.0.0:50051") -> None:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
-            if bot_task in done:
+            if reload_event.is_set():
+                last_startup_error = ""
+            elif bot_task in done:
                 if not bot_task.cancelled() and bot_task.exception() is not None:
-                    logger.error("Discord client exited with error: %s", bot_task.exception())
-                elif not reload_event.is_set():
+                    exc = bot_task.exception()
+                    last_startup_error = f"{type(exc).__name__}: {exc}"
+                    logger.error("Discord client exited with error: %s", exc)
+                else:
+                    last_startup_error = (
+                        str(getattr(transport, "last_error", "") or "")
+                        or "Discord client exited unexpectedly"
+                    )
                     logger.warning("Discord client exited unexpectedly while not reloading; restarting in 5s.")
-                if not reload_event.is_set():
-                    await asyncio.sleep(5.0)
+                await asyncio.sleep(5.0)
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)

@@ -60,6 +60,122 @@ class DeploymentDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 await main.admin_diagnostics(Mock(), Mock())
             probe.assert_not_awaited()
 
+    async def test_teamspeak_banned_error_produces_targeted_ban_diagnosis(self):
+        voice = SimpleNamespace(
+            get_status=AsyncMock(
+                return_value=SimpleNamespace(
+                    config_revision="rev1",
+                    teamspeak_connected=False,
+                    connection_error="ts3 event error: Server refused connection: ConnectFailedBanned",
+                )
+            )
+        )
+        checks = await diagnostics._voice_checks(voice, "rev1", driver="teamspeak", ts_host="47.113.188.213", ts_port=9987)
+        ts_check = next(item for item in checks if item["id"] == "teamspeak")
+        self.assertEqual("error", ts_check["status"])
+        self.assertIn("封禁", ts_check["detail"])
+        self.assertIn("ConnectFailedBanned", ts_check["detail"])
+        self.assertIn("封禁列表", ts_check["action"])
+        self.assertTrue(any("封禁列表" in step for step in ts_check.get("suggestions", [])))
+
+    async def test_teamspeak_common_refusal_codes_map_to_specific_guidance(self):
+        cases = [
+            ("ServerInvalidPassword", "服务器加入密码不正确"),
+            ("ChannelInvalidPassword", "频道密码不正确"),
+            ("ClientTooManyClonesConnected", "同时在线连接数达到上限"),
+            ("ServerMaxClientsReached", "人数已满"),
+            ("ChannelInvalidId", "目标频道无效或不存在"),
+            ("ClientNicknameInUse", "昵称已被占用"),
+            ("ConnectFailedSecurityLevel", "安全等级未达到服务器要求"),
+        ]
+        for code, expected_zh in cases:
+            with self.subTest(code=code):
+                voice = SimpleNamespace(
+                    get_status=AsyncMock(
+                        return_value=SimpleNamespace(
+                            config_revision="",
+                            teamspeak_connected=False,
+                            connection_error=f"Server refused connection: {code}",
+                        )
+                    )
+                )
+                checks = await diagnostics._voice_checks(voice, "", driver="teamspeak")
+                ts_check = next(item for item in checks if item["id"] == "teamspeak")
+                self.assertEqual("error", ts_check["status"])
+                self.assertIn(expected_zh, ts_check["detail"])
+
+    async def test_unknown_connection_error_is_sanitized_and_preserves_loopback(self):
+        raw = (
+            "connect failed to 47.113.188.213:9987 password=supersecret "
+            "Bearer abcdefghijklmnopqrstuvwxyz123456 from 127.0.0.1"
+        )
+        sanitized = diagnostics.sanitize_connection_error(raw)
+        self.assertNotIn("47.113.188.213", sanitized)
+        self.assertNotIn("supersecret", sanitized)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz123456", sanitized)
+        self.assertIn("<redacted-ip>", sanitized)
+        self.assertIn("127.0.0.1", sanitized)
+
+        voice = SimpleNamespace(
+            get_status=AsyncMock(
+                return_value=SimpleNamespace(
+                    config_revision="",
+                    teamspeak_connected=False,
+                    connection_error=raw,
+                )
+            )
+        )
+        checks = await diagnostics._voice_checks(voice, "", driver="teamspeak", ts_host="127.0.0.1", ts_port=9987)
+        ts_check = next(item for item in checks if item["id"] == "teamspeak")
+        self.assertIn("最近一次连接报错：", ts_check["detail"])
+        self.assertNotIn("47.113.188.213", json.dumps(ts_check, ensure_ascii=False))
+        self.assertNotIn("supersecret", json.dumps(ts_check, ensure_ascii=False))
+
+    async def test_discord_connection_errors_map_to_specific_guidance(self):
+        cases = [
+            ("Discord Bot Token is not configured", "尚未填写 Discord Bot Token"),
+            ("LoginFailure: Improper token has been passed.", "Bot Token 无效"),
+            ("PrivilegedIntentsRequired: Shard ID None is requesting privileged intents", "Privileged Intents"),
+            ("Forbidden: 403 Missing Permissions", "权限不足"),
+            ("NotFound: 404 Unknown Channel", "不存在或不可见"),
+            ("ClientConnectorError: Cannot connect to host discord.com:443", "无法连接到 Discord 服务器"),
+        ]
+        for err, expected_zh in cases:
+            with self.subTest(err=err):
+                voice = SimpleNamespace(
+                    get_status=AsyncMock(
+                        return_value=SimpleNamespace(
+                            config_revision="",
+                            teamspeak_connected=False,
+                            connection_error=err,
+                        )
+                    )
+                )
+                checks = await diagnostics._voice_checks(voice, "", driver="discord")
+                dc_check = next(item for item in checks if item["id"] == "teamspeak")
+                self.assertEqual("error", dc_check["status"])
+                self.assertIn(expected_zh, dc_check["detail"])
+
+    async def test_test_tone_includes_sanitized_connection_error_when_offline(self):
+        fake_voice = SimpleNamespace(
+            get_status=AsyncMock(
+                return_value=SimpleNamespace(
+                    teamspeak_connected=False,
+                    connection_error="Server refused connection: ConnectFailedBanned (47.113.188.213)",
+                )
+            )
+        )
+        with (
+            patch.object(main, "require_admin", return_value=(Mock(), Mock())),
+            patch.object(main, "require_csrf", return_value=None),
+            patch.object(main, "voice", fake_voice),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                await main.admin_diagnostics_test_tone(Mock(), Mock())
+        self.assertEqual(400, ctx.exception.status_code)
+        self.assertIn("ConnectFailedBanned", str(ctx.exception.detail))
+        self.assertNotIn("47.113.188.213", str(ctx.exception.detail))
+
 
 if __name__ == "__main__":
     unittest.main()

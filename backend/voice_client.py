@@ -20,6 +20,7 @@ class VoiceStatus:
     volume_percent: int
     config_revision: str = ""
     teamspeak_connected: bool | None = None
+    connection_error: str = ""
 
 
 @dataclass
@@ -165,6 +166,7 @@ class VoiceClient:
                 bool(resp.teamspeak_connected)
                 if resp.HasField("teamspeak_connected") else None
             ),
+            connection_error=str(getattr(resp, "connection_error", "") or "").strip(),
         )
 
     async def set_audio_fx(

@@ -88,6 +88,8 @@ message StatusResponse {
   string config_revision = 5;
   // Optional so backends can distinguish older services from an offline connection.
   optional bool teamspeak_connected = 6;
+  // Last voice platform connection/handshake error while offline; empty when connected.
+  string connection_error = 7;
 }
 
 message SetAudioFxRequest {

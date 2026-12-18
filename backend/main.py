@@ -51,7 +51,11 @@ from .backup import (
     inspect_backup_bytes,
     restore_single_backup_bytes,
 )
-from .diagnostics import build_sanitized_diagnostics_report, run_diagnostics
+from .diagnostics import (
+    build_sanitized_diagnostics_report,
+    run_diagnostics,
+    sanitize_connection_error,
+)
 from .radio import RadioController
 from .version import APP_VERSION, check_latest_release, ensure_test_tone_wav
 from .bilibili_auth import (
@@ -3839,6 +3843,11 @@ async def voice_status() -> dict:
         "recovery": _recovery_status_payload(),
         "voice_config_revision": st.config_revision,
         "teamspeak_connected": getattr(st, "teamspeak_connected", None),
+        "voice_connection_error": (
+            ""
+            if getattr(st, "teamspeak_connected", None) is True
+            else sanitize_connection_error(str(getattr(st, "connection_error", "") or ""))
+        ),
         "sleep_timer": _sleep_timer_payload(),
         "radio": radio_controller.status_payload(
             enabled=bool(settings.radio_enabled),
@@ -7900,9 +7909,13 @@ async def admin_diagnostics_test_tone(request: Request, session: Session = Depen
             detail="Voice 服务当前不可达，请先确认语音服务运行正常后再试音。",
         ) from exc
     if getattr(st, "teamspeak_connected", None) is False:
+        clean_err = sanitize_connection_error(str(getattr(st, "connection_error", "") or ""))
+        detail_msg = "语音服务尚未连接到 TeamSpeak / Discord 频道，请先保存并应用语音连接配置。"
+        if clean_err:
+            detail_msg = f"{detail_msg}（最近连接报错：{clean_err}）"
         raise HTTPException(
             status_code=400,
-            detail="语音服务尚未连接到 TeamSpeak / Discord 频道，请先保存并应用语音连接配置。",
+            detail=detail_msg,
         )
     wav_path = await asyncio.to_thread(ensure_test_tone_wav, REPO_ROOT / "tmp" / "tsbot_test_tone.wav")
     try:

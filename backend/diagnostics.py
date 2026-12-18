@@ -30,6 +30,8 @@ _CREDENTIAL_IN_URL_RE = re.compile(r"(https?://)[^/@\s]+@")
 _SENSITIVE_ASSIGN_RE = re.compile(
     r"(?i)(cookie|token|password|secret|apikey|api_key|authorization|music_u)\s*[:=]\s*[^\s,;\"']+"
 )
+_BEARER_TOKEN_RE = re.compile(r"(?i)\b(bearer|bot)\s+[A-Za-z0-9._\-]{16,}")
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "0.0.0.0"})
 
 
@@ -69,7 +71,199 @@ def sanitize_diagnostic_text(raw: str) -> str:
     """Scrub URLs-with-credentials and token/cookie-like key=value pairs from diagnostic text."""
     text_out = _CREDENTIAL_IN_URL_RE.sub(r"\1***@", raw or "")
     text_out = _SENSITIVE_ASSIGN_RE.sub(r"\1=***", text_out)
+    text_out = _BEARER_TOKEN_RE.sub(r"\1 ***", text_out)
     return text_out
+
+
+def sanitize_connection_error(raw: str, *, max_len: int = 240) -> str:
+    """Normalize and scrub raw voice connection errors so they are safe for API responses and reports."""
+    cleaned = sanitize_diagnostic_text(str(raw or ""))
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return ""
+    cleaned = _IPV4_RE.sub(
+        lambda m: m.group(0) if m.group(0) in {"127.0.0.1", "0.0.0.0"} else "<redacted-ip>",
+        cleaned,
+    )
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max(0, max_len - 3)].rstrip() + "..."
+    return cleaned
+
+
+def _diagnose_teamspeak_connection_error(
+    raw_error: str,
+    port: int,
+) -> tuple[str, str, list[str]] | None:
+    """Translate concrete TeamSpeak handshake/disconnect errors into actionable Chinese guidance."""
+    clean = sanitize_connection_error(raw_error)
+    if not clean:
+        return None
+    low = clean.lower()
+
+    if "connectfailedbanned" in low or "you are banned" in low or "banned from server" in low:
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：机器人已被服务器封禁（{clean}）。",
+            "请到 TeamSpeak 服务器封禁列表解除对机器人 IP / UID 的封禁；解除后机器人会自动重连，无需重启服务。",
+            [
+                "在 TeamSpeak 客户端打开「工具 → 封禁列表（Ban List）」，查找机器人所在机器的 IP、Unique ID 或昵称并删除封禁记录。",
+                "如果服务器启用了防刷（Anti-Flood）或自动封禁策略，请将机器人所在机器 IP 加入白名单，避免短时重连再次触发封禁。",
+                "解除封禁后等待约 30~60 秒机器人会自动恢复连接；也可在设置页点击「应用配置」立即发起重连。",
+            ],
+        )
+
+    if "serverinvalidpassword" in low or "invalid server password" in low:
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：服务器加入密码不正确（{clean}）。",
+            "请核对「TeamSpeak 连接 → 服务器密码」，修改后点击「应用配置」重新连接。",
+            [
+                "检查「TeamSpeak 连接」中的「服务器密码」是否与当前 TeamSpeak 服务器一致（注意区分大小写与首尾空格）。",
+                "如果服务器未设置密码，请将服务器密码留空后再应用配置。",
+            ],
+        )
+
+    if "channelinvalidpassword" in low or "invalid channel password" in low:
+        return (
+            f"Voice 正在运行，但无法进入目标频道：频道密码不正确（{clean}）。",
+            "请核对「TeamSpeak 连接 → 频道密码」，或清空目标频道设置以先加入默认大厅。",
+            [
+                "检查「TeamSpeak 连接」中的「频道密码」是否与目标频道密码一致。",
+                "如果不确定频道密码，可先留空「频道 ID」与「频道路径」，确认连入默认频道后再由管理员移入目标频道。",
+            ],
+        )
+
+    if "clienttoomanyclonesconnected" in low or "too many clones" in low:
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：同一身份或 IP 的同时在线连接数达到上限（{clean}）。",
+            "请检查是否已有同身份/同 IP 机器人在线，或在 TeamSpeak 权限组调大 i_client_max_clones_uid。",
+            [
+                "检查是否有重复运行的旧 TSBot 容器或进程正在占用同一身份连接目标服务器。",
+                "若需要在同一台机器/同一服务器多开多个机器人，请为每个实例使用独立身份（TSBOT_TS3_IDENTITY），并在 TS 服务端适当提高 i_client_max_clones_uid。",
+            ],
+        )
+
+    if "servermaxclientsreached" in low or "channelmaxclientsreached" in low:
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：服务器或目标频道在线人数已满（{clean}）。",
+            "请更换未满的目标频道，或在 TeamSpeak 服务器适当调大最大在线人数上限。",
+            [
+                "确认目标 TeamSpeak 服务器或目标频道当前未达到人数上限（Max Clients）。",
+                "若仅是目标频道已满，可在「TeamSpeak 连接」切换为其他频道或留空使用默认大厅。",
+            ],
+        )
+
+    if "channelinvalidid" in low or "channelnotfound" in low or "invalid channel" in low:
+        return (
+            f"Voice 正在运行，但目标频道无效或不存在（{clean}）。",
+            "请核对「TeamSpeak 连接」中的频道 ID / 频道路径（二选一），或留空以加入默认大厅。",
+            [
+                "「频道 ID」与「频道路径」只需填写其中一项；请确认频道未被删除且拼写/层级路径正确。",
+                "如果不确定 ID 或路径，可以先留空两项并点击「应用配置」验证能否连入默认频道。",
+            ],
+        )
+
+    if "clientnicknameinuse" in low or "nickname is already in use" in low or "already in use" in low:
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：机器人昵称已被占用（{clean}）。",
+            "请检查是否已有同名机器人在线，或在「TeamSpeak 连接」更换机器人昵称后应用配置。",
+            [
+                "检查当前 TeamSpeak 服务器中是否已有同名客户端或旧机器人进程在线。",
+                "在「TeamSpeak 连接 → 机器人昵称」中更换一个新昵称并点击「应用配置」。",
+            ],
+        )
+
+    if (
+        "securitylevel" in low
+        or "security level" in low
+        or "insufficientidentity" in low
+        or "connectfailedsecuritylevel" in low
+    ):
+        return (
+            f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：机器人身份安全等级未达到服务器要求（{clean}）。",
+            "请提高机器人身份（Identity）安全等级，或在 TeamSpeak 虚拟服务器设置适当降低所需安全等级。",
+            [
+                "在 TeamSpeak 客户端使用「工具 → 身份（Identities）」提升一个身份的安全等级后导出并配置到机器人，或在服务器虚拟主机设置中降低所需最低安全等级。",
+                "如已手动配置 TSBOT_TS3_IDENTITY，请确认该身份的安全等级不低于服务器要求。",
+            ],
+        )
+
+    return None
+
+
+def _diagnose_discord_connection_error(raw_error: str) -> tuple[str, str, list[str]] | None:
+    """Translate concrete Discord bot/voice errors into actionable Chinese guidance."""
+    clean = sanitize_connection_error(raw_error)
+    if not clean:
+        return None
+    low = clean.lower()
+
+    if "token is not configured" in low:
+        return (
+            "Discord 语音服务已启动，但尚未填写 Discord Bot Token。",
+            "请前往「Discord 语音」填入有效的 Bot Token 并点击「应用配置」。",
+            [
+                "在 Discord Developer Portal → Applications → Bot 页面复制 Bot Token。",
+                "填入「Discord 语音 → Bot Token」后保存并点击右上角「应用配置」。",
+            ],
+        )
+
+    if "loginfailure" in low or "improper token" in low or "401" in low or "unauthorized" in low:
+        return (
+            f"Discord 语音服务登录失败：Bot Token 无效或已被重置（{clean}）。",
+            "请前往 Discord Developer Portal 重新复制/重置 Bot Token，更新后点击「应用配置」。",
+            [
+                "确认填入的是 Bot Token（不是 Client Secret 或 Application ID），且首尾没有多余空格。",
+                "如果此前泄露或重新生成过 Token，旧 Token 会立即失效，需要粘贴新 Token 并重新应用配置。",
+            ],
+        )
+
+    if "privilegedintentsrequired" in low or "privileged intent" in low or "4014" in low:
+        return (
+            f"Discord 语音服务登录失败：未开启必需的 Privileged Intents 权限（{clean}）。",
+            "请在 Discord Developer Portal 开启 Message Content Intent 后重新连接。",
+            [
+                "打开 Discord Developer Portal → 选择你的应用 → Bot → Privileged Gateway Intents。",
+                "打开「Message Content Intent」（建议同时开启「Server Members Intent」）并保存修改。",
+                "保存后回到 TSBot 点击「应用配置」或等待数秒自动重连。",
+            ],
+        )
+
+    if "forbidden" in low or "missing access" in low or "missing permissions" in low or "403" in low:
+        return (
+            f"Discord 语音服务权限不足，无法加入目标语音频道（{clean}）。",
+            "请检查机器人在目标服务器及语音频道的 View Channel / Connect / Speak 权限。",
+            [
+                "确认机器人已受邀加入目标 Discord 服务器，且没有被频道权限覆盖（Channel Overrides）拒绝进入。",
+                "为机器人角色授予目标语音频道的 View Channel、Connect 和 Speak 权限。",
+            ],
+        )
+
+    if "notfound" in low or "unknown channel" in low or "404" in low:
+        return (
+            f"Discord 目标语音频道不存在或不可见（{clean}）。",
+            "请核对「Discord 语音 → 语音频道 ID」，或留空后在语音频道使用 /join 或 !join 召唤机器人。",
+            [
+                "在 Discord 开启开发者模式后右键目标语音频道复制纯数字频道 ID。",
+                "确认填写的是语音频道 ID 而不是文字频道或服务器（Guild）ID。",
+            ],
+        )
+
+    if (
+        "cannot connect to host" in low
+        or "clientconnectorerror" in low
+        or "proxyerror" in low
+        or "timed out" in low
+        or "timeouterror" in low
+    ):
+        return (
+            f"Discord 语音服务无法连接到 Discord 服务器（{clean}）。",
+            "请检查运行机器的网络连通性；国内网络环境需为 discord-voice 配置可用的 HTTP/SOCKS 代理。",
+            [
+                "确认当前主机或容器能够访问 discord.com 与 Discord Gateway。",
+                "若需代理，检查代理服务是否存活以及容器/环境变量中的代理地址是否正确。",
+            ],
+        )
+
+    return None
 
 
 async def _probe_teamspeak_target(host: str, port: int) -> tuple[str, list[str]]:
@@ -183,6 +377,8 @@ async def _voice_checks(
         )
 
     connected = getattr(status, "teamspeak_connected", None)
+    raw_connection_error = str(getattr(status, "connection_error", "") or "").strip()
+    clean_connection_error = sanitize_connection_error(raw_connection_error)
     if connected is True:
         detail = (
             "语音服务已报告 Discord 语音连接正常。"
@@ -192,32 +388,49 @@ async def _voice_checks(
         checks.append(_check("teamspeak", target_label, "success", detail, group=target_group))
     elif connected is False:
         if is_discord:
-            action = "检查 Discord Bot Token、Message Content Intent 开关与语音频道权限，再查看 discord-voice 日志。"
-            suggestions = [
-                "确认在 Discord Developer Portal 已开启 Message Content Intent 与 Server Members Intent。",
-                "确认机器人已受邀加入目标服务器，且拥有语音频道的 Connect / Speak 权限。",
-                "检查运行机器能否直连 Discord API / Gateway（国内网络环境需为 discord-voice 配置可用代理）。",
-            ]
+            matched_discord = _diagnose_discord_connection_error(clean_connection_error)
+            if matched_discord is not None:
+                detail, action, suggestions = matched_discord
+            else:
+                detail = (
+                    f"Voice 正在运行，但尚未连接 Discord。最近一次连接报错：{clean_connection_error}"
+                    if clean_connection_error
+                    else "Voice 正在运行，但尚未连接 Discord。"
+                )
+                action = "检查 Discord Bot Token、Message Content Intent 开关与语音频道权限，再查看 discord-voice 日志。"
+                suggestions = [
+                    "确认在 Discord Developer Portal 已开启 Message Content Intent 与 Server Members Intent。",
+                    "确认机器人已受邀加入目标服务器，且拥有语音频道的 Connect / Speak 权限。",
+                    "检查运行机器能否直连 Discord API / Gateway（国内网络环境需为 discord-voice 配置可用代理）。",
+                ]
             checks.append(
                 _check(
                     "teamspeak",
                     target_label,
                     "error",
-                    "Voice 正在运行，但尚未连接 Discord。",
+                    detail,
                     action,
                     group=target_group,
                     suggestions=suggestions,
                 )
             )
         else:
-            detail_hint, suggestions = await _probe_teamspeak_target(ts_host, ts_port)
-            action = "检查服务器地址、语音 UDP 端口（默认 9987）、服务器及频道密码、身份权限与防火墙，再查看 Voice 日志。"
+            matched_ts = _diagnose_teamspeak_connection_error(clean_connection_error, ts_port)
+            if matched_ts is not None:
+                detail, action, suggestions = matched_ts
+            else:
+                detail_hint, suggestions = await _probe_teamspeak_target(ts_host, ts_port)
+                if clean_connection_error:
+                    detail = f"Voice 正在运行，但尚未连接 TeamSpeak。{detail_hint} 最近一次连接报错：{clean_connection_error}"
+                else:
+                    detail = f"Voice 正在运行，但尚未连接 TeamSpeak。{detail_hint}"
+                action = "检查服务器地址、语音 UDP 端口（默认 9987）、服务器及频道密码、身份权限与防火墙，再查看 Voice 日志。"
             checks.append(
                 _check(
                     "teamspeak",
                     target_label,
                     "error",
-                    f"Voice 正在运行，但尚未连接 TeamSpeak。{detail_hint}",
+                    detail,
                     action,
                     group=target_group,
                     suggestions=suggestions,

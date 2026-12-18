@@ -1981,6 +1981,32 @@ class DiscordVoiceServiceTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_get_status_propagates_connection_error_when_offline(self):
+        voice_pb2, _ = _load_voice_protos()
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                state_path = Path(tmp) / "state.json"
+                cfg = load_discord_config(
+                    config_file="__nonexistent__.json",
+                    environ={"TSBOT_VOICE_STATE_FILE": str(state_path)},
+                )
+                transport = _FakeTransport()
+                transport.connected = False
+                transport.last_error = "LoginFailure: Improper token has been passed."
+                svc = DiscordVoiceServicer(transport=transport, config=cfg, pb2=voice_pb2)
+
+                st_off = await svc.GetStatus(voice_pb2.Empty(), None)
+                self.assertFalse(st_off.teamspeak_connected)
+                self.assertEqual("LoginFailure: Improper token has been passed.", st_off.connection_error)
+
+                transport.connected = True
+                st_on = await svc.GetStatus(voice_pb2.Empty(), None)
+                self.assertTrue(st_on.teamspeak_connected)
+                self.assertEqual("", st_on.connection_error)
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

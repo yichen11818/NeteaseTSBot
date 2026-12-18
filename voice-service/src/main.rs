@@ -54,6 +54,37 @@ use voicev1::voice_service_server::{VoiceService, VoiceServiceServer};
 static DIRECT_DESCRIPTION_UPDATE_WARNED: AtomicBool = AtomicBool::new(false);
 static CONFIG_RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TEAMSPEAK_CONNECTED: AtomicBool = AtomicBool::new(false);
+static LAST_CONNECTION_ERROR: std::sync::OnceLock<std::sync::Mutex<String>> =
+    std::sync::OnceLock::new();
+
+fn last_connection_error_lock() -> &'static std::sync::Mutex<String> {
+    LAST_CONNECTION_ERROR.get_or_init(|| std::sync::Mutex::new(String::new()))
+}
+
+fn format_connection_error(msg: &str) -> String {
+    let cleaned: String = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_utf8_with_ellipsis(&cleaned, 300)
+}
+
+fn set_last_connection_error(msg: impl AsRef<str>) {
+    let formatted = format_connection_error(msg.as_ref());
+    if let Ok(mut guard) = last_connection_error_lock().lock() {
+        *guard = formatted;
+    }
+}
+
+fn clear_last_connection_error() {
+    if let Ok(mut guard) = last_connection_error_lock().lock() {
+        guard.clear();
+    }
+}
+
+fn get_last_connection_error() -> String {
+    last_connection_error_lock()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 const AVATAR_UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const AVATAR_MIN_UPLOAD_INTERVAL: Duration = Duration::from_secs(2);
@@ -839,13 +870,19 @@ impl VoiceService for VoiceServiceImpl {
         _req: Request<voicev1::Empty>,
     ) -> std::result::Result<Response<voicev1::StatusResponse>, Status> {
         let st = self.status.lock().await;
+        let connected = TEAMSPEAK_CONNECTED.load(Ordering::SeqCst);
         Ok(Response::new(voicev1::StatusResponse {
             state: st.state,
             now_playing_title: st.now_playing_title.clone(),
             now_playing_source_url: st.now_playing_source_url.clone(),
             volume_percent: st.volume_percent,
             config_revision: get_env("TSBOT_VOICE_CONFIG_REVISION", ""),
-            teamspeak_connected: Some(TEAMSPEAK_CONNECTED.load(Ordering::SeqCst)),
+            teamspeak_connected: Some(connected),
+            connection_error: if connected {
+                String::new()
+            } else {
+                get_last_connection_error()
+            },
         }))
     }
 
@@ -1442,6 +1479,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                 if !*ctx.logged_connected {
                     *ctx.logged_connected = true;
                     TEAMSPEAK_CONNECTED.store(true, Ordering::SeqCst);
+                    clear_last_connection_error();
                     ctx.out_buf.clear();
                     while ctx.audio_rx.try_recv().is_ok() {}
                     info!("ts3 connected");
@@ -1558,6 +1596,7 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                     d.reset();
                 }
                 let msg = format!("ts3 disconnected temporarily: {reason:?}");
+                set_last_connection_error(&msg);
                 emit_log(ctx.events_tx, 3, msg.clone());
                 warn!("{msg}");
             }
@@ -1802,6 +1841,7 @@ async fn ts3_actor(
             }
             Err(e) => {
                 let msg = format!("{e}");
+                set_last_connection_error(format!("ts3 connect failed: {msg}"));
                 emit_log(&events_tx, 3, format!("ts3 connect failed: {msg}"));
                 let wait = if msg.contains("ClientTooManyClonesConnected") {
                     std::cmp::max(backoff, Duration::from_secs(30))
@@ -2099,12 +2139,14 @@ async fn ts3_actor(
 
         let mut wait = backoff;
         if let Some(msg) = conn_err {
+            set_last_connection_error(&msg);
             if msg.contains("ClientTooManyClonesConnected") || msg.contains("ConnectFailedBanned") {
                 wait = std::cmp::max(wait, Duration::from_secs(30));
             }
             warn!("ts3 connection lost: {msg}; retry in {:?}", wait);
             emit_log(&events_tx, 3, format!("ts3 connection lost: {msg}; retry in {:?}", wait));
         } else {
+            set_last_connection_error("ts3 disconnected");
             warn!("ts3 disconnected; retry in {:?}", wait);
             emit_log(&events_tx, 3, format!("ts3 disconnected; retry in {:?}", wait));
         }
@@ -2660,6 +2702,7 @@ async fn main() -> Result<()> {
             )
             .await
             {
+                set_last_connection_error(format!("ts3 actor exited: {e}"));
                 error!(%e, "ts3 actor exited");
             }
             TEAMSPEAK_CONNECTED.store(false, Ordering::SeqCst);
@@ -3529,5 +3572,20 @@ mod main_tests {
         no_static.apply_update(None, t0 + Duration::from_millis(10));
         assert!(no_static.active_avatar_path.is_none());
         assert!(no_static.avatar_set_done);
+    }
+
+    #[test]
+    fn connection_error_helpers_normalize_and_clear() {
+        set_last_connection_error("  Server refused connection:\n\tConnectFailedBanned  ");
+        assert_eq!(
+            get_last_connection_error(),
+            "Server refused connection: ConnectFailedBanned"
+        );
+        let long_msg = "a".repeat(400);
+        set_last_connection_error(&long_msg);
+        assert!(get_last_connection_error().len() <= 303);
+        assert!(get_last_connection_error().ends_with("..."));
+        clear_last_connection_error();
+        assert!(get_last_connection_error().is_empty());
     }
 }
