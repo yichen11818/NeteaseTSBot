@@ -509,7 +509,7 @@ describe('offline demo behavior', () => {
     const ver = get('/admin/version')
     expect(ver.current_version).toBeTruthy()
     expect(ver.update_available).toBe(false)
-    expect(ver.release_notes).toContain('v1.4.5')
+    expect(ver.release_notes).toContain('v1.4.6')
 
     const settingsPayload = get('/admin/settings')
     const radioEnabled = settingsPayload.fields.find((f: any) => f.key === 'backend.radio_enabled')

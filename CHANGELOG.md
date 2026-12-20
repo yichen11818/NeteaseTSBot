@@ -2,6 +2,13 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.6](docs/releases/v1.4.6.md) - 2026-12-20
+
+- **修复 AIO / 便携版多机器人代理 GZip 响应导致 `Failed to fetch`（[#48](https://github.com/yichen11818/NeteaseTSBot/pull/48)，感谢 `@ZhuMengMeng666`）**：`backend/bot_manager.py` 反向代理改用 `upstream.aiter_raw()` 直接透传上游原始压缩字节，解决响应头与响应体不一致导致大响应接口（扫码、队列、设置等）在浏览器解码失败的问题
+- **反向代理、GZip 中间件与多服 SSE 全面加固**：入站缺失 `Accept-Encoding` 时代理显式向下游请求 `identity` 避免不支持压缩的客户端收到乱码；剔除动态 `Connection` hop-by-hop 头并去重 SSE 响应头；`_SafeGZipMiddleware` 绕过 `.zip` 备份导出与图片资源避免无效二次压缩；为 `scripts/multi_server_render.py` 补齐多服 Nginx 的 SSE `/events` 无缓冲长连接配置
+- **语音真实拒绝原因透传与精准中文诊断**：`proto/voice.proto` 新增向后兼容字段 `StatusResponse.connection_error`，Rust `voice-service` 与 `discord_voice` 捕获并透传真实握手/登录失败原因；后端脱敏后暴露至 `/voice/status` 与试音接口，并在诊断中心针对 `ConnectFailedBanned`、密码错误、克隆超限、安全等级不足及 Discord Token/Intent/权限问题给出精准排查清单
+- **文档站「5 分钟快速上手」版本对比**：中英文快速上手页新增「3 秒怎么选？」及 7 种部署方式 / 发行包的横向详细对比表
+
 ## [v1.4.5](docs/releases/v1.4.5.md) - 2026-12-17
 
 - **个人多平台喜欢/收藏隔离与 QQ/B 站扩展**：在「我的喜欢」「本地收藏」与统一歌单详情页新增 QQ 音乐喜欢/歌单及 B 站收藏夹/合集/分 P 支持；个人喜欢接口严格按浏览器请求头隔离，新增免管理员登录的个人扫码与 Cookie 弹窗，遗留 `/qqmusic/user/{info,playlists}` 彻底杜绝回退或污染全局管理员 Cookie
