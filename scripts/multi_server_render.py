@@ -117,7 +117,19 @@ def upstream(server: Server) -> str:
 
 def proxy_location(server: Server) -> str:
     name = server.id.replace("-", "_")
-    return f"""        location /api/servers/{server.id}/ {{
+    return f"""        location = /api/servers/{server.id}/events {{
+            proxy_pass http://backend_{name}/events;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Connection "";
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_cookie_path / /api/servers/{server.id}/;
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 3600s;
+        }}
+        location /api/servers/{server.id}/ {{
             proxy_pass http://backend_{name}/;
             proxy_http_version 1.1;
             proxy_set_header Host $host;

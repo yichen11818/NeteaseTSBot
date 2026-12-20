@@ -35,9 +35,12 @@ class MultiServerDeploymentTests(unittest.TestCase):
     def test_gateway_scopes_login_cookies_and_does_not_route_unknown_servers(self):
         nginx = render_nginx(PAIR)
         for server in PAIR.servers:
+            self.assertIn(f"location = /api/servers/{server.id}/events", nginx)
             self.assertIn(f"location /api/servers/{server.id}/", nginx)
             self.assertIn(f"proxy_cookie_path / /api/servers/{server.id}/;", nginx)
             self.assertIn(f"server backend-{server.id}:8009 resolve;", nginx)
+        self.assertIn("proxy_buffering off;", nginx)
+        self.assertIn("proxy_read_timeout 3600s;", nginx)
         self.assertIn("location /api/ { return 404; }", nginx)
         self.assertIn('Cache-Control "no-store"', nginx)
         services = render_compose(PAIR)["services"]

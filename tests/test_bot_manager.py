@@ -264,15 +264,37 @@ class StandaloneBackendManagerFallbackTests(unittest.TestCase):
 
 class _GzipHandler(BaseHTTPRequestHandler):
     payload = b'{"ok":true,"data":"compressed"}'
+    seen_accept_encoding: str | None = None
 
     def do_GET(self) -> None:
-        body = gzip.compress(self.payload)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Encoding", "gzip")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        type(self).seen_accept_encoding = self.headers.get("Accept-Encoding")
+        if self.path == "/events":
+            body = b"event: hello\ndata: {}\n\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "X-Custom-Hop")
+            self.send_header("X-Custom-Hop", "strip-me")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            body = gzip.compress(self.payload)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -311,6 +333,93 @@ class ProxyResponseEncodingTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual("gzip", response.headers.get("content-encoding"))
         self.assertEqual(_GzipHandler.payload, gzip.decompress(raw_body))
+
+    async def test_proxy_requests_identity_when_client_omits_accept_encoding(self) -> None:
+        _GzipHandler.seen_accept_encoding = None
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _GzipHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            request = Request({
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/plain",
+                "raw_path": b"/plain",
+                "query_string": b"",
+                "root_path": "",
+                "headers": [],
+                "client": ("127.0.0.1", 50001),
+                "server": ("testserver", 80),
+            })
+            response = await bot_manager._proxy_http_request(
+                request,
+                f"http://127.0.0.1:{server.server_port}",
+                "/plain",
+            )
+            raw_body = b"".join([chunk async for chunk in response.body_iterator])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertEqual("identity", _GzipHandler.seen_accept_encoding)
+        self.assertIsNone(response.headers.get("content-encoding"))
+        self.assertEqual(_GzipHandler.payload, raw_body)
+
+    async def test_proxy_strips_dynamic_connection_headers_and_dedupes_sse_headers(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _GzipHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            request = Request({
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/events",
+                "raw_path": b"/events",
+                "query_string": b"",
+                "root_path": "",
+                "headers": [],
+                "client": ("127.0.0.1", 50002),
+                "server": ("testserver", 80),
+            })
+            response = await bot_manager._proxy_http_request(
+                request,
+                f"http://127.0.0.1:{server.server_port}",
+                "/events",
+            )
+            raw_body = b"".join([chunk async for chunk in response.body_iterator])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertEqual(b"event: hello\ndata: {}\n\n", raw_body)
+        self.assertIsNone(response.headers.get("x-custom-hop"))
+        self.assertEqual(["no-cache"], response.headers.getlist("cache-control"))
+        self.assertEqual(["no"], response.headers.getlist("x-accel-buffering"))
+
+    def test_safe_gzip_middleware_bypasses_sse_and_compressed_binary_endpoints(self) -> None:
+        from backend.main import _SafeGZipMiddleware
+
+        for bypass_path in (
+            "/events",
+            "/api/events",
+            "/admin/backup/export",
+            "/assets/logo",
+            "/jellyfin/image/item123",
+        ):
+            with self.subTest(path=bypass_path):
+                self.assertTrue(_SafeGZipMiddleware._should_bypass(bypass_path))
+
+        for compress_path in ("/queue", "/netease/qr/create", "/admin/settings"):
+            with self.subTest(path=compress_path):
+                self.assertFalse(_SafeGZipMiddleware._should_bypass(compress_path))
 
 
 if __name__ == "__main__":

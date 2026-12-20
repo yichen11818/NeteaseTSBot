@@ -208,16 +208,29 @@ from .universal_sources import (
 )
 
 class _SafeGZipMiddleware:
-    """GZip responses >= 1 KiB while bypassing SSE /events streams to avoid chunk buffering."""
+    """GZip text/JSON responses >= 1 KiB while bypassing SSE streams and already-compressed binaries."""
+
+    _BYPASS_EXACT = frozenset({"/events", "/admin/backup/export"})
+    _BYPASS_PREFIXES = ("/assets/", "/jellyfin/image/")
 
     def __init__(self, app_asgi: Any, minimum_size: int = 1024) -> None:
         self.app = app_asgi
         self._gzip = GZipMiddleware(app_asgi, minimum_size=minimum_size)
 
+    @classmethod
+    def _should_bypass(cls, path: str) -> bool:
+        norm = path.rstrip("/") or "/"
+        if norm in cls._BYPASS_EXACT or norm.endswith("/events") or norm.endswith("/admin/backup/export"):
+            return True
+        for prefix in cls._BYPASS_PREFIXES:
+            if norm.startswith(prefix) or f"/api{prefix}" in norm:
+                return True
+        return False
+
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") == "http":
             path = str(scope.get("path") or "")
-            if path == "/events" or path.endswith("/events"):
+            if self._should_bypass(path):
                 await self.app(scope, receive, send)
                 return
         await self._gzip(scope, receive, send)

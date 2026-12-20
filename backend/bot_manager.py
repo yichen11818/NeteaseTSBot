@@ -848,17 +848,32 @@ async def _require_manager_admin(
     return auth
 
 
+def _dynamic_hop_by_hop(connection_values: list[str]) -> set[str]:
+    extra: set[str] = set()
+    for val in connection_values:
+        for token in str(val or "").split(","):
+            name = token.strip().lower()
+            if name:
+                extra.add(name)
+    return extra
+
+
 async def _proxy_http_request(request: Request, upstream_base: str, subpath: str) -> Response:
     norm_sub = "/" + subpath.lstrip("/") if subpath else "/"
     target_url = f"{upstream_base.rstrip('/')}{norm_sub}"
     if request.url.query:
         target_url = f"{target_url}?{request.url.query}"
 
+    req_hop = HOP_BY_HOP_HEADERS | _dynamic_hop_by_hop(request.headers.getlist("connection"))
     out_headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower() not in HOP_BY_HOP_HEADERS
+        if k.lower() not in req_hop
     }
+    # Since responses are streamed via aiter_raw(), never let httpx silently inject
+    # Accept-Encoding: gzip/deflate when the downstream caller did not advertise support.
+    if not any(k.lower() == "accept-encoding" for k in out_headers):
+        out_headers["Accept-Encoding"] = "identity"
     out_headers["X-Forwarded-For"] = request.client.host if request.client else "127.0.0.1"
     out_headers["X-Forwarded-Proto"] = request.url.scheme
 
@@ -887,14 +902,20 @@ async def _proxy_http_request(request: Request, upstream_base: str, subpath: str
             content={"detail": f"无法连接到目标机器人后端（{type(exc).__name__}）"},
         )
 
+    resp_hop = HOP_BY_HOP_HEADERS | _dynamic_hop_by_hop(upstream.headers.get_list("connection"))
     resp_headers: list[tuple[str, str]] = []
+    seen_resp_names: set[str] = set()
     for k, v in upstream.headers.multi_items():
-        if k.lower() in HOP_BY_HOP_HEADERS:
+        low = k.lower()
+        if low in resp_hop:
             continue
         resp_headers.append((k, v))
+        seen_resp_names.add(low)
     if is_sse:
-        resp_headers.append(("X-Accel-Buffering", "no"))
-        resp_headers.append(("Cache-Control", "no-cache"))
+        if "x-accel-buffering" not in seen_resp_names:
+            resp_headers.append(("X-Accel-Buffering", "no"))
+        if "cache-control" not in seen_resp_names:
+            resp_headers.append(("Cache-Control", "no-cache"))
 
     async def stream_response() -> AsyncIterator[bytes]:
         try:
