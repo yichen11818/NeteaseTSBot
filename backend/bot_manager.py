@@ -898,7 +898,8 @@ async def _proxy_http_request(request: Request, upstream_base: str, subpath: str
 
     async def stream_response() -> AsyncIterator[bytes]:
         try:
-            async for chunk in upstream.aiter_bytes():
+            # Keep the upstream Content-Encoding header consistent with the bytes we stream.
+            async for chunk in upstream.aiter_raw():
                 yield chunk
         finally:
             await upstream.aclose()

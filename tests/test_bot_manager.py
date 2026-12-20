@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import gzip
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from backend import bot_manager
 from backend.bot_manager import (
@@ -256,6 +260,57 @@ class StandaloneBackendManagerFallbackTests(unittest.TestCase):
             },
         )
         self.assertEqual(200, preflight.status_code)
+
+
+class _GzipHandler(BaseHTTPRequestHandler):
+    payload = b'{"ok":true,"data":"compressed"}'
+
+    def do_GET(self) -> None:
+        body = gzip.compress(self.payload)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class ProxyResponseEncodingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proxy_preserves_raw_gzip_body_with_matching_header(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _GzipHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            request = Request({
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/compressed",
+                "raw_path": b"/compressed",
+                "query_string": b"",
+                "root_path": "",
+                "headers": [(b"accept-encoding", b"gzip")],
+                "client": ("127.0.0.1", 50000),
+                "server": ("testserver", 80),
+            })
+            response = await bot_manager._proxy_http_request(
+                request,
+                f"http://127.0.0.1:{server.server_port}",
+                "/compressed",
+            )
+            raw_body = b"".join([chunk async for chunk in response.body_iterator])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertEqual("gzip", response.headers.get("content-encoding"))
+        self.assertEqual(_GzipHandler.payload, gzip.decompress(raw_body))
 
 
 if __name__ == "__main__":
