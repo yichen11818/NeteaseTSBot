@@ -44,6 +44,7 @@ import {
   Clock,
   Heart,
   ListMusic,
+  Music2,
   Palette,
   Pause,
   Play,
@@ -1401,7 +1402,7 @@ onBeforeUnmount(() => {
               @error="coverFailed = true"
             />
             <div v-else class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-800 to-gray-900">
-              <div class="text-6xl text-white/20">🎵</div>
+              <Music2 :size="56" class="text-white/20" />
             </div>
           </div>
 

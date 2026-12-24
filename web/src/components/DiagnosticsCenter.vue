@@ -170,38 +170,33 @@ defineExpose({ runCheck, playTestTone })
 </script>
 
 <template>
-  <section class="theme-settings-panel rounded-lg border border-gray-200 bg-white overflow-hidden">
+  <section class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden">
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3.5 md:px-5">
       <div class="flex items-center gap-2.5 min-w-0">
         <ShieldCheck
           :size="20"
           :class="data?.ready ? 'text-emerald-600 shrink-0' : 'text-amber-500 shrink-0'"
         />
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-gray-900">
-              {{ bi('全链路连接诊断与试音', 'End-to-End Diagnostics & Audio Test') }}
-            </h3>
-            <span
-              v-if="data"
-              :class="[
-                'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                data.ready ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200',
-              ]"
-            >
-              {{ data.ready ? bi('核心链路就绪', 'Core Ready') : bi('待处理', 'Attention Needed') }}
-              · {{ passedCount }}/{{ totalCount }}
-            </span>
-            <span
-              v-if="data?.version"
-              class="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-mono text-[11px] text-gray-600"
-            >
-              v{{ data.version }}
-            </span>
-          </div>
-          <p v-if="!props.compact" class="mt-0.5 text-xs text-gray-500">
-            {{ bi('一键检测数据库、加密密钥、Voice 服务、语音频道连接与网易云 API，并支持播放 3 秒测试音验证真实出声。', 'Check database, encryption key, Voice gRPC, voice channel connection, and NetEase API, or send a 3s test chime.') }}
-          </p>
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <h3 class="text-sm font-semibold text-gray-900">
+            {{ bi('连接诊断与试音', 'Diagnostics & Audio Test') }}
+          </h3>
+          <span
+            v-if="data"
+            :class="[
+              'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+              data.ready ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200',
+            ]"
+          >
+            {{ data.ready ? bi('核心链路就绪', 'Core Ready') : bi('待处理', 'Attention Needed') }}
+            · {{ passedCount }}/{{ totalCount }}
+          </span>
+          <span
+            v-if="data?.version"
+            class="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-mono text-[11px] text-gray-600"
+          >
+            v{{ data.version }}
+          </span>
         </div>
       </div>
 

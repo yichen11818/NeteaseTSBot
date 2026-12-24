@@ -47,7 +47,7 @@ ASSETS: tuple[ManagedAsset, ...] = (
         filename="web-app-icon",
         public_path="/assets/web-app-icon",
         allow_ico=True,
-        help="用于浏览器标签页图标，固定保存到 data/uploads/web-app-icon。",
+        help="浏览器标签页图标。",
     ),
     ManagedAsset(
         key="teamspeak-avatar",
@@ -56,7 +56,7 @@ ASSETS: tuple[ManagedAsset, ...] = (
         filename="teamspeak-avatar",
         public_path="/assets/teamspeak-avatar",
         restart="voice",
-        help="用于 TeamSpeak 客户端头像，固定保存到 data/uploads/teamspeak-avatar。",
+        help="TeamSpeak 机器人客户端头像。",
     ),
 )
 

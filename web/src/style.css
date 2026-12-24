@@ -603,7 +603,15 @@
   }
 
   body.theme-dark .theme-settings-workspace {
-    background-color: rgb(14 14 16);
+    background-color: rgb(14 14 16) !important;
+  }
+
+  body.theme-dark .theme-settings-section-title {
+    color: rgb(244 244 245) !important;
+  }
+
+  body.theme-dark .theme-settings-nav-tree {
+    border-color: rgb(63 63 70 / 0.85) !important;
   }
 
   body.theme-dark .theme-settings-panel > :not([hidden]) ~ :not([hidden]) {
@@ -1066,6 +1074,22 @@ body[data-theme] .theme-auth-panel,
 body[data-theme] .theme-floating-panel,
 body[data-theme] .theme-topbar-shell {
   background-color: var(--t-panel) !important;
+  border-color: var(--t-border) !important;
+}
+
+body[data-theme] .theme-settings-panel {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+}
+
+body[data-theme][data-tone="dark"] .theme-settings-panel {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.28);
+}
+
+body[data-theme] .theme-settings-section-title {
+  color: var(--t-text) !important;
+}
+
+body[data-theme] .theme-settings-nav-tree {
   border-color: var(--t-border) !important;
 }
 

@@ -67,7 +67,10 @@ function onInput(event: Event) {
       props.inactive ? 'opacity-55 hover:opacity-95' : '',
       props.field.type === 'boolean'
         ? 'py-3.5 flex items-center justify-between gap-4 sm:gap-6'
-        : 'py-4 grid md:grid-cols-[minmax(0,1fr)_minmax(240px,340px)] gap-2.5 md:gap-8 items-start',
+        : [
+            'py-3.5 grid md:grid-cols-[minmax(0,1fr)_minmax(240px,340px)] gap-2 md:gap-8',
+            props.help || props.field.type === 'multiline' ? 'items-start' : 'md:items-center',
+          ],
     ]"
   >
     <!-- Label & description -->
@@ -95,7 +98,7 @@ function onInput(event: Event) {
           {{ bi('已配置', 'Configured') }}
         </span>
       </div>
-      <p v-if="props.help" class="text-xs leading-5 text-gray-500 mt-1">
+      <p v-if="props.help" class="text-xs leading-5 text-gray-500 mt-0.5">
         {{ props.help }}
       </p>
       <p v-if="props.error && props.field.type === 'boolean'" class="mt-1.5 flex items-center gap-1 text-xs text-red-600">

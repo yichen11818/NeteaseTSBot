@@ -196,7 +196,7 @@ defineExpose({ checkVersion })
 </script>
 
 <template>
-  <section class="theme-settings-panel rounded-lg border border-gray-200 bg-white overflow-hidden">
+  <section class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden">
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3.5 md:px-5">
       <div class="flex items-center gap-2.5 min-w-0">
         <ArrowUpCircle
@@ -214,34 +214,29 @@ defineExpose({ checkVersion })
           :size="20"
           class="text-gray-400 shrink-0"
         />
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-gray-900">
-              {{ bi('版本检测与升级提示', 'Version Check & Updates') }}
-            </h3>
-            <span
-              v-if="info?.current_version"
-              class="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-mono text-[11px] text-gray-700"
-            >
-              {{ bi('当前', 'Current') }} v{{ info.current_version }}
-            </span>
-            <span
-              v-if="info?.update_available"
-              class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700"
-            >
-              <Sparkles :size="11" />
-              {{ bi(`发现新版 v${info.latest_version}`, `Update v${info.latest_version}`) }}
-            </span>
-            <span
-              v-else-if="info?.reachable && info.latest_version"
-              class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
-            >
-              {{ bi('已是最新', 'Up to date') }}
-            </span>
-          </div>
-          <p class="mt-0.5 text-xs text-gray-500">
-            {{ bi('对比最新 GitHub Release，查看版本更新摘要与对应部署方式的升级指引。', 'Compare against latest GitHub Release with release notes and deployment-specific upgrade steps.') }}
-          </p>
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <h3 class="text-sm font-semibold text-gray-900">
+            {{ bi('版本与更新', 'Version & Updates') }}
+          </h3>
+          <span
+            v-if="info?.current_version"
+            class="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-mono text-[11px] text-gray-700"
+          >
+            {{ bi('当前', 'Current') }} v{{ info.current_version }}
+          </span>
+          <span
+            v-if="info?.update_available"
+            class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700"
+          >
+            <Sparkles :size="11" />
+            {{ bi(`发现新版 v${info.latest_version}`, `Update v${info.latest_version}`) }}
+          </span>
+          <span
+            v-else-if="info?.reachable && info.latest_version"
+            class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
+          >
+            {{ bi('已是最新', 'Up to date') }}
+          </span>
         </div>
       </div>
 

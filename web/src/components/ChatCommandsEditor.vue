@@ -5,7 +5,6 @@ import {
   Check,
   ClipboardCopy,
   Hash,
-  Info,
   RefreshCw,
   RotateCcw,
   Save,
@@ -409,24 +408,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-5">
-    <!-- Why command prefixes exist -->
-    <div class="status-info !items-start rounded-lg text-xs leading-relaxed">
-      <Info :size="16" class="mt-0.5 shrink-0 text-blue-600" />
-      <div class="min-w-0 space-y-1">
-        <div class="font-semibold">
-          {{ bi('为什么要区分指令前缀？', 'Why do chat command prefixes exist?') }}
-        </div>
-        <p class="opacity-90">
-          {{
-            bi(
-              'TeamSpeak 频道文字较少，默认支持省略前缀（直接发「点歌 晴天」）或加可选前缀（如 !play）；Discord 文字频道消息频繁，默认需要 ! 前缀以免误触日常聊天，同时也支持原生 /slash 斜杠指令。',
-              'TeamSpeak channels have lighter text chat and default to optional ! or bare command words. Discord text channels default to ! to avoid triggering on normal conversation, alongside native /slash commands.',
-            )
-          }}
-        </p>
-      </div>
-    </div>
-
     <!-- Loading state -->
     <div
       v-if="loading"
@@ -462,7 +443,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Prefix & global rules card -->
-      <section class="theme-settings-panel divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
+      <section class="theme-settings-panel divide-y divide-gray-100 rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
         <header class="flex items-center justify-between gap-2 px-4 py-3 md:px-5">
           <div class="flex items-center gap-2 text-sm font-semibold text-gray-800">
             <Hash :size="16" class="text-blue-600" />

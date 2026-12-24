@@ -260,25 +260,20 @@ onMounted(detectManager)
 </script>
 
 <template>
-  <section class="theme-settings-panel rounded-lg border border-gray-200 bg-white overflow-hidden">
+  <section class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden">
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3.5 md:px-5">
       <div class="flex items-center gap-2.5 min-w-0">
         <Archive :size="20" class="text-blue-600 shrink-0" />
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-gray-900">
-              {{ bi('配置与多机器人一键备份 / 跨设备迁移', 'Backup & Cross-Device Migration') }}
-            </h3>
-            <span
-              v-if="canUseMultiScope"
-              class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
-            >
-              {{ bi(`已检测到 ${managerBotCount} 个实例`, `${managerBotCount} instances detected`) }}
-            </span>
-          </div>
-          <p class="mt-0.5 text-xs text-gray-500">
-            {{ bi('一键导出 SQLite 数据库、配置、已存队列、TS 身份与多机器人目录为可校验 ZIP，支持从 Windows 绿色包无缝迁到 NAS / Docker（反之亦然）。', 'Export settings, SQLite databases, saved queues, TS identities, and multi-bot instances as a verified ZIP for effortless Windows <-> NAS / Docker migration.') }}
-          </p>
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <h3 class="text-sm font-semibold text-gray-900">
+            {{ bi('备份与迁移', 'Backup & Migration') }}
+          </h3>
+          <span
+            v-if="canUseMultiScope"
+            class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
+          >
+            {{ bi(`共 ${managerBotCount} 个实例`, `${managerBotCount} instances`) }}
+          </span>
         </div>
       </div>
     </header>
@@ -297,27 +292,27 @@ onMounted(detectManager)
         <div v-if="canUseMultiScope" class="flex flex-wrap gap-3">
           <label class="inline-flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
             <input v-model="exportScope" type="radio" value="multi" class="accent-blue-600" />
-            <span>{{ bi(`全部机器人（主机器人 + 多开实例，共 ${managerBotCount} 个）`, `All bots (primary + extra instances, ${managerBotCount} total)`) }}</span>
+            <span>{{ bi(`全部机器人（共 ${managerBotCount} 个）`, `All bots (${managerBotCount})`) }}</span>
           </label>
           <label class="inline-flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
             <input v-model="exportScope" type="radio" value="single" class="accent-blue-600" />
-            <span>{{ bi('仅当前机器人实例', 'Current bot instance only') }}</span>
+            <span>{{ bi('仅当前实例', 'Current instance only') }}</span>
           </label>
         </div>
 
-        <label class="flex items-start justify-between gap-4 cursor-pointer rounded-lg border border-gray-200/80 bg-white px-3.5 py-3">
+        <label class="flex items-center justify-between gap-4 cursor-pointer rounded-lg border border-gray-200/80 bg-white px-3.5 py-3">
           <div class="text-xs leading-5 min-w-0">
             <span class="font-medium text-gray-800">
-              {{ bi('包含敏感凭证、音乐平台 Cookie、TS 身份与加密密钥（跨设备完整迁移推荐）', 'Include credentials, music cookies, TS identity & encryption key (recommended for migration)') }}
+              {{ bi('包含账号 Cookie、身份与密钥', 'Include cookies, identities & keys') }}
             </span>
             <p class="text-gray-500 mt-0.5">
               {{ includeSecrets
-                ? bi('导出的 ZIP 包含管理员密码哈希与平台登录凭据，请妥善保管勿公开分享；导入新机器后所有账号与配置即刻生效。', 'Archive includes credentials & keys — keep it private. Restoring on a new host preserves all logins and settings immediately.')
-                : bi('脱敏模式：自动剔除密码、Cookie、API Token 与加密密钥；恢复时仅合并普通配置与歌单队列，不覆盖目标机器的登录账号。', 'Sanitized mode: strips passwords, cookies, tokens & keys; restoring merges non-sensitive config & queues without changing target credentials.')
+                ? bi('完整迁移模式，请妥善保管导出的备份包。', 'Full migration mode; keep the exported ZIP private.')
+                : bi('脱敏模式，仅导出普通配置与歌单队列。', 'Sanitized mode; excludes credentials and keys.')
               }}
             </p>
           </div>
-          <input v-model="includeSecrets" type="checkbox" class="fx-switch mt-0.5 shrink-0" />
+          <input v-model="includeSecrets" type="checkbox" class="fx-switch shrink-0" />
         </label>
 
         <div>

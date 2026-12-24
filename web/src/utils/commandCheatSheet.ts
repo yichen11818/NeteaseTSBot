@@ -20,11 +20,11 @@ export interface BuildCheatSheetOptions {
 const CATEGORY_ORDER = ['playback', 'queue', 'sources', 'audio', 'system'] as const
 
 const CATEGORY_TITLES: Record<string, { zh: string; en: string }> = {
-  playback: { zh: '🎵 播放与控制', en: '🎵 Playback & Controls' },
-  queue: { zh: '📋 队列与歌单', en: '📋 Queue & Saved Lists' },
-  sources: { zh: '🔍 多音源点歌', en: '🔍 Multi-Source Requests' },
-  audio: { zh: '🎛️ 音效与定时', en: '🎛️ Audio FX & Timer' },
-  system: { zh: 'ℹ️ 状态与帮助', en: 'ℹ️ Status & Help' },
+  playback: { zh: '【播放与控制】', en: '[Playback & Controls]' },
+  queue: { zh: '【队列与歌单】', en: '[Queue & Saved Lists]' },
+  sources: { zh: '【多音源点歌】', en: '[Multi-Source Requests]' },
+  audio: { zh: '【音效与定时】', en: '[Audio FX & Timer]' },
+  system: { zh: '【状态与帮助】', en: '[Status & Help]' },
 }
 
 function normalizeCategory(raw: string): string {

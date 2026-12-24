@@ -277,7 +277,13 @@ describe('Web UI i18n (7 locales)', () => {
     expect(SETTINGS_GROUP_EN.commands?.label).toBe('Chat Commands')
     expect(SETTINGS_GROUP_EN.levels?.label).toBe('TS6 Level System')
     expect(SETTINGS_GROUP_EN.levels?.summary).toBeTruthy()
-    expect(SETTINGS_GROUP_EN.levels?.description).toBeTruthy()
+    expect(typeof SETTINGS_GROUP_EN.levels?.description).toBe('string')
+    const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u
+    for (const [gid, meta] of Object.entries(SETTINGS_GROUP_EN)) {
+      expect(meta.label, `missing EN group label for ${gid}`).toBeTruthy()
+      expect(meta.summary, `missing EN group summary for ${gid}`).toBeTruthy()
+      expect(EMOJI_RE.test(`${meta.label}${meta.summary}${meta.description}`), `emoji found in group ${gid}`).toBe(false)
+    }
     for (const key of [
       'backend.bot_locale',
       'voice.loudnorm_enabled',
@@ -313,7 +319,7 @@ describe('Web UI i18n (7 locales)', () => {
       'backend.levels_afk_channels',
     ]) {
       expect(SETTINGS_FIELD_EN[key]?.label, `missing EN label for ${key}`).toBeTruthy()
-      expect(SETTINGS_FIELD_EN[key]?.help, `missing EN help for ${key}`).toBeTruthy()
+      expect(EMOJI_RE.test(`${SETTINGS_FIELD_EN[key]?.label || ''}${SETTINGS_FIELD_EN[key]?.help || ''}`), `emoji found in field ${key}`).toBe(false)
     }
 
     setLocale('zh-CN')

@@ -84,33 +84,33 @@ interface ManagedAsset {
 type NavSectionId = 'connection' | 'sources' | 'playback' | 'system' | 'advanced'
 
 const GROUPS = [
-  { id: 'teamspeak', icon: Headphones, label: 'TeamSpeak 连接', section: 'connection' as NavSectionId, summary: '服务器、频道与机器人资料', description: '设置机器人要加入的语音服务器和频道，以及机器人在 TeamSpeak 中显示的昵称、头像与简介。' },
-  { id: 'discord', icon: MessageSquare, label: 'Discord 语音', section: 'connection' as NavSectionId, summary: 'Bot Token、斜杠指令与 DAVE', description: '搭配 docker-compose.discord.yml 运行独立 Discord gRPC 语音驱动（支持 DAVE 端到端加密），支持原生 /slash 斜杠指令、播放器卡片、自动离场与 !join / !leave。' },
-  { id: 'bots', icon: Bot, label: '多机器人管理', section: 'connection' as NavSectionId, summary: 'Web 热增删多实例', description: '无需修改 Docker Compose，直接在网页新增、启动、停止、重启与删除独立机器人实例（内置于 AIO 单容器与 Windows / Linux 绿色一键包）。' },
-  { id: 'diagnostics', icon: Activity, label: '连接诊断与试音', section: 'connection' as NavSectionId, summary: '健康检查、3 秒试音与报告', description: '检查后端、加密密钥、Voice 服务、TeamSpeak/Discord 连接与可选网易云 API 状态，发送 3 秒测试音验证真实出声，并支持一键导出脱敏诊断报告。' },
+  { id: 'teamspeak', icon: Headphones, label: 'TeamSpeak 连接', section: 'connection' as NavSectionId, summary: '服务器、频道与资料', description: '' },
+  { id: 'discord', icon: MessageSquare, label: 'Discord 语音', section: 'connection' as NavSectionId, summary: 'Token、频道与指令', description: '' },
+  { id: 'bots', icon: Bot, label: '多机器人管理', section: 'connection' as NavSectionId, summary: '多实例启停与管理', description: '' },
+  { id: 'diagnostics', icon: Activity, label: '连接诊断与试音', section: 'connection' as NavSectionId, summary: '链路检测与试音', description: '' },
 
-  { id: 'authorization', icon: KeyRound, label: '音乐账号登录', section: 'sources' as NavSectionId, summary: '网易云、QQ、酷狗与 B 站', description: '连接你的音乐平台账号，用于读取个人歌单、收藏、QQ 托管续期及账号有权限使用的音乐内容。各平台分别登录。' },
-  { id: 'music_netease', icon: Music2, label: '网易云音乐', section: 'sources' as NavSectionId, summary: 'API 地址、音质与解灰', description: '配置网易云 API 和新点播的默认请求音质。浏览器或外部请求明确指定音质时优先使用请求值。' },
-  { id: 'music_qqmusic', icon: Disc3, label: 'QQ 音乐', section: 'sources' as NavSectionId, summary: '音质与托管自动续期', description: '使用内建接口，支持 M4A / MP3 128 / MP3 320，以及扫码登录后的 24 小时自动续期。' },
-  { id: 'music_kugou', icon: Radio, label: '酷狗音乐', section: 'sources' as NavSectionId, summary: '内建直连与默认音质', description: '内建酷狗直连适配器，无需外置 API 容器；支持搜索、播放、KRC 歌词解码与可选扫码登录。' },
-  { id: 'music_jellyfin', icon: Library, label: 'Jellyfin 音乐库', section: 'sources' as NavSectionId, summary: '自建媒体库与电台', description: '连接自建 Jellyfin 服务器播放自有曲库，支持同步歌词、Instant Mix 电台与播放进度回传（默认关闭）。' },
-  { id: 'music', icon: Tv, label: 'B 站与缓存', section: 'sources' as NavSectionId, summary: '开关、时长与音频缓存', description: '启用或停用 B 站音源，并配置 B 站点播时长和音频缓存大小。B 站使用内建接口，无需填写服务地址。' },
-  { id: 'music_universal', icon: Globe, label: '通用音源', section: 'sources' as NavSectionId, summary: 'yt-dlp、Spotify 与本地库', description: '配置 Spotify 链接桥接、YouTube SponsorBlock 跳段、本地音乐库目录（支持同名 .lrc 歌词）、直链 SSRF 拦截策略与 yt-dlp 限制、代理及 Cookies。' },
+  { id: 'authorization', icon: KeyRound, label: '音乐账号登录', section: 'sources' as NavSectionId, summary: '各平台账号授权', description: '' },
+  { id: 'music_netease', icon: Music2, label: '网易云音乐', section: 'sources' as NavSectionId, summary: 'API 地址与音质', description: '' },
+  { id: 'music_qqmusic', icon: Disc3, label: 'QQ 音乐', section: 'sources' as NavSectionId, summary: '音质与自动续期', description: '' },
+  { id: 'music_kugou', icon: Radio, label: '酷狗音乐', section: 'sources' as NavSectionId, summary: '开关与默认音质', description: '' },
+  { id: 'music_jellyfin', icon: Library, label: 'Jellyfin 音乐库', section: 'sources' as NavSectionId, summary: '地址与认证', description: '' },
+  { id: 'music', icon: Tv, label: 'B 站与缓存', section: 'sources' as NavSectionId, summary: '时长与音频缓存', description: '' },
+  { id: 'music_universal', icon: Globe, label: '通用音源', section: 'sources' as NavSectionId, summary: 'yt-dlp、Spotify 与本地库', description: '' },
 
-  { id: 'commands', icon: Terminal, label: '聊天指令', section: 'playback' as NavSectionId, summary: '前缀、别名与指令开关', description: '可视化配置 TeamSpeak 与 Discord 聊天指令前缀、自定义别名、每条指令的启停状态，并支持一键复制群公告点歌速查表。' },
-  { id: 'voice_behavior', icon: Mic, label: '语音行为', section: 'playback' as NavSectionId, summary: '响度均衡、人声闪避与播报', description: '自动均衡跨曲目响度（EBU R128），频道内有人说话时平滑压低背景音乐，频道无人时自动暂停，并控制频道自动文字播报。' },
-  { id: 'audio', icon: Sliders, label: '输出音效', section: 'playback' as NavSectionId, summary: '预设、低音、混响与声像', description: '一键切换音效预设或微调机器人正在发送的音频效果，对所有听众实时生效。' },
-  { id: 'queue_behavior', icon: ListMusic, label: '队列与上传', section: 'playback' as NavSectionId, summary: '播完移出、队列清单、续播与上传', description: '配置歌曲播放完成后自动移出队列、保存/加载队列清单、服务重启后自动恢复队列，以及网页拖拽上传本地音视频临时播歌。' },
-  { id: 'radio', icon: Radio, label: '永不断歌电台', section: 'playback' as NavSectionId, summary: '队空自动接管续播', description: '默认关闭。开启后，当播放队列自然放空时自动按网易云私人 FM、相似歌曲或指定兜底歌单接管续播，保持频道永不断歌。' },
-  { id: 'recovery', icon: RotateCcw, label: '播放恢复', section: 'playback' as NavSectionId, summary: '重试、跳过与冷却策略', description: '音乐源暂时不可用时自动恢复。保存并应用后，新一轮恢复使用新配置；关闭自动恢复会立即取消等待，不中断正常播放。' },
+  { id: 'commands', icon: Terminal, label: '聊天指令', section: 'playback' as NavSectionId, summary: '前缀与别名', description: '' },
+  { id: 'voice_behavior', icon: Mic, label: '语音行为', section: 'playback' as NavSectionId, summary: '闪避、响度与播报', description: '' },
+  { id: 'audio', icon: Sliders, label: '输出音效', section: 'playback' as NavSectionId, summary: '预设与实时音效', description: '' },
+  { id: 'queue_behavior', icon: ListMusic, label: '队列与上传', section: 'playback' as NavSectionId, summary: '队列行为与上传', description: '' },
+  { id: 'radio', icon: Radio, label: '永不断歌电台', section: 'playback' as NavSectionId, summary: '队空自动续播', description: '' },
+  { id: 'recovery', icon: RotateCcw, label: '播放恢复', section: 'playback' as NavSectionId, summary: '重试与冷却策略', description: '' },
 
-  { id: 'web', icon: Palette, label: '界面外观', section: 'system' as NavSectionId, summary: '网页名称与图标', description: '修改网页显示名称和浏览器标签页图标，用于定制自己的机器人界面。' },
-  { id: 'maintenance', icon: Archive, label: '备份迁移与更新', section: 'system' as NavSectionId, summary: '版本检测与一键备份恢复', description: '检查最新 GitHub Release 与升级摘要，一键导出/恢复单机或多机器人配置迁移包（支持 Windows 绿色包与 NAS / Docker 互迁）。' },
+  { id: 'web', icon: Palette, label: '界面外观', section: 'system' as NavSectionId, summary: '名称与图标', description: '' },
+  { id: 'maintenance', icon: Archive, label: '备份与更新', section: 'system' as NavSectionId, summary: '版本检测与备份迁移', description: '' },
 
-  { id: 'backend', icon: Cpu, label: '服务与日志', section: 'advanced' as NavSectionId, summary: 'gRPC、缓冲与日志排查', description: '配置后端与 Voice 语音服务的通信地址、各服务日志等级和播放状态文件。连接异常或排查问题时使用。' },
-  { id: 'access', icon: Shield, label: '外部 API', section: 'advanced' as NavSectionId, summary: '脚本与第三方系统 Token', description: '为外部程序调用机器人接口配置访问 Token，适合接入脚本或其他系统。多个 Token 使用逗号分隔。' },
-  { id: 'serverquery', icon: Terminal, label: 'ServerQuery 兼容', section: 'advanced' as NavSectionId, summary: 'TeamSpeak 管理接口', description: '配置 TeamSpeak 的 ServerQuery 管理接口，供机器人更新头像、简介等资料时使用。通常只在需要此兼容方式时配置。' },
-  { id: 'levels', icon: Award, label: 'TS6 等级系统', section: 'advanced' as NavSectionId, summary: '在线时长与自动服务器组', description: '通过 TeamSpeak 6 WebQuery 定时轮询在线成员并累计活跃时长，达到阈值后自动分配对应服务器组（支持受保护管理员组、排除 UID 与挂机频道过滤）。' },
+  { id: 'backend', icon: Cpu, label: '服务与日志', section: 'advanced' as NavSectionId, summary: 'gRPC、缓冲与日志', description: '' },
+  { id: 'access', icon: Shield, label: '外部 API', section: 'advanced' as NavSectionId, summary: '访问 Token', description: '' },
+  { id: 'serverquery', icon: Terminal, label: 'ServerQuery', section: 'advanced' as NavSectionId, summary: 'TS3 管理接口', description: '' },
+  { id: 'levels', icon: Award, label: 'TS6 等级系统', section: 'advanced' as NavSectionId, summary: '在线时长与分组', description: '' },
 ] as const
 
 const NAV_SECTION_DEFS: Array<{ id: NavSectionId; zh: string; en: string }> = [
@@ -124,67 +124,15 @@ const NAV_SECTION_DEFS: Array<{ id: NavSectionId; zh: string; en: string }> = [
 const SELF_MANAGED_GROUPS = new Set(['authorization', 'commands', 'diagnostics', 'bots', 'maintenance'])
 
 const FIELD_HELP: Record<string, string> = {
-  'voice.ts3_host': '填写 TeamSpeak 服务器域名或 IP，不要包含 http:// 或 https://。',
-  'voice.ts3_port': 'TeamSpeak 语音连接使用的 UDP 端口，通常为 9987。',
-  'voice.ts3_nickname': '机器人加入频道后显示的名称。',
-  'voice.ts3_server_password': '服务器设置了加入密码时填写；已有密码留空不修改。',
-  'voice.ts3_channel_id': '机器人要加入的频道 ID。与频道路径二选一；均留空时使用默认频道。',
-  'voice.ts3_channel_path': '用频道名称路径指定目标频道；已填写频道 ID 时通常无需再填。',
-  'voice.ts3_channel_password': '目标频道设有加入密码时填写。',
-  'voice.ts3_identity_file': 'Voice 服务读取的身份文件路径。保留原文件可让机器人延续已有身份与权限。',
-  'voice.ts3_identity': '直接指定 TeamSpeak 身份内容；通常保留现有身份文件即可，无需填写。',
-  'voice.ts3_avatar_enabled': '开启或停用 TeamSpeak 机器人头像上传，停用后不会删除已上传的头像图片。',
-  'voice.ts3_dynamic_cover_avatar': '播放时自动将当前曲目的专辑封面设为 TeamSpeak 机器人头像，停止播放后恢复静态头像（需开启机器人头像上传）。',
-  'backend.ts_description_sync_enabled': '自动将当前播放曲目与队列摘要同步到 TeamSpeak 机器人客户端简介。',
-  'voice.allow_direct_description': '允许通过 TeamSpeak 客户端连接直接更新机器人简介。',
-  'voice.description_title': '显示在机器人 TeamSpeak 客户端简介中的标题。',
-  'voice.description_intro': '显示在机器人 TeamSpeak 客户端简介中的说明文字。',
-  'backend.netease_enabled': '开启或停用网易云音乐音源；停用后搜索页会隐藏网易云音乐标签。',
-  'backend.netease_api_base': '填写单独部署的 NeteaseCloudMusicApi 服务地址，用于网易云搜索、歌单及播放。',
-  'backend.qqmusic_enabled': '开启或停用 QQ 音乐音源；停用后搜索页会隐藏 QQ 音乐标签。',
-  'backend.bilibili_enabled': '开启或停用 B 站视频音频点播音源；停用后搜索页会隐藏 B 站标签。',
-  'backend.bilibili_max_duration_minutes': '限制单个 B 站点播视频的长度，避免下载过长内容。',
-  'backend.bilibili_audio_cache_ttl_hours': '缓存音频保留多久，过期内容会被清理。',
-  'backend.bilibili_audio_cache_max_mb': '限制 B 站音频缓存占用的磁盘空间。',
-  'backend.bilibili_audio_partial_ttl_minutes': '未完成的下载保留多久，避免临时文件长期占用空间。',
-  'backend.voice_grpc_addr': '后端连接 Voice 的地址。源码部署通常为 127.0.0.1:50051，Docker 部署通常为 voice-service:50051。',
-  'backend.log_level': '控制后端日志详细程度。排查问题时可临时使用 DEBUG。',
-  'backend.log_file': '后端日志写入的位置，用于查看请求和运行错误。',
-  'web.log_level': '控制浏览器控制台中前端日志的详细程度。',
-  'voice.log_level': '控制 Voice 语音服务日志的详细程度。',
-  'voice.state_file': '保存播放状态的文件路径，供 Voice 恢复运行状态使用。',
-  'voice.serverquery_user': 'TeamSpeak ServerQuery 管理账号，与音乐账号无关。',
-  'voice.serverquery_password': '上述 ServerQuery 管理账号的密码。',
-  'voice.serverquery_host': 'ServerQuery 管理接口所在服务器的域名或 IP。',
-  'voice.serverquery_port': 'ServerQuery 管理端口，通常为 TCP 10011，不是语音端口 9987。',
-  'voice.serverquery_sid': '需要管理的 TeamSpeak 虚拟服务器 ID。',
-  'voice.serverquery_use_port': '通过语音端口定位需要管理的 TeamSpeak 虚拟服务器。',
-  'voice.loudnorm_enabled': '自动统一不同歌曲与音源的播放响度（EBU R128），避免切歌时声音忽大忽小。',
-  'backend.chat_announce_enabled': '开启后自动在频道文字聊天播报切歌提示、无法播放或跳过通知；关闭后不影响对用户聊天指令的直接回复。',
-  'backend.bot_locale': '指定机器人在频道自动播报与默认帮助文案中优先使用的语言。',
-  'voice.discord_auto_join_enabled': '机器人尚未加入语音频道时，收到点歌或入队指令自动加入发起者所在频道（手动 !join / /join 始终可用）。',
-  'voice.discord_voice_status_enabled': '在 Discord 语音频道状态栏实时展示当前播放曲目（🎵 ...）。',
-  'voice.discord_slash_commands_enabled': '在 Discord 服务器中注册原生 /slash 斜杠指令（如 /play、/skip、/queue），支持命令自动补全。',
-  'voice.discord_embed_player_enabled': '在 Discord 文字频道中发送带封面、曲目信息与快捷控制按钮的富文本播放器卡片。',
-  'voice.discord_auto_leave_seconds': '语音频道无人或空闲超过指定秒数后自动断开离开；填 0 表示关闭自动离开。',
-  'backend.ytdlp_enabled': '开启或停用 yt-dlp 音源（支持 YouTube、SoundCloud 及 1000+ 站点）；停用后搜索页会隐藏对应标签。',
-  'backend.direct_url_enabled': '开启或停用 HTTP(S) 音频直链与网络电台音源；停用后搜索页会隐藏对应标签。',
-  'backend.local_music_enabled': '开启或停用本地音频库浏览与点播；停用后搜索页会隐藏对应标签。',
-  'backend.spotify_bridge_enabled': '解析 Spotify 单曲、歌单或专辑链接元数据，并自动桥接到可用音乐平台搜索播放。',
-  'backend.spotify_bridge_target': '指定 Spotify 链接桥接时优先使用的目标音源；auto 按可用性自动匹配。',
-  'backend.ytdlp_sponsorblock_enabled': '借助 SponsorBlock 自动跳过 YouTube 音频中的非音乐片段（广告、片头片尾、闲聊等）。',
-  'backend.ytdlp_sponsorblock_categories': '逗号分隔的 SponsorBlock 跳过分类，例如 music_offtopic,sponsor,intro,outro。',
-  'backend.remove_played_from_queue': '开启后，歌曲自然播完或切歌后自动从播放队列中删除（列表循环与单曲循环模式下自动保留；已播曲目仍记录在「最近播放」中）。',
-  'backend.levels_enabled': '开启后按轮询间隔通过 TS6 WebQuery 统计成员在线时长并自动授予等级服务器组。',
-  'backend.levels_webquery_url': 'TeamSpeak 6 WebQuery HTTP 接口地址，例如 http://127.0.0.1:10080。',
-  'backend.levels_api_key': 'TeamSpeak 6 WebQuery 访问密钥，用于轮询在线成员与更新服务器组。',
-  'backend.levels_server_id': '目标 TeamSpeak 虚拟服务器 ID，通常为 1。',
-  'backend.levels_poll_seconds': '每隔多少秒轮询一次在线客户端并累计活跃时长（默认 60 秒）。',
-  'backend.levels_db': '保存成员在线时长与等级记录的 SQLite 数据库文件路径。',
-  'backend.levels_thresholds': 'JSON 格式，键为累计在线小时数，值为对应服务器组 ID，例如 {"10": 12, "50": 13}。',
-  'backend.levels_protected_groups': '逗号分隔的受保护服务器组 ID（请包含所有管理员组，如 6），避免被等级系统改动。',
-  'backend.levels_excluded_uids': '逗号分隔的 TeamSpeak 客户端 UID，这些账号不参与在线时长统计与等级分配。',
-  'backend.levels_afk_channels': '逗号分隔的挂机（AFK）频道 ID，成员位于这些频道期间不计入在线时长。',
+  'voice.ts3_host': '域名或 IP，不含 http://。',
+  'voice.ts3_port': 'UDP 语音端口，默认 9987。',
+  'voice.ts3_channel_id': '与频道路径二选一，留空进默认频道。',
+  'voice.ts3_identity': '留空则使用上方身份文件。',
+  'backend.voice_grpc_addr': '本机 127.0.0.1:50051，Docker 用 voice-service:50051。',
+  'voice.serverquery_port': 'TCP 端口，默认 10011。',
+  'backend.bilibili_max_duration_minutes': '0 表示不限制。',
+  'voice.discord_auto_leave_seconds': '0 表示保持常驻不自动退出。',
+  'backend.levels_thresholds': '小时数到服务器组 ID，如 {"1": 20, "10": 21}。',
 }
 
 const COMMAND_EDITOR_MANAGED_KEYS = new Set([
@@ -1009,56 +957,62 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Categorized navigation list -->
-        <nav class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2.5 py-3 space-y-4 scrollbar-thin">
+        <nav class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3.5 space-y-4 scrollbar-thin">
           <div v-if="!navSections.length" class="px-2 py-8 text-center text-xs text-gray-400">
             {{ bi('未找到匹配的设置项', 'No matching settings') }}
           </div>
-          <div v-for="section in navSections" :key="section.id" class="space-y-0.5">
-            <p class="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+          <div
+            v-for="section in navSections"
+            :key="section.id"
+            class="pt-3.5 border-t border-gray-100 first:pt-0 first:border-t-0"
+          >
+            <h3 class="theme-settings-section-title px-1.5 pb-1.5 text-[13.5px] font-bold text-gray-900 tracking-tight">
               {{ bi(section.zh, section.en) }}
-            </p>
-            <button
-              v-for="item in section.groups"
-              :key="item.group.id"
-              type="button"
-              :aria-current="activeGroup === item.group.id && !normalizedSearch ? 'page' : undefined"
-              :title="groupText(item.group).summary"
-              :class="[
-                'group flex items-center gap-2.5 w-full min-w-0 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors',
-                activeGroup === item.group.id && !normalizedSearch
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-gray-600 hover:bg-gray-100/80 hover:text-gray-900',
-              ]"
-              @click="selectGroup(item.group.id)"
-            >
-              <component
-                :is="item.group.icon"
-                :size="15"
+            </h3>
+            <div class="theme-settings-nav-tree ml-2 pl-2 border-l border-gray-200/80 space-y-0.5">
+              <button
+                v-for="item in section.groups"
+                :key="item.group.id"
+                type="button"
+                :aria-current="activeGroup === item.group.id && !normalizedSearch ? 'page' : undefined"
+                :title="groupText(item.group).summary"
                 :class="[
-                  'shrink-0 transition-colors',
+                  'group flex items-center gap-2 w-full min-w-0 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-all',
                   activeGroup === item.group.id && !normalizedSearch
-                    ? 'text-blue-600'
-                    : 'text-gray-400 group-hover:text-gray-600',
+                    ? 'bg-blue-50/90 text-blue-700 font-semibold shadow-[inset_2px_0_0_0_rgb(37_99_235)]'
+                    : 'text-gray-600 font-medium hover:bg-gray-100/80 hover:text-gray-900',
                 ]"
-              />
-              <span class="truncate flex-1 min-w-0">{{ groupText(item.group).label }}</span>
-              <span
-                v-if="item.matchCount > 0"
-                class="rounded-full bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shrink-0"
+                @click="selectGroup(item.group.id)"
               >
-                {{ item.matchCount }}
-              </span>
-              <span
-                v-else-if="dirtyCountByGroup[item.group.id]"
-                class="h-2 w-2 rounded-full bg-blue-600 shrink-0"
-                :title="bi(`${dirtyCountByGroup[item.group.id]} 项未保存`, `${dirtyCountByGroup[item.group.id]} unsaved`)"
-              />
-              <span
-                v-else-if="item.group.id === 'maintenance' && availableUpdateVersion && !updateDismissed"
-                class="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
-                :title="bi(`发现新版本 v${availableUpdateVersion}`, `Update v${availableUpdateVersion}`)"
-              />
-            </button>
+                <component
+                  :is="item.group.icon"
+                  :size="14"
+                  :class="[
+                    'shrink-0 transition-colors',
+                    activeGroup === item.group.id && !normalizedSearch
+                      ? 'text-blue-600'
+                      : 'text-gray-400 group-hover:text-gray-600',
+                  ]"
+                />
+                <span class="truncate flex-1 min-w-0">{{ groupText(item.group).label }}</span>
+                <span
+                  v-if="item.matchCount > 0"
+                  class="rounded-full bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shrink-0"
+                >
+                  {{ item.matchCount }}
+                </span>
+                <span
+                  v-else-if="dirtyCountByGroup[item.group.id]"
+                  class="h-2 w-2 rounded-full bg-blue-600 shrink-0"
+                  :title="bi(`${dirtyCountByGroup[item.group.id]} 项未保存`, `${dirtyCountByGroup[item.group.id]} unsaved`)"
+                />
+                <span
+                  v-else-if="item.group.id === 'maintenance' && availableUpdateVersion && !updateDismissed"
+                  class="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
+                  :title="bi(`发现新版本 v${availableUpdateVersion}`, `Update v${availableUpdateVersion}`)"
+                />
+              </button>
+            </div>
           </div>
         </nav>
       </aside>
@@ -1068,7 +1022,7 @@ onBeforeUnmount(() => {
         <main
           ref="workspaceRef"
           :class="[
-            'theme-settings-workspace flex-1 min-w-0 overflow-y-auto px-4 md:px-8 py-6 scrollbar-thin',
+            'theme-settings-workspace flex-1 min-w-0 overflow-y-auto bg-slate-100/70 px-4 md:px-8 py-6 scrollbar-thin',
             dirtyCount > 0 ? 'pb-24' : 'pb-10',
           ]"
         >
@@ -1196,11 +1150,14 @@ onBeforeUnmount(() => {
 
             <!-- Normal Active Category View -->
             <template v-else>
-              <!-- Category title & description -->
-              <div class="mb-5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <h2 class="text-lg font-bold text-gray-900 tracking-tight">{{ groupText(activeCategory).label }}</h2>
+              <!-- Category title -->
+              <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="theme-settings-panel flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200/90 bg-white text-blue-600 shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
+                    <component :is="activeCategory.icon" :size="18" />
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 min-w-0">
+                    <h2 class="text-xl font-bold text-gray-900 tracking-tight truncate">{{ groupText(activeCategory).label }}</h2>
                     <span
                       v-if="dirtyCountByGroup[activeGroup]"
                       class="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-medium text-blue-700"
@@ -1208,14 +1165,13 @@ onBeforeUnmount(() => {
                       {{ bi(`${dirtyCountByGroup[activeGroup]} 项修改`, `${dirtyCountByGroup[activeGroup]} edited`) }}
                     </span>
                   </div>
-                  <span
-                    v-if="activeNeedsVoiceRestart"
-                    class="theme-settings-restart text-xs px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-medium"
-                  >
-                    {{ bi('应用时自动重启 Voice', 'Auto-restarts Voice on apply') }}
-                  </span>
                 </div>
-                <p class="mt-1.5 text-sm leading-6 text-gray-500">{{ groupText(activeCategory).description }}</p>
+                <span
+                  v-if="activeNeedsVoiceRestart"
+                  class="theme-settings-restart text-xs px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-medium"
+                >
+                  {{ bi('应用时自动重启 Voice', 'Auto-restarts Voice on apply') }}
+                </span>
               </div>
 
               <div class="space-y-5">
@@ -1251,7 +1207,7 @@ onBeforeUnmount(() => {
                 <!-- Managed image assets (e.g. bot avatar, favicon) -->
                 <section
                   v-if="activeAssets.length"
-                  class="theme-settings-panel bg-white border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden"
+                  class="theme-settings-panel bg-white border border-gray-200/90 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] divide-y divide-gray-100 overflow-hidden"
                 >
                   <div
                     v-for="asset in activeAssets"
@@ -1300,7 +1256,7 @@ onBeforeUnmount(() => {
                 <!-- Standard form fields card -->
                 <section
                   v-if="activeFields.length"
-                  class="theme-settings-panel bg-white border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden"
+                  class="theme-settings-panel bg-white border border-gray-200/90 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] divide-y divide-gray-100 overflow-hidden"
                 >
                   <SettingsFieldRow
                     v-for="field in activeFields"
@@ -1325,12 +1281,12 @@ onBeforeUnmount(() => {
                 <!-- Endless Radio quick test strip -->
                 <section
                   v-if="activeGroup === 'radio'"
-                  class="theme-settings-panel rounded-xl border border-gray-200 bg-white p-4 space-y-2.5"
+                  class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] p-4 space-y-2.5"
                 >
                   <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="text-xs text-gray-600 leading-5">
-                      {{ bi('修改上方开关或兜底歌单后请先点击「保存并应用」，再点击右侧按钮立即验证电台选歌与播放。', 'Apply your radio settings first, then click the button on the right to test picking and playing a track.') }}
-                    </div>
+                    <span class="text-xs font-medium text-gray-700">
+                      {{ bi('保存并应用后可立即试播验证', 'Apply settings first, then test playback') }}
+                    </span>
                     <button
                       type="button"
                       class="btn-secondary !px-3 !py-1.5 text-xs shrink-0"
@@ -1338,7 +1294,7 @@ onBeforeUnmount(() => {
                       @click="testRadioAutoplay"
                     >
                       <Radio :size="14" :class="{ 'animate-pulse': radioTesting }" />
-                      {{ radioTesting ? bi('正在挑选并播放...', 'Picking track...') : bi('立即试播一首电台推荐', 'Test Radio Pick Now') }}
+                      {{ radioTesting ? bi('正在挑选并播放...', 'Picking track...') : bi('立即试播一首', 'Test Radio Pick') }}
                     </button>
                   </div>
                   <div
@@ -1352,11 +1308,11 @@ onBeforeUnmount(() => {
                 <!-- Jellyfin quick connection test strip -->
                 <section
                   v-if="activeGroup === 'music_jellyfin' && !DEMO_MODE"
-                  class="theme-settings-panel rounded-xl border border-gray-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3"
+                  class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] p-4 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div class="text-xs text-gray-600">
-                    {{ bi('填写完服务器地址与认证凭据后，可先测试连接再保存应用。', 'Verify your Jellyfin URL and credentials before applying.') }}
-                  </div>
+                  <span class="text-xs font-medium text-gray-700">
+                    {{ bi('连接测试', 'Connection Test') }}
+                  </span>
                   <div class="flex flex-wrap items-center gap-3">
                     <span
                       v-if="jellyfinTestResult"
@@ -1371,7 +1327,7 @@ onBeforeUnmount(() => {
                       @click="testJellyfinConnection"
                     >
                       <RefreshCw :size="14" :class="{ 'animate-spin': jellyfinTesting }" />
-                      {{ jellyfinTesting ? bi('测试连接中...', 'Testing...') : bi('测试 Jellyfin 连接', 'Test Jellyfin Connection') }}
+                      {{ jellyfinTesting ? bi('测试中...', 'Testing...') : bi('测试连接', 'Test Connection') }}
                     </button>
                   </div>
                 </section>
@@ -1379,7 +1335,7 @@ onBeforeUnmount(() => {
                 <!-- Read-only Bootstrap Configuration -->
                 <section
                   v-if="activeGroup === 'backend'"
-                  class="theme-settings-panel rounded-xl border border-gray-200 bg-white overflow-hidden"
+                  class="theme-settings-panel rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)] overflow-hidden"
                 >
                   <header class="border-b border-gray-100 px-4 sm:px-5 py-3">
                     <h3 class="text-sm font-semibold text-gray-900">{{ bi('启动配置（只读）', 'Bootstrap Configuration (Read-Only)') }}</h3>
