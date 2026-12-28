@@ -2,6 +2,12 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.7](docs/releases/v1.4.7.md) - 2026-12-28
+
+- **全站入队、播放与收藏按钮即时反馈升级（[#50](https://github.com/yichen11818/NeteaseTSBot/issues/50)，感谢 `@ZhuMengMeng666`）**：新增 `useActionFeedback` 按行独立状态管理与 `QueueActionButton` 统一交互组件，覆盖「我喜欢的」「本地收藏」「最近播放（时间轴 + 统计 Top 10）」「搜索（聚合 / 单平台 / B 站分 P 弹窗）」「歌单广场 / 歌单详情」「网易云发现」「酷狗 / Jellyfin / yt-dlp / 直链 / 本地库」「命令面板（`Ctrl+K`）」「播放队列」「底栏播放器与全屏歌词页」共 12 处入口；点击 `+`/`▶` 后按行独立呈现旋转加载 → 高对比实心翠绿白勾过渡（同键防连点、异行不互锁），并联动全局底部气泡提示与底栏队列按钮弹跳累计徽章（`+1` → `+2` → `+N`），同步修复暗色模式下列表行悬停发灰问题
+- **设置页与全局 UI 精简降噪（[#49](https://github.com/yichen11818/NeteaseTSBot/issues/49)）**：精简系统设置页冗余说明与提示文案，移除界面中散落的装饰性 emoji，统一卡片留白与视觉层级
+- **TeamSpeak 踢出 / 封禁来源详情捕获与精准诊断**：在内置 `vendor/tsclientlib-0.2.0` 与 Rust `voice-service` 中补齐服务端踢出 / 封禁事件的操作者昵称、UID、封禁时长与原因捕获并落盘记录，同步透传至 `connection_error` 与诊断中心，直接提示封禁/踢人操作信息及 `i_client_needed_ban_power` / `i_client_needed_kick_from_server_power` 权限防护建议
+
 ## [v1.4.6](docs/releases/v1.4.6.md) - 2026-12-20
 
 - **修复 AIO / 便携版多机器人代理 GZip 响应导致 `Failed to fetch`（[#48](https://github.com/yichen11818/NeteaseTSBot/pull/48)，感谢 `@ZhuMengMeng666`）**：`backend/bot_manager.py` 反向代理改用 `upstream.aiter_raw()` 直接透传上游原始压缩字节，解决响应头与响应体不一致导致大响应接口（扫码、队列、设置等）在浏览器解码失败的问题

@@ -2346,7 +2346,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
       deployment_mode: 'aio',
-      version: '1.4.6',
+      version: '1.4.7',
       checks: [
         check('backend', '后端与数据库', '模拟后端与数据库读取正常'),
         check('encryption', '启动加密密钥', '模拟自动持久化加密密钥已就绪 (data/.cookie_key)'),
@@ -2362,12 +2362,12 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       demo: true,
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
-      version: '1.4.6',
+      version: '1.4.7',
       generated_at: new Date().toISOString(),
       markdown: [
         '### NeteaseTSBot Sanitized Diagnostics Report (Demo)',
         '',
-        '- **Version**: `v1.4.6`',
+        '- **Version**: `v1.4.7`',
         `- **Voice Driver**: \`${String(settings['voice.driver'] || 'teamspeak')}\``,
         '- **Overall Ready**: `Yes (Demo Simulation)`',
         '',
@@ -2406,7 +2406,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       demo: true,
       schema_version: 1,
-      app_version: '1.4.6',
+      app_version: '1.4.7',
       created_at: new Date().toISOString(),
       scope: isMulti ? 'multi' : 'single',
       include_secrets: includeSec,
@@ -2421,7 +2421,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       valid: true,
       schema_version: 1,
-      app_version: '1.4.6',
+      app_version: '1.4.7',
       created_at: new Date().toISOString(),
       scope: demoManagedBots.length > 1 ? 'multi' : 'single',
       include_secrets: true,
@@ -2524,17 +2524,16 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     }
   } else if (route === '/admin/version' && method === 'GET') {
     result = {
-      current_version: '1.4.6',
-      latest_version: '1.4.6',
+      current_version: '1.4.7',
+      latest_version: '1.4.7',
       update_available: false,
       release_url: 'https://github.com/yichen11818/NeteaseTSBot/releases',
-      release_name: 'v1.4.6',
+      release_name: 'v1.4.7',
       release_notes: [
-        '### v1.4.6 更新摘要',
-        '- 修复 AIO / 便携版多机器人代理转发 gzip 响应头体不一致导致 Failed to fetch（#48）',
-        '- 全面加固反向代理 Accept-Encoding 透传、动态 hop-by-hop 过滤、二进制 GZip 绕过与多服 Nginx SSE',
-        '- Voice 真实连接拒绝原因（封禁、密码错误、安全等级、Discord Intent 等）透传至诊断中心与状态接口',
-        '- 在线文档「5 分钟快速上手」新增 7 种部署方式与发行包横向对比表',
+        '### v1.4.7 更新摘要',
+        '- 全站 12 处入队、播放与收藏入口升级为逐行加载→翠绿白勾反馈、全局浮层提示与底栏累计 +N 徽章（#50）',
+        '- 精简系统设置文案、去除界面冗余 emoji 并优化卡片与暗色悬停视觉层级（#49）',
+        '- Rust 语音服务与诊断中心新增 TeamSpeak 踢出/封禁操作者、UID、时长与原因捕获及权限防护建议',
       ].join('\n'),
       published_at: new Date().toISOString(),
       prerelease: false,
