@@ -6,7 +6,6 @@ import {
   Bookmark,
   Music,
   ListMusic,
-  ListPlus,
   Trash2,
   Play,
   Plus,
@@ -18,8 +17,10 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import FloatingToast from '../components/FloatingToast.vue'
+import QueueActionButton from '../components/QueueActionButton.vue'
 import { apiGet, apiPost } from '../api'
 import { useTransientMessage } from '../composables/useTransientMessage'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import { buildNeteaseQueuePayload, enqueueNeteaseTracks } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import {
@@ -61,8 +62,7 @@ const playlists = ref<FavoritePlaylist[]>([])
 const quickAddSource = ref<'auto' | FavoritePlaylistSource>('auto')
 const quickAddInput = ref('')
 const quickAddBusy = ref(false)
-const queueingPlaylistKey = ref('')
-const busySongKey = ref('')
+const actionFeedback = useActionFeedback()
 
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionNotice, showMessage: showActionNotice } = useTransientMessage()
@@ -286,8 +286,11 @@ async function tryRecoverAndEnqueueSong(
             refresh()
           }
           const badge = formatSourceBadge('netease')
-          showActionNotice(
-            repaired
+          emitActionFeedback({
+            action: playNow ? 'play' : 'queue',
+            title,
+            count: 1,
+            message: repaired
               ? bi(
                   `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
                   `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
@@ -296,7 +299,7 @@ async function tryRecoverAndEnqueueSong(
                   `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
                   `Fallback to ${badge} for "${title}"`,
                 ),
-          )
+          })
           return true
         } catch {
           // Try next candidate
@@ -365,8 +368,11 @@ async function tryRecoverAndEnqueueSong(
             refresh()
           }
           const badge = formatSourceBadge('qqmusic')
-          showActionNotice(
-            repaired
+          emitActionFeedback({
+            action: playNow ? 'play' : 'queue',
+            title,
+            count: 1,
+            message: repaired
               ? bi(
                   `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
                   `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
@@ -375,7 +381,7 @@ async function tryRecoverAndEnqueueSong(
                   `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
                   `Fallback to ${badge} for "${title}"`,
                 ),
-          )
+          })
           return true
         } catch {
           // Try next candidate
@@ -436,8 +442,11 @@ async function tryRecoverAndEnqueueSong(
             refresh()
           }
           const badge = formatSourceBadge('kugou')
-          showActionNotice(
-            repaired
+          emitActionFeedback({
+            action: playNow ? 'play' : 'queue',
+            title,
+            count: 1,
+            message: repaired
               ? bi(
                   `原收藏记录已失效，已自动修复并${playNow ? '播放' : '加入队列'}《${title}》（${badge}）`,
                   `Repaired stale bookmark and ${playNow ? 'playing' : 'queued'} "${title}" (${badge})`,
@@ -446,7 +455,7 @@ async function tryRecoverAndEnqueueSong(
                   `原音源暂不可播，已自动切换 ${badge} ${playNow ? '播放' : '加入队列'}《${title}》`,
                   `Fallback to ${badge} for "${title}"`,
                 ),
-          )
+          })
           return true
         } catch {
           // Try next candidate
@@ -458,7 +467,7 @@ async function tryRecoverAndEnqueueSong(
   return false
 }
 
-async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
+async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean): Promise<{ recovered: boolean }> {
   const source = getSongSource(song)
   const parsed = parseTrackRef(song.track_id)
 
@@ -476,7 +485,7 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       cover_url: getSongArtwork(song),
       duration_ms: song.dt,
     })
-    return
+    return { recovered: false }
   }
 
   if (source === 'qqmusic') {
@@ -494,10 +503,10 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
         ...qqmusicQualityPayload(),
         duration_ms: song.dt,
       })
-      return
+      return { recovered: false }
     } catch (err) {
       if ((!songMid || isRecoverablePlaybackError(err)) && await tryRecoverAndEnqueueSong(song, 'qqmusic', playNow, err)) {
-        return
+        return { recovered: true }
       }
       if (isRecoverablePlaybackError(err)) {
         throw new Error(
@@ -526,10 +535,10 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
         cover_url: getSongArtwork(song),
         play_now: playNow,
       })
-      return
+      return { recovered: false }
     } catch (err) {
       if ((!songId || isRecoverablePlaybackError(err)) && await tryRecoverAndEnqueueSong(song, 'kugou', playNow, err)) {
-        return
+        return { recovered: true }
       }
       if (isRecoverablePlaybackError(err)) {
         throw new Error(
@@ -557,7 +566,7 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       cover_url: getSongArtwork(song),
       play_now: playNow,
     })
-    return
+    return { recovered: false }
   }
 
   if (source === 'ytdlp') {
@@ -574,7 +583,7 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       duration_ms: song.dt,
       play_now: playNow,
     })
-    return
+    return { recovered: false }
   }
 
   if (source === 'url') {
@@ -588,7 +597,7 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       artist: getSongArtists(song),
       play_now: playNow,
     })
-    return
+    return { recovered: false }
   }
 
   if (source === 'local') {
@@ -600,7 +609,7 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
       path: localPath,
       play_now: playNow,
     })
-    return
+    return { recovered: false }
   }
 
   if (source === 'upload') {
@@ -609,9 +618,10 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
 
   try {
     await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+    return { recovered: false }
   } catch (err) {
     if (isRecoverablePlaybackError(err) && await tryRecoverAndEnqueueSong(song, 'netease', playNow, err)) {
-      return
+      return { recovered: true }
     }
     if (isRecoverablePlaybackError(err)) {
       throw new Error(
@@ -626,31 +636,51 @@ async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
 }
 
 async function playSong(song: FavoriteSong) {
-  const key = getFavoriteSongKey(song) || String(song.id)
-  if (busySongKey.value === `${key}:play`) return
-  busySongKey.value = `${key}:play`
-  try {
-    await enqueueFavoriteSong(song, true)
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
-  } finally {
-    if (busySongKey.value === `${key}:play`) busySongKey.value = ''
-  }
+  const key = `${getFavoriteSongKey(song) || String(song.id)}:play`
+  await actionFeedback.run(
+    key,
+    () => enqueueFavoriteSong(song, true),
+    {
+      onSuccess: (res) => {
+        if (!res.recovered) {
+          emitActionFeedback({
+            action: 'play',
+            title: song.name,
+            count: 1,
+            message: bi(`正在播放「${song.name}」`, `Now playing "${song.name}"`),
+          })
+        }
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
+      },
+    },
+  )
 }
 
 async function addToQueue(song: FavoriteSong) {
-  const key = getFavoriteSongKey(song) || String(song.id)
-  if (busySongKey.value === `${key}:queue`) return
-  busySongKey.value = `${key}:queue`
-  try {
-    await enqueueFavoriteSong(song, false)
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  } finally {
-    if (busySongKey.value === `${key}:queue`) busySongKey.value = ''
-  }
+  const key = `${getFavoriteSongKey(song) || String(song.id)}:queue`
+  await actionFeedback.run(
+    key,
+    () => enqueueFavoriteSong(song, false),
+    {
+      onSuccess: (res) => {
+        if (!res.recovered) {
+          emitActionFeedback({
+            action: 'queue',
+            title: song.name,
+            count: 1,
+            message: bi(`已加入播放队列「${song.name}」`, `Added "${song.name}" to queue`),
+          })
+        }
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 function openPlaylist(playlist: FavoritePlaylist) {
@@ -658,37 +688,46 @@ function openPlaylist(playlist: FavoritePlaylist) {
 }
 
 async function enqueueSavedPlaylist(pl: FavoritePlaylist) {
-  const key = getFavoritePlaylistKey(pl)
-  if (!key || queueingPlaylistKey.value === key) return
-  queueingPlaylistKey.value = key
-  try {
-    const src = getFavoritePlaylistSource(pl)
-    if (src === 'qqmusic') {
-      const res = await apiPost<any>(
-        '/queue/qqmusic/playlist',
-        {
-          playlist_id: String(pl.id),
-          play_first: false,
-        },
-        qqUserHeaders(),
-      )
-      showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.added ?? 0} 首曲目`, `Queued ${res?.added ?? 0} track(s) from "${res?.title || pl.name}"`))
-      return
-    }
-    if (src === 'bilibili') {
-      const kind = getFavoritePlaylistKind(pl, src)
-      if (kind === 'pages') {
-        const res = await apiPost<any>('/queue/bilibili', {
-          video_id: String(pl.id),
-          include_all_pages: true,
-          title: pl.name,
-          artist: pl.creator?.nickname || '',
-          album: '',
-          play_now: false,
-          cover_url: pl.coverImgUrl || '',
-        })
-        showActionNotice(bi(`已加入《${pl.name}》共 ${res?.count ?? 0} 个分P`, `Queued ${res?.count ?? 0} parts from "${pl.name}"`))
-      } else {
+  const plKey = getFavoritePlaylistKey(pl)
+  if (!plKey) return
+  const key = `pl:${plKey}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const src = getFavoritePlaylistSource(pl)
+      if (src === 'qqmusic') {
+        const res = await apiPost<any>(
+          '/queue/qqmusic/playlist',
+          {
+            playlist_id: String(pl.id),
+            play_first: false,
+          },
+          qqUserHeaders(),
+        )
+        const added = Number(res?.added ?? 0)
+        return {
+          count: added || 1,
+          message: bi(`已加入《${res?.title || pl.name}》共 ${added} 首曲目`, `Queued ${added} track(s) from "${res?.title || pl.name}"`),
+        }
+      }
+      if (src === 'bilibili') {
+        const kind = getFavoritePlaylistKind(pl, src)
+        if (kind === 'pages') {
+          const res = await apiPost<any>('/queue/bilibili', {
+            video_id: String(pl.id),
+            include_all_pages: true,
+            title: pl.name,
+            artist: pl.creator?.nickname || '',
+            album: '',
+            play_now: false,
+            cover_url: pl.coverImgUrl || '',
+          })
+          const count = Number(res?.count ?? 0)
+          return {
+            count: count || 1,
+            message: bi(`已加入《${pl.name}》共 ${count} 个分P`, `Queued ${count} parts from "${pl.name}"`),
+          }
+        }
         const res = await apiPost<any>('/queue/bilibili/collection', {
           url: pl.url || '',
           kind,
@@ -697,22 +736,36 @@ async function enqueueSavedPlaylist(pl: FavoritePlaylist) {
           limit: 100,
           play_now: false,
         }, bilibiliUserHeaders())
-        showActionNotice(bi(`已加入《${res?.title || pl.name}》共 ${res?.count ?? 0} 个视频`, `Queued ${res?.count ?? 0} video(s) from "${res?.title || pl.name}"`))
+        const count = Number(res?.count ?? 0)
+        return {
+          count: count || 1,
+          message: bi(`已加入《${res?.title || pl.name}》共 ${count} 个视频`, `Queued ${count} video(s) from "${res?.title || pl.name}"`),
+        }
       }
-      return
-    }
-    const detailRes = await apiGet<any>(`/netease/playlist/${encodeURIComponent(String(pl.id))}/detail`)
-    const tracks = detailRes?.playlist?.tracks || []
-    if (!tracks.length) {
-      throw new Error(bi('歌单为空或无法获取歌曲', 'Playlist is empty or could not be loaded'))
-    }
-    const res = await enqueueNeteaseTracks(tracks)
-    showActionNotice(bi(`已加入《${pl.name}》共 ${res.addedCount} 首曲目`, `Queued ${res.addedCount} track(s) from "${pl.name}"`))
-  } catch (e: any) {
-    showActionError(bi(`批量加入队列失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
-  } finally {
-    queueingPlaylistKey.value = ''
-  }
+      const detailRes = await apiGet<any>(`/netease/playlist/${encodeURIComponent(String(pl.id))}/detail`)
+      const tracks = detailRes?.playlist?.tracks || []
+      if (!tracks.length) {
+        throw new Error(bi('歌单为空或无法获取歌曲', 'Playlist is empty or could not be loaded'))
+      }
+      const res = await enqueueNeteaseTracks(tracks)
+      return {
+        count: res.addedCount || 1,
+        message: bi(`已加入《${pl.name}》共 ${res.addedCount} 首曲目`, `Queued ${res.addedCount} track(s) from "${pl.name}"`),
+      }
+    },
+    {
+      onSuccess: (info) => {
+        emitActionFeedback({
+          action: 'queue',
+          count: info.count,
+          message: info.message,
+        })
+      },
+      onError: (e: any) => {
+        showActionError(bi(`批量加入队列失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 function parseQuickAddTarget(rawInput: string, mode: 'auto' | FavoritePlaylistSource): { source: FavoritePlaylistSource; value: string } | null {
@@ -837,11 +890,19 @@ async function handleQuickAddPlaylist() {
 function unfavSong(song: FavoriteSong) {
   removeFavoriteSong(song)
   refresh()
+  emitActionFeedback({
+    action: 'unbookmark',
+    message: bi(`已移除本地收藏「${song.name}」`, `Removed "${song.name}" from bookmarks`),
+  })
 }
 
 function unfavPlaylist(pl: FavoritePlaylist) {
   removeFavoritePlaylist(pl)
   refresh()
+  emitActionFeedback({
+    action: 'unbookmark',
+    message: bi(`已移除本地收藏《${pl.name}》`, `Removed "${pl.name}" from bookmarks`),
+  })
 }
 
 onMounted(refresh)
@@ -1004,35 +1065,21 @@ onMounted(refresh)
                     <ExternalLink :size="16" />
                   </a>
 
-                  <button
-                    type="button"
-                    class="music-list-action"
-                    :disabled="Boolean(busySongKey)"
+                  <QueueActionButton
+                    kind="queue"
+                    :state="actionFeedback.stateOf(`${getFavoriteSongKey(song) || String(song.id)}:queue`)"
                     :title="bi('添加到队列', 'Add to queue')"
+                    :done-title="bi('已加入队列', 'Added to queue')"
                     @click="addToQueue(song)"
-                  >
-                    <Loader2
-                      v-if="busySongKey === `${getFavoriteSongKey(song) || String(song.id)}:queue`"
-                      :size="16"
-                      class="animate-spin"
-                    />
-                    <Plus v-else :size="16" />
-                  </button>
+                  />
 
-                  <button
-                    type="button"
-                    class="music-list-action"
-                    :disabled="Boolean(busySongKey)"
+                  <QueueActionButton
+                    kind="play"
+                    :state="actionFeedback.stateOf(`${getFavoriteSongKey(song) || String(song.id)}:play`)"
                     :title="bi('立即播放', 'Play now')"
+                    :done-title="bi('已开始播放', 'Playing')"
                     @click="playSong(song)"
-                  >
-                    <Loader2
-                      v-if="busySongKey === `${getFavoriteSongKey(song) || String(song.id)}:play`"
-                      :size="16"
-                      class="animate-spin"
-                    />
-                    <Play v-else :size="16" />
-                  </button>
+                  />
 
                   <button
                     type="button"
@@ -1195,16 +1242,16 @@ onMounted(refresh)
                 >
                   {{ bi('查看', 'View') }}
                 </button>
-                <button
-                  type="button"
+                <QueueActionButton
+                  kind="queue-all"
+                  unstyled
+                  :size="14"
                   class="btn-secondary text-xs py-1 px-2"
-                  :disabled="queueingPlaylistKey === getFavoritePlaylistKey(pl)"
+                  :state="actionFeedback.stateOf(`pl:${getFavoritePlaylistKey(pl)}`)"
                   :title="bi('全部加入队列', 'Queue all')"
+                  :done-title="bi('已加入队列', 'Queued')"
                   @click="enqueueSavedPlaylist(pl)"
-                >
-                  <Loader2 v-if="queueingPlaylistKey === getFavoritePlaylistKey(pl)" :size="14" class="animate-spin" />
-                  <ListPlus v-else :size="14" />
-                </button>
+                />
                 <button
                   type="button"
                   class="btn-secondary text-xs py-1 px-2 text-red-500 hover:bg-red-50 hover:border-red-200"

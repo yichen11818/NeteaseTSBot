@@ -8,8 +8,6 @@ import { artworkUrl, playlistCoverUrl } from '../utils/artwork'
 import {
   Heart,
   Play,
-  Plus,
-  ListPlus,
   ListMusic,
   FolderHeart,
   Music,
@@ -36,6 +34,8 @@ import {
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import FloatingToast from '../components/FloatingToast.vue'
 import PersonalAccountModal from '../components/PersonalAccountModal.vue'
+import QueueActionButton from '../components/QueueActionButton.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import {
   bilibiliUserHeaders,
   clearUserQqCookie,
@@ -192,7 +192,7 @@ const filteredBiliCollections = computed(() => {
 })
 
 const loadingMore = ref(false)
-const busyKey = ref('')
+const actionFeedback = useActionFeedback()
 let loadMoreFrame = 0
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionNotice, showMessage: showActionNotice } = useTransientMessage()
@@ -644,100 +644,155 @@ function refreshCurrent() {
 }
 
 async function playNeteaseTrack(song: any, playNow: boolean) {
-  try {
-    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  }
+  const key = `ne:${song?.id ?? song?.name}:${playNow ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+    },
+    {
+      onSuccess: () => {
+        const title = String(song?.name || '').trim()
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title,
+          count: 1,
+          message: playNow
+            ? bi(`正在播放「${title}」`, `Now playing "${title}"`)
+            : bi(`已加入播放队列「${title}」`, `Added "${title}" to queue`),
+        })
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 async function playQqTrack(song: any, playNow: boolean) {
-  try {
-    const songMid = String(song?.song_mid || song?.songmid || song?.mid || '').trim()
-    if (!songMid) throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
-    await apiPost('/queue/qqmusic', {
-      song_mid: songMid,
-      title: String(song?.name || song?.title || songMid),
-      artist: getSongArtist(song),
-      album_mid: String(song?.album_mid || song?.albummid || ''),
-      play_now: playNow,
-      ...qqmusicQualityPayload(),
-      duration_ms: Number(song?.dt || song?.duration_ms || 0) || undefined,
-    })
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  }
+  const songMid = String(song?.song_mid || song?.songmid || song?.mid || '').trim()
+  const key = `qqsong:${songMid || song?.id || song?.name}:${playNow ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      if (!songMid) throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+      await apiPost('/queue/qqmusic', {
+        song_mid: songMid,
+        title: String(song?.name || song?.title || songMid),
+        artist: getSongArtist(song),
+        album_mid: String(song?.album_mid || song?.albummid || ''),
+        play_now: playNow,
+        ...qqmusicQualityPayload(),
+        duration_ms: Number(song?.dt || song?.duration_ms || 0) || undefined,
+      })
+    },
+    {
+      onSuccess: () => {
+        const title = String(song?.name || song?.title || songMid).trim()
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title,
+          count: 1,
+          message: playNow
+            ? bi(`正在播放「${title}」`, `Now playing "${title}"`)
+            : bi(`已加入播放队列「${title}」`, `Added "${title}" to queue`),
+        })
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 async function enqueueQqPlaylist(pl: any, playFirst: boolean) {
   const pid = String(pl?.id || '').trim()
   if (!pid) return
-  const key = `qq:${pid}`
-  if (busyKey.value === key) return
-  busyKey.value = key
-  try {
-    const res = await apiPost<any>(
-      '/queue/qqmusic/playlist',
-      {
-        playlist_id: pid,
-        play_first: playFirst,
+  const key = `qq:${pid}:${playFirst ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      return apiPost<any>(
+        '/queue/qqmusic/playlist',
+        {
+          playlist_id: pid,
+          play_first: playFirst,
+        },
+        qqUserHeaders(),
+      )
+    },
+    {
+      onSuccess: (res) => {
+        const count = Number(res?.added ?? 0)
+        emitActionFeedback({
+          action: 'queue',
+          count: count || 1,
+          message: bi(
+            `已加入《${res?.title || pl.name}》共 ${count} 首曲目`,
+            `Queued ${count} track(s) from "${res?.title || pl.name}"`,
+          ),
+        })
       },
-      qqUserHeaders(),
-    )
-    showActionNotice(
-      bi(
-        `已加入《${res?.title || pl.name}》共 ${res?.added ?? 0} 首曲目`,
-        `Queued ${res?.added ?? 0} track(s) from "${res?.title || pl.name}"`,
-      ),
-    )
-  } catch (e: any) {
-    showActionError(bi(`导入歌单失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
-  } finally {
-    busyKey.value = ''
-  }
+      onError: (e: any) => {
+        showActionError(bi(`导入歌单失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 async function enqueueBiliCollection(col: any, playNow: boolean) {
-  const key = `bili:${col?.kind}:${col?.id}`
-  if (busyKey.value === key) return
-  busyKey.value = key
-  try {
-    if (col?.kind === 'pages') {
-      const videoId = String(col?.items?.[0]?.video_id || col?.id || '').trim()
-      const res = await apiPost<any>('/queue/bilibili', {
-        video_id: videoId,
-        include_all_pages: true,
-        title: col?.title || videoId,
-        artist: col?.creator || '',
-        album: '',
+  const key = `bili:${col?.kind}:${col?.id}:${playNow ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      if (col?.kind === 'pages') {
+        const videoId = String(col?.items?.[0]?.video_id || col?.id || '').trim()
+        const res = await apiPost<any>('/queue/bilibili', {
+          video_id: videoId,
+          include_all_pages: true,
+          title: col?.title || videoId,
+          artist: col?.creator || '',
+          album: '',
+          play_now: playNow,
+          cover_url: col?.cover || '',
+        })
+        return {
+          count: Number(res?.count ?? 0),
+          message: bi(`已加入 ${res?.count ?? 0} 个分P`, `Queued ${res?.count ?? 0} parts`),
+        }
+      }
+      const body: Record<string, any> = {
+        kind: col?.kind || 'fav',
+        collection_id: Number(col?.id) || undefined,
+        mid: col?.mid ? Number(col.mid) : undefined,
+        url: col?.url || '',
+        limit: 100,
         play_now: playNow,
-        cover_url: col?.cover || '',
-      })
-      showActionNotice(bi(`已加入 ${res?.count ?? 0} 个分P`, `Queued ${res?.count ?? 0} parts`))
-      return
-    }
-    const body: Record<string, any> = {
-      kind: col?.kind || 'fav',
-      collection_id: Number(col?.id) || undefined,
-      mid: col?.mid ? Number(col.mid) : undefined,
-      url: col?.url || '',
-      limit: 100,
-      play_now: playNow,
-    }
-    const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
-    showActionNotice(
-      bi(
-        `已加入《${res?.title || col?.title}》共 ${res?.count ?? 0} 个视频`,
-        `Queued ${res?.count ?? 0} video(s) from "${res?.title || col?.title}"`,
-      ),
-    )
-  } catch (e: any) {
-    showActionError(bi(`批量加入失败: ${String(e?.message ?? e)}`, `Failed to queue collection: ${String(e?.message ?? e)}`))
-  } finally {
-    busyKey.value = ''
-  }
+      }
+      const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
+      return {
+        count: Number(res?.count ?? 0),
+        message: bi(
+          `已加入《${res?.title || col?.title}》共 ${res?.count ?? 0} 个视频`,
+          `Queued ${res?.count ?? 0} video(s) from "${res?.title || col?.title}"`,
+        ),
+      }
+    },
+    {
+      onSuccess: (info) => {
+        emitActionFeedback({
+          action: 'queue',
+          count: info.count || 1,
+          message: info.message,
+        })
+      },
+      onError: (e: any) => {
+        showActionError(bi(`批量加入失败: ${String(e?.message ?? e)}`, `Failed to queue collection: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 function handleScroll(event: Event) {
@@ -1022,23 +1077,21 @@ onUnmounted(() => {
                 </div>
 
                 <div class="flex items-center justify-end gap-1">
-                  <button
-                    type="button"
-                    @click="playNeteaseTrack(song, false)"
-                    class="music-list-action"
+                  <QueueActionButton
+                    kind="queue"
+                    :state="actionFeedback.stateOf(`ne:${song?.id ?? song?.name}:queue`)"
                     :title="bi('添加到队列', 'Add to queue')"
-                  >
-                    <Plus :size="16" />
-                  </button>
+                    :done-title="bi('已加入队列', 'Added to queue')"
+                    @click="playNeteaseTrack(song, false)"
+                  />
 
-                  <button
-                    type="button"
-                    @click="playNeteaseTrack(song, true)"
-                    class="music-list-action"
+                  <QueueActionButton
+                    kind="play"
+                    :state="actionFeedback.stateOf(`ne:${song?.id ?? song?.name}:play`)"
                     :title="bi('立即播放', 'Play now')"
-                  >
-                    <Play :size="16" />
-                  </button>
+                    :done-title="bi('已开始播放', 'Playing')"
+                    @click="playNeteaseTrack(song, true)"
+                  />
 
                   <button
                     type="button"
@@ -1119,24 +1172,29 @@ onUnmounted(() => {
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <QueueActionButton
+                kind="play"
+                filled
+                unstyled
+                :size="14"
                 class="btn-primary text-xs py-1.5 px-3"
-                :disabled="busyKey === `qq:${qqLikedPlaylistSummary.id}`"
+                :state="actionFeedback.stateOf(`qq:${qqLikedPlaylistSummary.id}:play`)"
                 @click="enqueueQqPlaylist(qqLikedPlaylistSummary, true)"
               >
-                <Play :size="14" fill="currentColor" />
-                {{ bi('播放全部', 'Play All') }}
-              </button>
-              <button
-                type="button"
+                <span>{{ bi('播放全部', 'Play All') }}</span>
+                <template #done-label>{{ bi('已加入并播放', 'Started') }}</template>
+              </QueueActionButton>
+              <QueueActionButton
+                kind="queue-all"
+                unstyled
+                :size="14"
                 class="btn-secondary text-xs py-1.5 px-3"
-                :disabled="busyKey === `qq:${qqLikedPlaylistSummary.id}`"
+                :state="actionFeedback.stateOf(`qq:${qqLikedPlaylistSummary.id}:queue`)"
                 @click="enqueueQqPlaylist(qqLikedPlaylistSummary, false)"
               >
-                <ListPlus :size="14" />
-                {{ bi('全部加入队列', 'Queue All') }}
-              </button>
+                <span>{{ bi('全部加入队列', 'Queue All') }}</span>
+                <template #done-label>{{ bi('已全部加入', 'Queued') }}</template>
+              </QueueActionButton>
               <button
                 type="button"
                 class="btn-secondary text-xs py-1.5 px-3"
@@ -1229,23 +1287,21 @@ onUnmounted(() => {
                   </div>
 
                   <div class="flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      @click="playQqTrack(song, false)"
-                      class="music-list-action"
+                    <QueueActionButton
+                      kind="queue"
+                      :state="actionFeedback.stateOf(`qqsong:${String(song?.song_mid || song?.songmid || song?.mid || '').trim() || song?.id || song?.name}:queue`)"
                       :title="bi('添加到队列', 'Add to queue')"
-                    >
-                      <Plus :size="16" />
-                    </button>
+                      :done-title="bi('已加入队列', 'Added to queue')"
+                      @click="playQqTrack(song, false)"
+                    />
 
-                    <button
-                      type="button"
-                      @click="playQqTrack(song, true)"
-                      class="music-list-action"
+                    <QueueActionButton
+                      kind="play"
+                      :state="actionFeedback.stateOf(`qqsong:${String(song?.song_mid || song?.songmid || song?.mid || '').trim() || song?.id || song?.name}:play`)"
                       :title="bi('立即播放', 'Play now')"
-                    >
-                      <Play :size="16" />
-                    </button>
+                      :done-title="bi('已开始播放', 'Playing')"
+                      @click="playQqTrack(song, true)"
+                    />
 
                     <button
                       type="button"
@@ -1341,15 +1397,16 @@ onUnmounted(() => {
                 >
                   {{ bi('查看', 'View') }}
                 </button>
-                <button
-                  type="button"
+                <QueueActionButton
+                  kind="queue-all"
+                  unstyled
+                  :size="14"
                   class="btn-secondary text-xs py-1 px-2"
-                  :disabled="busyKey === `qq:${pl.id}`"
+                  :state="actionFeedback.stateOf(`qq:${pl.id}:queue`)"
                   :title="bi('全部加入队列', 'Queue all')"
+                  :done-title="bi('已加入队列', 'Queued')"
                   @click="enqueueQqPlaylist(pl, false)"
-                >
-                  <ListPlus :size="14" />
-                </button>
+                />
                 <button
                   type="button"
                   class="btn-secondary text-xs py-1 px-2"
@@ -1449,15 +1506,17 @@ onUnmounted(() => {
                 >
                   {{ bi('查看', 'View') }}
                 </button>
-                <button
-                  type="button"
+                <QueueActionButton
+                  kind="queue-all"
+                  unstyled
+                  :size="14"
                   class="btn-primary text-xs py-1 px-2.5"
-                  :disabled="busyKey === `bili:${biliResolvedPreview.kind}:${biliResolvedPreview.id}`"
+                  :state="actionFeedback.stateOf(`bili:${biliResolvedPreview.kind}:${biliResolvedPreview.id}:queue`)"
                   @click="enqueueBiliCollection(biliResolvedPreview, false)"
                 >
-                  <ListPlus :size="14" />
-                  {{ bi('全部加入', 'Queue All') }}
-                </button>
+                  <span>{{ bi('全部加入', 'Queue All') }}</span>
+                  <template #done-label>{{ bi('已加入', 'Queued') }}</template>
+                </QueueActionButton>
                 <button
                   type="button"
                   class="btn-secondary text-xs py-1 px-2.5"
@@ -1618,15 +1677,16 @@ onUnmounted(() => {
                 >
                   <ExternalLink :size="14" />
                 </a>
-                <button
-                  type="button"
+                <QueueActionButton
+                  kind="queue-all"
+                  unstyled
+                  :size="14"
                   class="btn-secondary text-xs py-1 px-2"
-                  :disabled="busyKey === `bili:${col.kind}:${col.id}`"
+                  :state="actionFeedback.stateOf(`bili:${col.kind}:${col.id}:queue`)"
                   :title="bi('全部加入队列', 'Queue all')"
+                  :done-title="bi('已加入队列', 'Queued')"
                   @click="enqueueBiliCollection(col, false)"
-                >
-                  <ListPlus :size="14" />
-                </button>
+                />
                 <button
                   type="button"
                   class="btn-secondary text-xs py-1 px-2"

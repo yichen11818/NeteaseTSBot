@@ -5,14 +5,15 @@ import { useI18n } from '../i18n'
 import { artworkUrl } from '../utils/artwork'
 import EmptyState from './EmptyState.vue'
 import LoadingSpinner from './LoadingSpinner.vue'
+import QueueActionButton from './QueueActionButton.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import {
+  Check,
   Disc3,
   FileAudio,
   ListMusic,
   Loader2,
   Music,
-  Play,
-  Plus,
   Radio,
   RefreshCw,
   Search,
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 }>()
 
 const { bi } = useI18n()
+const actionFeedback = useActionFeedback()
 
 function formatMs(ms?: number | null): string {
   if (!ms || ms <= 0) return '--:--'
@@ -52,7 +54,6 @@ const kgQuery = ref('')
 const kgLoading = ref(false)
 const kgSongs = ref<any[]>([])
 const kgPlaylists = ref<any[]>([])
-const kgBusyKey = ref('')
 
 async function searchKugou() {
   const q = kgQuery.value.trim()
@@ -78,77 +79,95 @@ async function loadKugouRecommend() {
 }
 
 async function enqueueKugou(song: any, playNow: boolean) {
-  kgBusyKey.value = `${song.id}:${playNow ? 'p' : 'q'}`
-  try {
-    await apiPost('/queue/kugou', {
-      song_id: song.id,
-      title: song.name,
-      artist: song.artist || '',
-      album: song.album || '',
-      duration_ms: song.duration_ms || undefined,
-      cover_url: song.cover_url || '',
-      play_now: playNow,
-    })
-    emit('status', playNow ? bi(`正在播放: ${song.name}`, `Playing: ${song.name}`) : bi(`已加入队列: ${song.name}`, `Queued: ${song.name}`))
-  } catch (err: any) {
-    emit('error', String(err?.message || err))
-  } finally {
-    kgBusyKey.value = ''
-  }
+  const key = `kg:${song.id}:${playNow ? 'p' : 'q'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost('/queue/kugou', {
+        song_id: song.id,
+        title: song.name,
+        artist: song.artist || '',
+        album: song.album || '',
+        duration_ms: song.duration_ms || undefined,
+        cover_url: song.cover_url || '',
+        play_now: playNow,
+      })
+      const msg = playNow
+        ? bi(`正在播放「${song.name}」`, `Now playing "${song.name}"`)
+        : bi(`已加入队列「${song.name}」`, `Added "${song.name}" to queue`)
+      emitActionFeedback({ action: playNow ? 'play' : 'queue', title: song.name, count: 1, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', String(err?.message || err))
+      },
+    },
+  )
 }
 
 async function startKugouFm() {
-  kgBusyKey.value = 'fm'
-  try {
-    const res = await apiGet<any>('/kugou/fm')
-    const list = Array.isArray(res?.songs) ? res.songs : []
-    if (!list.length) {
-      emit('error', bi('酷狗私人电台暂未返回曲目', 'Kugou FM returned no tracks'))
-      return
-    }
-    for (let i = 0; i < Math.min(list.length, 15); i++) {
-      const s = list[i]
-      await apiPost('/queue/kugou', {
-        song_id: s.id,
-        title: s.name,
-        artist: s.artist || '',
-        album: s.album || '',
-        duration_ms: s.duration_ms || undefined,
-        cover_url: s.cover_url || '',
-        play_now: i === 0,
-      })
-    }
-    emit('status', bi(`已开启酷狗电台（加入 ${Math.min(list.length, 15)} 首）`, `Started Kugou FM (${Math.min(list.length, 15)} tracks)`))
-  } catch (err: any) {
-    emit('error', String(err?.message || err))
-  } finally {
-    kgBusyKey.value = ''
-  }
+  await actionFeedback.run(
+    'kg:fm',
+    async () => {
+      const res = await apiGet<any>('/kugou/fm')
+      const list = Array.isArray(res?.songs) ? res.songs : []
+      if (!list.length) {
+        throw new Error(bi('酷狗私人电台暂未返回曲目', 'Kugou FM returned no tracks'))
+      }
+      const count = Math.min(list.length, 15)
+      for (let i = 0; i < count; i++) {
+        const s = list[i]
+        await apiPost('/queue/kugou', {
+          song_id: s.id,
+          title: s.name,
+          artist: s.artist || '',
+          album: s.album || '',
+          duration_ms: s.duration_ms || undefined,
+          cover_url: s.cover_url || '',
+          play_now: i === 0,
+        })
+      }
+      const msg = bi(`已开启酷狗电台（加入 ${count} 首）`, `Started Kugou FM (${count} tracks)`)
+      emitActionFeedback({ action: 'queue', count, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', String(err?.message || err))
+      },
+    },
+  )
 }
 
 async function playKugouPlaylist(pl: any) {
-  kgBusyKey.value = `pl:${pl.id}`
-  try {
-    const res = await apiGet<any>(`/kugou/playlist/${encodeURIComponent(pl.id)}`)
-    const list = Array.isArray(res?.songs) ? res.songs : []
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i]
-      await apiPost('/queue/kugou', {
-        song_id: s.id,
-        title: s.name,
-        artist: s.artist || '',
-        album: s.album || '',
-        duration_ms: s.duration_ms || undefined,
-        cover_url: s.cover_url || '',
-        play_now: i === 0,
-      })
-    }
-    emit('status', bi(`已导入酷狗歌单《${pl.name}》（${list.length} 首）`, `Imported Kugou playlist "${pl.name}" (${list.length} tracks)`))
-  } catch (err: any) {
-    emit('error', String(err?.message || err))
-  } finally {
-    kgBusyKey.value = ''
-  }
+  await actionFeedback.run(
+    `kg:pl:${pl.id}`,
+    async () => {
+      const res = await apiGet<any>(`/kugou/playlist/${encodeURIComponent(pl.id)}`)
+      const list = Array.isArray(res?.songs) ? res.songs : []
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i]
+        await apiPost('/queue/kugou', {
+          song_id: s.id,
+          title: s.name,
+          artist: s.artist || '',
+          album: s.album || '',
+          duration_ms: s.duration_ms || undefined,
+          cover_url: s.cover_url || '',
+          play_now: i === 0,
+        })
+      }
+      const msg = bi(`已导入酷狗歌单《${pl.name}》（${list.length} 首）`, `Imported Kugou playlist "${pl.name}" (${list.length} tracks)`)
+      emitActionFeedback({ action: 'queue', count: list.length, title: pl.name, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', String(err?.message || err))
+      },
+    },
+  )
 }
 
 // --- Jellyfin state ---
@@ -158,7 +177,6 @@ const jfSongs = ref<any[]>([])
 const jfAlbums = ref<any[]>([])
 const jfPlaylists = ref<any[]>([])
 const jfLibrary = ref<{ latest_albums: any[]; most_played: any[]; favorites: any[]; playlists: any[] } | null>(null)
-const jfBusyKey = ref('')
 
 async function loadJellyfinLibrary() {
   jfLoading.value = true
@@ -193,39 +211,53 @@ async function searchJellyfin() {
 }
 
 async function enqueueJellyfinSong(song: any, playNow: boolean) {
-  jfBusyKey.value = `${song.id}:${playNow ? 'p' : 'q'}`
-  try {
-    await apiPost('/queue/jellyfin', {
-      item_id: song.id,
-      title: song.name,
-      artist: song.artist || '',
-      album: song.album || '',
-      duration_ms: song.duration_ms || undefined,
-      cover_url: song.cover_url || '',
-      play_now: playNow,
-    })
-    emit('status', playNow ? bi(`正在播放: ${song.name}`, `Playing: ${song.name}`) : bi(`已加入队列: ${song.name}`, `Queued: ${song.name}`))
-  } catch (err: any) {
-    emit('error', String(err?.message || err))
-  } finally {
-    jfBusyKey.value = ''
-  }
+  const key = `jf:${song.id}:${playNow ? 'p' : 'q'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost('/queue/jellyfin', {
+        item_id: song.id,
+        title: song.name,
+        artist: song.artist || '',
+        album: song.album || '',
+        duration_ms: song.duration_ms || undefined,
+        cover_url: song.cover_url || '',
+        play_now: playNow,
+      })
+      const msg = playNow
+        ? bi(`正在播放「${song.name}」`, `Now playing "${song.name}"`)
+        : bi(`已加入队列「${song.name}」`, `Added "${song.name}" to queue`)
+      emitActionFeedback({ action: playNow ? 'play' : 'queue', title: song.name, count: 1, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', String(err?.message || err))
+      },
+    },
+  )
 }
 
 async function playJellyfinCollection(kind: 'album' | 'playlist' | 'fm', id: string, label: string) {
-  jfBusyKey.value = `${kind}:${id}`
-  try {
-    const res = await apiPost<any>('/queue/jellyfin/collection', {
-      kind,
-      collection_id: id,
-      play_first: true,
-    })
-    emit('status', bi(`已加入 Jellyfin ${label}（${res?.added || 0} 首）`, `Queued Jellyfin ${label} (${res?.added || 0} tracks)`))
-  } catch (err: any) {
-    emit('error', String(err?.message || err))
-  } finally {
-    jfBusyKey.value = ''
-  }
+  await actionFeedback.run(
+    `jf:${kind}:${id}`,
+    async () => {
+      const res = await apiPost<any>('/queue/jellyfin/collection', {
+        kind,
+        collection_id: id,
+        play_first: true,
+      })
+      const added = Number(res?.added || 0)
+      const msg = bi(`已加入 Jellyfin ${label}（${added} 首）`, `Queued Jellyfin ${label} (${added} tracks)`)
+      emitActionFeedback({ action: 'queue', count: added || 1, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', String(err?.message || err))
+      },
+    },
+  )
 }
 
 // --- Upload media state ---
@@ -263,7 +295,14 @@ async function handleFiles(files: File[]) {
       const extracted = res?.upload?.extracted_from_video
         ? bi('（已自动提取音轨）', ' (audio track extracted)')
         : ''
-      emit('status', bi(`上传成功：${res?.upload?.title || file.name}${extracted}`, `Uploaded: ${res?.upload?.title || file.name}${extracted}`))
+      const msg = bi(`上传成功：${res?.upload?.title || file.name}${extracted}`, `Uploaded: ${res?.upload?.title || file.name}${extracted}`)
+      emitActionFeedback({
+        action: action === 'play' ? 'play' : 'queue',
+        title: res?.upload?.title || file.name,
+        count: 1,
+        message: msg,
+      })
+      emit('status', msg)
     }
     await loadUploads()
   } catch (err: any) {
@@ -328,8 +367,10 @@ watch(
             <Search v-else :size="16" />
             {{ bi('搜索', 'Search') }}
           </button>
-          <button type="button" class="btn-secondary text-sm" :disabled="kgBusyKey === 'fm'" @click="startKugouFm">
-            <Radio :size="16" />
+          <button type="button" class="btn-secondary text-sm" :disabled="actionFeedback.isPending('kg:fm')" @click="startKugouFm">
+            <Loader2 v-if="actionFeedback.isPending('kg:fm')" :size="16" class="animate-spin" />
+            <Check v-else-if="actionFeedback.isDone('kg:fm')" :size="16" class="text-emerald-600" :stroke-width="2.5" />
+            <Radio v-else :size="16" />
             {{ bi('酷狗私人电台', 'Kugou FM') }}
           </button>
         </div>
@@ -365,24 +406,20 @@ watch(
             </div>
             <div class="flex shrink-0 items-center gap-2">
               <span class="hidden font-mono text-xs text-gray-400 sm:inline">{{ formatMs(song.duration_ms) }}</span>
-              <button
-                type="button"
-                class="music-list-action"
-                :disabled="kgBusyKey === `${song.id}:q`"
+              <QueueActionButton
+                kind="queue"
+                :state="actionFeedback.stateOf(`kg:${song.id}:q`)"
                 :title="bi('加入队列', 'Add to queue')"
+                :done-title="bi('已加入队列', 'Added to queue')"
                 @click="enqueueKugou(song, false)"
-              >
-                <Plus :size="16" />
-              </button>
-              <button
-                type="button"
-                class="music-list-action"
-                :disabled="kgBusyKey === `${song.id}:p`"
+              />
+              <QueueActionButton
+                kind="play"
+                :state="actionFeedback.stateOf(`kg:${song.id}:p`)"
                 :title="bi('立即播放', 'Play now')"
+                :done-title="bi('已开始播放', 'Playing now')"
                 @click="enqueueKugou(song, true)"
-              >
-                <Play :size="16" />
-              </button>
+              />
             </div>
           </div>
         </div>
@@ -396,7 +433,7 @@ watch(
             :key="pl.id"
             type="button"
             class="group overflow-hidden rounded-xl border border-gray-200 bg-white text-left shadow-sm transition hover:border-blue-300"
-            :disabled="kgBusyKey === `pl:${pl.id}`"
+            :disabled="actionFeedback.isPending(`kg:pl:${pl.id}`)"
             @click="playKugouPlaylist(pl)"
           >
             <div class="aspect-square w-full overflow-hidden bg-gray-100">
@@ -439,10 +476,12 @@ watch(
           <button
             type="button"
             class="btn-secondary text-sm"
-            :disabled="jfBusyKey === 'fm:'"
+            :disabled="actionFeedback.isPending('jf:fm:')"
             @click="playJellyfinCollection('fm', '', bi('Instant Mix 电台', 'Instant Mix'))"
           >
-            <Sparkles :size="16" />
+            <Loader2 v-if="actionFeedback.isPending('jf:fm:')" :size="16" class="animate-spin" />
+            <Check v-else-if="actionFeedback.isDone('jf:fm:')" :size="16" class="text-emerald-600" :stroke-width="2.5" />
+            <Sparkles v-else :size="16" />
             {{ bi('Instant Mix 电台', 'Instant Mix') }}
           </button>
           <button type="button" class="btn-secondary text-sm" :disabled="jfLoading" @click="loadJellyfinLibrary">
@@ -508,8 +547,20 @@ watch(
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <span class="hidden font-mono text-xs text-gray-400 sm:inline">{{ formatMs(song.duration_ms) }}</span>
-                <button type="button" class="music-list-action" @click="enqueueJellyfinSong(song, false)"><Plus :size="16" /></button>
-                <button type="button" class="music-list-action" @click="enqueueJellyfinSong(song, true)"><Play :size="16" /></button>
+                <QueueActionButton
+                  kind="queue"
+                  :state="actionFeedback.stateOf(`jf:${song.id}:q`)"
+                  :title="bi('加入队列', 'Add to queue')"
+                  :done-title="bi('已加入队列', 'Added to queue')"
+                  @click="enqueueJellyfinSong(song, false)"
+                />
+                <QueueActionButton
+                  kind="play"
+                  :state="actionFeedback.stateOf(`jf:${song.id}:p`)"
+                  :title="bi('立即播放', 'Play now')"
+                  :done-title="bi('已开始播放', 'Playing now')"
+                  @click="enqueueJellyfinSong(song, true)"
+                />
               </div>
             </div>
           </div>
@@ -555,8 +606,20 @@ watch(
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <span class="hidden font-mono text-xs text-gray-400 sm:inline">{{ formatMs(song.duration_ms) }}</span>
-                <button type="button" class="music-list-action" @click="enqueueJellyfinSong(song, false)"><Plus :size="16" /></button>
-                <button type="button" class="music-list-action" @click="enqueueJellyfinSong(song, true)"><Play :size="16" /></button>
+                <QueueActionButton
+                  kind="queue"
+                  :state="actionFeedback.stateOf(`jf:${song.id}:q`)"
+                  :title="bi('加入队列', 'Add to queue')"
+                  :done-title="bi('已加入队列', 'Added to queue')"
+                  @click="enqueueJellyfinSong(song, false)"
+                />
+                <QueueActionButton
+                  kind="play"
+                  :state="actionFeedback.stateOf(`jf:${song.id}:p`)"
+                  :title="bi('立即播放', 'Play now')"
+                  :done-title="bi('已开始播放', 'Playing now')"
+                  @click="enqueueJellyfinSong(song, true)"
+                />
               </div>
             </div>
           </div>

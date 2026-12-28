@@ -8,7 +8,6 @@ import {
   BarChart3,
   Clock, 
   Play, 
-  Plus, 
   RefreshCw, 
   AlertCircle,
   Music,
@@ -16,9 +15,10 @@ import {
   ExternalLink,
 } from 'lucide-vue-next'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
-import FloatingToast from '../components/FloatingToast.vue'
 import HistoryStatsPanel, { type HistoryStatsTopTrack } from '../components/HistoryStatsPanel.vue'
+import QueueActionButton from '../components/QueueActionButton.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import {
   buildTrackFavoritePayload,
   getFavoriteSongKey,
@@ -32,12 +32,11 @@ import { useI18n } from '../i18n'
 const { bi, isEn, locale } = useI18n()
 const activeTab = ref<'timeline' | 'insights'>('timeline')
 const statsPanelRef = ref<InstanceType<typeof HistoryStatsPanel> | null>(null)
-const replayingTrackId = ref('')
+const actionFeedback = useActionFeedback()
 const error = ref('')
 const history = ref<any[]>([])
 const loading = ref(false)
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
-const { message: actionToast, showMessage: showActionToast, clearMessage: clearActionToast } = useTransientMessage()
 const favoriteSongKeys = ref<Set<string>>(new Set())
 
 function refreshFavoriteSongIds() {
@@ -65,100 +64,143 @@ function replayQuery(track: any, playNow: boolean): string {
 }
 
 async function playTrack(track: any) {
-  try {
-    await apiPost(`/history/${track.id}/replay?${replayQuery(track, true)}`, {})
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
-  }
+  const key = `hist:${track.id}:play`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost(`/history/${track.id}/replay?${replayQuery(track, true)}`, {})
+    },
+    {
+      onSuccess: () => {
+        emitActionFeedback({
+          action: 'play',
+          title: track.title,
+          count: 1,
+          message: bi(`正在重播「${track.title}」`, `Replaying "${track.title}"`),
+        })
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
+      },
+    },
+  )
 }
 
 async function addToQueue(track: any) {
-  try {
-    await apiPost(`/history/${track.id}/replay?${replayQuery(track, false)}`, {})
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  }
+  const key = `hist:${track.id}:queue`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost(`/history/${track.id}/replay?${replayQuery(track, false)}`, {})
+    },
+    {
+      onSuccess: () => {
+        emitActionFeedback({
+          action: 'queue',
+          title: track.title,
+          count: 1,
+          message: bi(`已加入播放队列「${track.title}」`, `Added "${track.title}" to queue`),
+        })
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
+}
+
+function getTopTrackState(trackId: string, playNow: boolean) {
+  return actionFeedback.stateOf(`top:${trackId}:${playNow ? 'play' : 'queue'}`)
 }
 
 async function replayTopTrack(track: HistoryStatsTopTrack, playNow: boolean) {
   const tid = String(track?.track_id || '').trim()
   if (!tid) return
-  replayingTrackId.value = tid
-  try {
-    const matchedHistory = history.value.find((row) => String(row?.track_id || '').trim() === tid)
-    if (matchedHistory?.id) {
-      await apiPost(`/history/${matchedHistory.id}/replay?${replayQuery(matchedHistory, playNow)}`, {})
-    } else {
-      const parsed = parseTrackRef(tid)
-      const source = String(track.source || parsed.source || '').trim().toLowerCase()
-      if (source === 'netease' && parsed.song_id) {
-        await apiPost('/queue/netease', {
-          song_id: parsed.song_id,
-          title: track.title,
-          artist: track.artist,
-          cover_url: track.cover_url || '',
-          play_now: playNow,
-          ...neteaseQualityPayload(),
-        })
-      } else if (source === 'qqmusic' && parsed.song_mid) {
-        await apiPost('/queue/qqmusic', {
-          song_mid: parsed.song_mid,
-          title: track.title,
-          artist: track.artist,
-          play_now: playNow,
-          ...qqmusicQualityPayload(),
-        })
-      } else if (source === 'bilibili' && parsed.video_id) {
-        await apiPost('/queue/bilibili', {
-          video_id: parsed.video_id,
-          title: track.title,
-          artist: track.artist,
-          cover_url: track.cover_url || '',
-          play_now: playNow,
-        })
-      } else if (source === 'kugou' && parsed.song_id) {
-        await apiPost('/queue/kugou', {
-          song_id: parsed.song_id,
-          title: track.title,
-          artist: track.artist,
-          cover_url: track.cover_url || '',
-          play_now: playNow,
-        })
-      } else if (source === 'jellyfin' && parsed.item_id) {
-        await apiPost('/queue/jellyfin', {
-          item_id: parsed.item_id,
-          title: track.title,
-          artist: track.artist,
-          cover_url: track.cover_url || '',
-          play_now: playNow,
-        })
-      } else if (source === 'local') {
-        const pathSuffix = tid.slice('local:'.length).trim()
-        if (!pathSuffix) {
-          throw new Error(bi('该本地曲目缺少路径信息，请从最近播放列表重播', 'Missing local file path'))
-        }
-        await apiPost('/queue/local', { path: pathSuffix, play_now: playNow })
+  const key = `top:${tid}:${playNow ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const matchedHistory = history.value.find((row) => String(row?.track_id || '').trim() === tid)
+      if (matchedHistory?.id) {
+        await apiPost(`/history/${matchedHistory.id}/replay?${replayQuery(matchedHistory, playNow)}`, {})
       } else {
-        throw new Error(bi('该曲目不在最近播放记录中，暂不支持直接重播', 'Track is no longer in recent history and cannot be replayed directly'))
+        const parsed = parseTrackRef(tid)
+        const source = String(track.source || parsed.source || '').trim().toLowerCase()
+        if (source === 'netease' && parsed.song_id) {
+          await apiPost('/queue/netease', {
+            song_id: parsed.song_id,
+            title: track.title,
+            artist: track.artist,
+            cover_url: track.cover_url || '',
+            play_now: playNow,
+            ...neteaseQualityPayload(),
+          })
+        } else if (source === 'qqmusic' && parsed.song_mid) {
+          await apiPost('/queue/qqmusic', {
+            song_mid: parsed.song_mid,
+            title: track.title,
+            artist: track.artist,
+            play_now: playNow,
+            ...qqmusicQualityPayload(),
+          })
+        } else if (source === 'bilibili' && parsed.video_id) {
+          await apiPost('/queue/bilibili', {
+            video_id: parsed.video_id,
+            title: track.title,
+            artist: track.artist,
+            cover_url: track.cover_url || '',
+            play_now: playNow,
+          })
+        } else if (source === 'kugou' && parsed.song_id) {
+          await apiPost('/queue/kugou', {
+            song_id: parsed.song_id,
+            title: track.title,
+            artist: track.artist,
+            cover_url: track.cover_url || '',
+            play_now: playNow,
+          })
+        } else if (source === 'jellyfin' && parsed.item_id) {
+          await apiPost('/queue/jellyfin', {
+            item_id: parsed.item_id,
+            title: track.title,
+            artist: track.artist,
+            cover_url: track.cover_url || '',
+            play_now: playNow,
+          })
+        } else if (source === 'local') {
+          const pathSuffix = tid.slice('local:'.length).trim()
+          if (!pathSuffix) {
+            throw new Error(bi('该本地曲目缺少路径信息，请从最近播放列表重播', 'Missing local file path'))
+          }
+          await apiPost('/queue/local', { path: pathSuffix, play_now: playNow })
+        } else {
+          throw new Error(bi('该曲目不在最近播放记录中，暂不支持直接重播', 'Track is no longer in recent history and cannot be replayed directly'))
+        }
       }
-    }
-    showActionToast(
-      playNow
-        ? bi(`正在重播：${track.title}`, `Replaying: ${track.title}`)
-        : bi(`已加入队列：${track.title}`, `Added to queue: ${track.title}`),
-    )
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(
-      playNow
-        ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`)
-        : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`),
-    )
-  } finally {
-    replayingTrackId.value = ''
-  }
+    },
+    {
+      onSuccess: () => {
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title: track.title,
+          count: 1,
+          message: playNow
+            ? bi(`正在重播「${track.title}」`, `Replaying "${track.title}"`)
+            : bi(`已加入播放队列「${track.title}」`, `Added "${track.title}" to queue`),
+        })
+      },
+      onError: (e: any) => {
+        const msg = String(e?.message ?? e)
+        showActionError(
+          playNow
+            ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`)
+            : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`),
+        )
+      },
+    },
+  )
 }
 
 function refreshCurrentTab() {
@@ -234,8 +276,14 @@ function isLocalFav(track: any): boolean {
 }
 
 function toggleLocalFav(track: any) {
-  toggleFavoriteSong(toFavoritePayload(track))
+  const added = toggleFavoriteSong(toFavoritePayload(track))
   refreshFavoriteSongIds()
+  emitActionFeedback({
+    action: added ? 'bookmark' : 'unbookmark',
+    message: added
+      ? bi(`已加入本地收藏「${track.title}」`, `Bookmarked "${track.title}"`)
+      : bi(`已取消本地收藏「${track.title}」`, `Removed "${track.title}" from bookmarks`),
+  })
 }
 
 onMounted(() => {
@@ -317,7 +365,7 @@ onMounted(() => {
       <HistoryStatsPanel
         v-if="activeTab === 'insights'"
         ref="statsPanelRef"
-        :replaying-track-id="replayingTrackId"
+        :get-action-state="getTopTrackState"
         @replay="replayTopTrack"
       />
 
@@ -424,22 +472,20 @@ onMounted(() => {
                 >
                   <ExternalLink :size="16" />
                 </a>
-                <button
-                  type="button"
-                  @click="addToQueue(track)"
-                  class="music-list-action"
+                <QueueActionButton
+                  kind="queue"
+                  :state="actionFeedback.stateOf(`hist:${track.id}:queue`)"
                   :title="bi('添加到队列', 'Add to queue')"
-                >
-                  <Plus :size="16" />
-                </button>
-                <button
-                  type="button"
-                  @click="playTrack(track)"
-                  class="music-list-action"
+                  :done-title="bi('已加入队列', 'Added to queue')"
+                  @click="addToQueue(track)"
+                />
+                <QueueActionButton
+                  kind="play"
+                  :state="actionFeedback.stateOf(`hist:${track.id}:play`)"
                   :title="bi('立即播放', 'Play now')"
-                >
-                  <Play :size="16" />
-                </button>
+                  :done-title="bi('已开始播放', 'Playing')"
+                  @click="playTrack(track)"
+                />
                 <button
                   type="button"
                   @click="toggleLocalFav(track)"
@@ -458,6 +504,5 @@ onMounted(() => {
       </div>
     </div>
   </div>
-  <FloatingToast :message="actionToast" type="success" @close="clearActionToast" />
   <FloatingErrorToast :message="actionError" />
 </template>

@@ -9,9 +9,11 @@ import SplashOverlay from './components/SplashOverlay.vue'
 import CommandPaletteModal from './components/CommandPaletteModal.vue'
 import ShortcutsHelpModal from './components/ShortcutsHelpModal.vue'
 import MiniQueueDrawer from './components/MiniQueueDrawer.vue'
+import FloatingToast from './components/FloatingToast.vue'
 import LyricsView from './views/LyricsView.vue'
 import { useRealtimeEvents } from './composables/useRealtimeEvents'
 import { useGlobalShortcuts } from './composables/useGlobalShortcuts'
+import { onActionFeedback, type ActionFeedbackEventDetail } from './composables/useActionFeedback'
 import { currentServerId, type ServerEntry } from './servers'
 import { appConfig } from './appConfig'
 import { authState } from './auth'
@@ -44,14 +46,45 @@ const commandPaletteOpen = ref(false)
 const shortcutsOpen = ref(false)
 const queueDrawerOpen = ref(false)
 const lastConsolePath = ref('/search')
+const globalToastMessage = ref('')
+const globalToastType = ref<'success' | 'info' | 'error'>('success')
+let globalToastTimer: number | null = null
+let unsubscribeActionFeedback: (() => void) | null = null
+
+function clearGlobalToast() {
+  if (globalToastTimer !== null) {
+    window.clearTimeout(globalToastTimer)
+    globalToastTimer = null
+  }
+  globalToastMessage.value = ''
+}
+
+function showGlobalToast(detail: ActionFeedbackEventDetail) {
+  const msg = String(detail.message || '').trim()
+  if (!msg) return
+  globalToastMessage.value = msg
+  globalToastType.value = detail.toastType || (detail.action === 'unbookmark' ? 'info' : 'success')
+  if (globalToastTimer !== null) window.clearTimeout(globalToastTimer)
+  globalToastTimer = window.setTimeout(() => {
+    globalToastMessage.value = ''
+    globalToastTimer = null
+  }, 2600)
+}
 
 const desktopQuery = window.matchMedia('(min-width: 768px)')
 const isDesktop = ref(desktopQuery.matches)
 function syncDesktop(event: MediaQueryListEvent) {
   isDesktop.value = event.matches
 }
-onMounted(() => desktopQuery.addEventListener('change', syncDesktop))
-onBeforeUnmount(() => desktopQuery.removeEventListener('change', syncDesktop))
+onMounted(() => {
+  desktopQuery.addEventListener('change', syncDesktop)
+  unsubscribeActionFeedback = onActionFeedback(showGlobalToast)
+})
+onBeforeUnmount(() => {
+  desktopQuery.removeEventListener('change', syncDesktop)
+  unsubscribeActionFeedback?.()
+  clearGlobalToast()
+})
 
 const appName = computed(() => appConfig.name)
 const { t, bi, isEn } = useI18n()
@@ -522,6 +555,11 @@ function toggleSidebar() {
       <MiniQueueDrawer
         :open="queueDrawerOpen"
         @close="queueDrawerOpen = false"
+      />
+      <FloatingToast
+        :message="globalToastMessage"
+        :type="globalToastType"
+        @close="clearGlobalToast"
       />
     </template>
   </div>

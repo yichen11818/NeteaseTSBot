@@ -276,14 +276,13 @@
 
             <!-- Actions -->
             <div class="flex items-center justify-end gap-1" @click.stop>
-              <button
-                type="button"
-                @click.stop="playTrack(track)"
-                class="music-list-action"
+              <QueueActionButton
+                kind="play"
+                :state="actionFeedback.stateOf(`play:${track.id}`)"
                 :title="bi('立即播放', 'Play now')"
-              >
-                <Play :size="16" />
-              </button>
+                :done-title="bi('正在播放', 'Playing now')"
+                @click="playTrack(track)"
+              />
 
               <button
                 type="button"
@@ -349,8 +348,10 @@ import LoadingSpinner from './LoadingSpinner.vue'
 import EmptyState from './EmptyState.vue'
 import FloatingErrorToast from './FloatingErrorToast.vue'
 import FloatingToast from './FloatingToast.vue'
+import QueueActionButton from './QueueActionButton.vue'
 import SavedQueuesModal from './SavedQueuesModal.vue'
 import { buildTrackFavoritePayload, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useI18n } from '../i18n'
 
@@ -378,6 +379,7 @@ interface Track {
 const tracks = ref<Track[]>([])
 const loading = ref(false)
 const error = ref('')
+const actionFeedback = useActionFeedback()
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 const { message: actionStatus, showMessage: showActionStatus } = useTransientMessage()
 const toastMessage = ref('')
@@ -571,13 +573,24 @@ async function refreshTracksSilently() {
 
 // Play specific track
 async function playTrack(track: Track) {
-  try {
-    await apiPost(`/queue/${track.id}/play`, {})
-    currentPlayingId.value = track.id
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(bi(`播放失败: ${msg}`, `Failed to play: ${msg}`))
-  }
+  await actionFeedback.run(
+    `play:${track.id}`,
+    async () => {
+      await apiPost(`/queue/${track.id}/play`, {})
+      currentPlayingId.value = track.id
+      emitActionFeedback({
+        action: 'play',
+        title: track.title,
+        message: bi(`正在播放「${track.title}」`, `Now playing "${track.title}"`),
+      })
+    },
+    {
+      onError(e: any) {
+        const msg = String(e?.message ?? e)
+        showActionError(bi(`播放失败: ${msg}`, `Failed to play: ${msg}`))
+      },
+    },
+  )
 }
 
 // Remove track from queue
@@ -645,6 +658,14 @@ async function clearAllTracks() {
 async function toggleLike(track: Track) {
   const liked = toggleFavoriteSong(buildTrackFavoritePayload(track))
   track.isLiked = liked
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title: track.title,
+    message: liked
+      ? bi(`已收藏「${track.title}」`, `Bookmarked "${track.title}"`)
+      : bi(`已取消收藏「${track.title}」`, `Removed "${track.title}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 // Handle drag end - reorder tracks

@@ -5,9 +5,6 @@ import {
   Flame,
   Sparkles,
   Radio,
-  Play,
-  Plus,
-  ListPlus,
   RefreshCw,
   Loader2,
   Music,
@@ -18,6 +15,8 @@ import { artworkUrl } from '../utils/artwork'
 import { buildNeteaseQueuePayload, enqueueNeteaseTracks, summarizeBulkEnqueueFailures } from '../utils/queue'
 import { DEMO_MODE } from '../demoMode'
 import { useI18n } from '../i18n'
+import QueueActionButton from './QueueActionButton.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 
 const emit = defineEmits<{
   status: [msg: string]
@@ -58,6 +57,7 @@ const fmRequiresLogin = ref(false)
 const fmError = ref('')
 
 const bulkBusy = ref(false)
+const actionFeedback = useActionFeedback()
 
 const currentSongs = computed(() => (activeTab.value === 'daily' ? dailySongs.value : fmSongs.value))
 
@@ -143,43 +143,66 @@ function openToplist(item: ToplistItem) {
 }
 
 async function enqueueOne(song: any, playNow: boolean) {
-  try {
-    const res = await apiPost<{ ok: boolean; id: number }>('/queue/netease', {
-      ...buildNeteaseQueuePayload(song, playNow),
-    })
-    const title = songTitle(song)
-    emit(
-      'status',
-      playNow
+  const key = `song:${song?.id}:${playNow ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const res = await apiPost<{ ok: boolean; id: number }>('/queue/netease', {
+        ...buildNeteaseQueuePayload(song, playNow),
+      })
+      const title = songTitle(song)
+      const msg = playNow
         ? bi(`正在播放「${title}」 #${res.id}`, `Now playing "${title}" #${res.id}`)
-        : bi(`已加入队列「${title}」 #${res.id}`, `Queued "${title}" #${res.id}`),
-    )
-  } catch (e: any) {
-    emit('error', String(e?.message ?? e))
-  }
+        : bi(`已加入队列「${title}」 #${res.id}`, `Queued "${title}" #${res.id}`)
+      emitActionFeedback({
+        action: playNow ? 'play' : 'queue',
+        title,
+        count: 1,
+        message: msg,
+      })
+      emit('status', msg)
+    },
+    {
+      onError(e: any) {
+        emit('error', String(e?.message ?? e))
+      },
+    },
+  )
 }
 
 async function enqueueAll(playFirst: boolean) {
   const list = currentSongs.value
   if (!list.length || bulkBusy.value) return
+  const key = `bulk:${activeTab.value}:${playFirst ? 'play' : 'queue'}`
   bulkBusy.value = true
   try {
-    const summary = await enqueueNeteaseTracks(list, { playFirst })
-    if (summary.addedCount > 0) {
-      const label = activeTab.value === 'daily' ? bi('每日推荐', 'Daily Picks') : bi('私人 FM', 'Personal FM')
-      emit(
-        'status',
-        bi(
-          `已从${label}加入 ${summary.addedCount} 首歌曲${playFirst ? '并开始播放' : ''}`,
-          `Added ${summary.addedCount} tracks from ${label}${playFirst ? ' and started playback' : ''}`,
-        ),
-      )
-    }
-    if (summary.failed.length > 0) {
-      emit('error', summarizeBulkEnqueueFailures(summary.failed))
-    }
-  } catch (e: any) {
-    emit('error', String(e?.message ?? e))
+    await actionFeedback.run(
+      key,
+      async () => {
+        const summary = await enqueueNeteaseTracks(list, { playFirst })
+        if (summary.addedCount > 0) {
+          const label = activeTab.value === 'daily' ? bi('每日推荐', 'Daily Picks') : bi('私人 FM', 'Personal FM')
+          const msg = bi(
+            `已从${label}加入 ${summary.addedCount} 首歌曲${playFirst ? '并开始播放' : ''}`,
+            `Added ${summary.addedCount} tracks from ${label}${playFirst ? ' and started playback' : ''}`,
+          )
+          emitActionFeedback({
+            action: playFirst ? 'play' : 'queue',
+            count: summary.addedCount,
+            message: msg,
+          })
+          emit('status', msg)
+        }
+        if (summary.failed.length > 0) {
+          emit('error', summarizeBulkEnqueueFailures(summary.failed))
+        }
+      },
+      {
+        onError(e: any) {
+          emit('error', String(e?.message ?? e))
+        },
+      },
+    )
   } finally {
     bulkBusy.value = false
   }
@@ -359,24 +382,35 @@ onMounted(() => {
               <RefreshCw :size="13" :class="fmLoading ? 'animate-spin' : ''" />
               {{ bi('换一批', 'Refresh FM') }}
             </button>
-            <button
-              type="button"
+            <QueueActionButton
+              kind="play"
+              filled
+              unstyled
+              :size="13"
+              :state="actionFeedback.stateOf(`bulk:${activeTab}:play`)"
               :disabled="bulkBusy"
-              @click="enqueueAll(true)"
+              :title="bi('播放全部', 'Play All')"
+              :done-title="bi('已开始播放', 'Started')"
               class="btn-primary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"
+              @click="enqueueAll(true)"
             >
-              <Play :size="13" fill="currentColor" />
               {{ bi('播放全部', 'Play All') }}
-            </button>
-            <button
-              type="button"
+              <template #done-label>{{ bi('已开始播放', 'Started') }}</template>
+            </QueueActionButton>
+            <QueueActionButton
+              kind="queue-all"
+              unstyled
+              :size="13"
+              :state="actionFeedback.stateOf(`bulk:${activeTab}:queue`)"
               :disabled="bulkBusy"
-              @click="enqueueAll(false)"
+              :title="bi('全部加入队列', 'Queue All')"
+              :done-title="bi('已全部加入队列', 'Queued All')"
               class="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"
+              @click="enqueueAll(false)"
             >
-              <ListPlus :size="13" />
               {{ bi('全部加入队列', 'Queue All') }}
-            </button>
+              <template #done-label>{{ bi('已全部加入', 'Queued All') }}</template>
+            </QueueActionButton>
           </div>
         </div>
 
@@ -423,22 +457,23 @@ onMounted(() => {
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                @click="enqueueOne(song, true)"
+              <QueueActionButton
+                kind="play"
+                filled
+                :size="15"
+                :state="actionFeedback.stateOf(`song:${song.id}:play`)"
                 :title="bi('立即播放', 'Play Now')"
-                class="p-2 rounded-lg text-blue-600 hover:bg-blue-50 transition-colors"
-              >
-                <Play :size="15" fill="currentColor" />
-              </button>
-              <button
-                type="button"
-                @click="enqueueOne(song, false)"
+                :done-title="bi('已开始播放', 'Playing now')"
+                @click="enqueueOne(song, true)"
+              />
+              <QueueActionButton
+                kind="queue"
+                :size="15"
+                :state="actionFeedback.stateOf(`song:${song.id}:queue`)"
                 :title="bi('加入队列', 'Add to Queue')"
-                class="p-2 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
-              >
-                <Plus :size="15" />
-              </button>
+                :done-title="bi('已加入队列', 'Added to queue')"
+                @click="enqueueOne(song, false)"
+              />
             </div>
           </div>
         </div>

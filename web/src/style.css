@@ -1436,7 +1436,10 @@ body[data-theme][data-tone="dark"] .bg-blue-50\/70 {
 
 html[data-theme-mode="dark"] .hover\:bg-blue-50\/30:hover,
 body.theme-dark .hover\:bg-blue-50\/30:hover,
-body[data-theme][data-tone="dark"] .hover\:bg-blue-50\/30:hover {
+body[data-theme][data-tone="dark"] .hover\:bg-blue-50\/30:hover,
+html[data-theme-mode="dark"] .hover\:bg-blue-50\/40:hover,
+body.theme-dark .hover\:bg-blue-50\/40:hover,
+body[data-theme][data-tone="dark"] .hover\:bg-blue-50\/40:hover {
   background-color: color-mix(in srgb, var(--t-accentSoft, #18253b) 65%, transparent) !important;
 }
 
@@ -1596,12 +1599,126 @@ body[data-theme][data-tone="dark"] .theme-store-card:hover {
   height: 30px;
   border-radius: 0.5rem;
   color: var(--t-muted, #6b7280);
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease, box-shadow 180ms ease;
 }
 
-.music-list-action:hover {
+.music-list-action:hover:not(:disabled) {
   background-color: var(--t-accentSoft, #eff6ff);
   color: var(--t-accent, #2563eb);
+}
+
+.music-list-action:active:not(:disabled),
+.ts-action-btn:active:not(:disabled) {
+  transform: scale(0.88);
+}
+
+.music-list-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.music-list-action--pending {
+  background-color: var(--t-accentSoft, #eff6ff) !important;
+  color: var(--t-accent, #2563eb) !important;
+  cursor: wait !important;
+  opacity: 0.92 !important;
+}
+
+.music-list-action--done,
+.music-list-action--done:hover:not(:disabled) {
+  background-color: #10b981 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgb(16 185 129 / 0.35);
+  animation: ts-action-pop 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme-mode="dark"] .music-list-action--done,
+html[data-theme-mode="dark"] .music-list-action--done:hover:not(:disabled),
+body.theme-dark .music-list-action--done,
+body.theme-dark .music-list-action--done:hover:not(:disabled),
+body[data-theme][data-tone="dark"] .music-list-action--done,
+body[data-theme][data-tone="dark"] .music-list-action--done:hover:not(:disabled) {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgb(52 211 153 / 0.55), 0 2px 10px rgb(16 185 129 / 0.38);
+}
+
+.ts-action-btn--done:not(.music-list-action),
+.ts-action-btn--done:not(.music-list-action):hover:not(:disabled) {
+  background-color: #10b981 !important;
+  border-color: #10b981 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgb(16 185 129 / 0.32);
+  animation: ts-action-pop 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme-mode="dark"] .ts-action-btn--done:not(.music-list-action),
+html[data-theme-mode="dark"] .ts-action-btn--done:not(.music-list-action):hover:not(:disabled),
+body.theme-dark .ts-action-btn--done:not(.music-list-action),
+body.theme-dark .ts-action-btn--done:not(.music-list-action):hover:not(:disabled),
+body[data-theme][data-tone="dark"] .ts-action-btn--done:not(.music-list-action),
+body[data-theme][data-tone="dark"] .ts-action-btn--done:not(.music-list-action):hover:not(:disabled) {
+  background-color: #059669 !important;
+  border-color: #10b981 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgb(52 211 153 / 0.45), 0 2px 10px rgb(16 185 129 / 0.34);
+}
+
+.music-list-action--error,
+.ts-action-btn--error {
+  background-color: rgb(239 68 68 / 0.14) !important;
+  color: #dc2626 !important;
+  animation: ts-action-shake 340ms ease-in-out;
+}
+
+body[data-theme][data-tone="dark"] .music-list-action--error,
+body[data-theme][data-tone="dark"] .ts-action-btn--error {
+  color: #f87171 !important;
+}
+
+.action-icon-pop-enter-active,
+.action-icon-pop-leave-active {
+  transition: opacity 130ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.action-icon-pop-enter-from {
+  opacity: 0;
+  transform: scale(0.55);
+}
+
+.action-icon-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.7);
+}
+
+@keyframes ts-action-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes ts-action-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  55% { transform: translateX(3px); }
+  80% { transform: translateX(-1.5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .music-list-action--done,
+  .ts-action-btn--done:not(.music-list-action),
+  .music-list-action--error,
+  .ts-action-btn--error {
+    animation: none !important;
+  }
+  .action-icon-pop-enter-active,
+  .action-icon-pop-leave-active {
+    transition-duration: 60ms !important;
+  }
+  .action-icon-pop-enter-from,
+  .action-icon-pop-leave-to {
+    transform: none !important;
+  }
 }
 
 .music-list-action--danger:hover {

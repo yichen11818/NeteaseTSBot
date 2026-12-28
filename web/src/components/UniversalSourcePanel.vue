@@ -6,8 +6,11 @@ import { artworkUrl } from '../utils/artwork'
 import { getEnabledUniversalModes, resolveUniversalMode, type UniversalMode } from '../utils/sourceFeatures'
 import EmptyState from './EmptyState.vue'
 import LoadingSpinner from './LoadingSpinner.vue'
+import QueueActionButton from './QueueActionButton.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import {
   ArrowLeft,
+  Check,
   Clock,
   ExternalLink,
   FileAudio,
@@ -19,8 +22,6 @@ import {
   ListPlus,
   Loader2,
   Music,
-  Play,
-  Plus,
   Radio,
   RefreshCw,
   Search,
@@ -51,6 +52,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, bi } = useI18n()
+const actionFeedback = useActionFeedback()
 
 const enabledModes = computed<UniversalMode[]>(() =>
   getEnabledUniversalModes({
@@ -86,14 +88,11 @@ const ytItems = ref<any[]>([])
 const ytPlaylistTitle = ref('')
 const ytSkipped = ref(0)
 const ytTruncated = ref(false)
-const ytBusyId = ref('')
-const ytBulkBusy = ref(false)
 
 // --- direct URL state ---
 const directUrl = ref('')
 const directTitle = ref('')
 const directArtist = ref('')
-const directBusy = ref(false)
 
 // --- local library state ---
 const localLoading = ref(false)
@@ -104,7 +103,6 @@ const localQuery = ref('')
 const localDirs = ref<Array<{ name: string; path: string }>>([])
 const localItems = ref<any[]>([])
 const localTotal = ref(0)
-const localBusyKey = ref('')
 
 function isHttpUrl(raw: string): boolean {
   const s = raw.trim()
@@ -156,65 +154,84 @@ async function runYtSearch() {
 }
 
 async function enqueueYtItem(item: any, playNow: boolean) {
-  ytBusyId.value = `${item.track_id}:${playNow ? 'p' : 'q'}`
-  try {
-    await apiPost('/queue/ytdlp', {
-      url: item.webpage_url || item.source_url,
-      title: item.title || '',
-      artist: item.artist || '',
-      album: item.album || item.extractor || 'yt-dlp',
-      duration_ms: item.duration_ms ?? null,
-      cover_url: item.cover_url || '',
-      allow_playlist: false,
-      play_now: playNow,
-    })
-    emit('status', playNow ? t('universal.ytPlayingOne', { title: item.title }) : t('universal.ytQueuedOne', { title: item.title }))
-  } catch (err: any) {
-    emit('error', err?.message || t('common.error'))
-  } finally {
-    ytBusyId.value = ''
-  }
+  const key = `yt:${item.track_id}:${playNow ? 'p' : 'q'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      await apiPost('/queue/ytdlp', {
+        url: item.webpage_url || item.source_url,
+        title: item.title || '',
+        artist: item.artist || '',
+        album: item.album || item.extractor || 'yt-dlp',
+        duration_ms: item.duration_ms ?? null,
+        cover_url: item.cover_url || '',
+        allow_playlist: false,
+        play_now: playNow,
+      })
+      const msg = playNow
+        ? t('universal.ytPlayingOne', { title: item.title })
+        : t('universal.ytQueuedOne', { title: item.title })
+      emitActionFeedback({ action: playNow ? 'play' : 'queue', title: item.title, count: 1, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', err?.message || t('common.error'))
+      },
+    },
+  )
 }
 
 async function enqueueAllYt(playNow: boolean) {
   const q = ytQuery.value.trim()
   if (!isHttpUrl(q) || !ytItems.value.length) return
-  ytBulkBusy.value = true
-  try {
-    const res = await apiPost<any>('/queue/ytdlp', {
-      url: q,
-      allow_playlist: true,
-      play_now: playNow,
-    })
-    emit('status', t('universal.ytQueuedMany', { count: res?.count ?? ytItems.value.length }))
-  } catch (err: any) {
-    emit('error', err?.message || t('common.error'))
-  } finally {
-    ytBulkBusy.value = false
-  }
+  await actionFeedback.run(
+    `yt:bulk:${playNow ? 'p' : 'q'}`,
+    async () => {
+      const res = await apiPost<any>('/queue/ytdlp', {
+        url: q,
+        allow_playlist: true,
+        play_now: playNow,
+      })
+      const count = Number(res?.count ?? ytItems.value.length)
+      const msg = t('universal.ytQueuedMany', { count })
+      emitActionFeedback({ action: playNow ? 'play' : 'queue', count, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', err?.message || t('common.error'))
+      },
+    },
+  )
 }
 
 async function submitDirectUrl(playNow: boolean) {
   const url = directUrl.value.trim()
   if (!url) return
-  directBusy.value = true
-  try {
-    const res = await apiPost<any>('/queue/url', {
-      url,
-      title: directTitle.value.trim(),
-      artist: directArtist.value.trim(),
-      play_now: playNow,
-    })
-    const label = res?.title || directTitle.value.trim() || url
-    emit('status', playNow ? t('universal.urlPlaying', { title: label }) : t('universal.urlQueued', { title: label }))
-    directUrl.value = ''
-    directTitle.value = ''
-    directArtist.value = ''
-  } catch (err: any) {
-    emit('error', err?.message || t('common.error'))
-  } finally {
-    directBusy.value = false
-  }
+  await actionFeedback.run(
+    `url:${playNow ? 'p' : 'q'}`,
+    async () => {
+      const res = await apiPost<any>('/queue/url', {
+        url,
+        title: directTitle.value.trim(),
+        artist: directArtist.value.trim(),
+        play_now: playNow,
+      })
+      const label = res?.title || directTitle.value.trim() || url
+      const msg = playNow ? t('universal.urlPlaying', { title: label }) : t('universal.urlQueued', { title: label })
+      emitActionFeedback({ action: playNow ? 'play' : 'queue', title: label, count: 1, message: msg })
+      emit('status', msg)
+      directUrl.value = ''
+      directTitle.value = ''
+      directArtist.value = ''
+    },
+    {
+      onError(err: any) {
+        emit('error', err?.message || t('common.error'))
+      },
+    },
+  )
 }
 
 async function loadLocal(subdir = localSubdir.value) {
@@ -239,19 +256,26 @@ async function loadLocal(subdir = localSubdir.value) {
 }
 
 async function enqueueLocal(path: string, opts: { playNow?: boolean; recursive?: boolean } = {}) {
-  localBusyKey.value = `${path}:${opts.playNow ? 'p' : 'q'}:${opts.recursive ? 'r' : ''}`
-  try {
-    const res = await apiPost<any>('/queue/local', {
-      path,
-      recursive: Boolean(opts.recursive),
-      play_now: Boolean(opts.playNow),
-    })
-    emit('status', t('universal.localQueuedMany', { count: res?.count ?? 1 }))
-  } catch (err: any) {
-    emit('error', err?.message || t('common.error'))
-  } finally {
-    localBusyKey.value = ''
-  }
+  const key = `local:${path}:${opts.playNow ? 'p' : 'q'}:${opts.recursive ? 'r' : ''}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const res = await apiPost<any>('/queue/local', {
+        path,
+        recursive: Boolean(opts.recursive),
+        play_now: Boolean(opts.playNow),
+      })
+      const count = Number(res?.count ?? 1)
+      const msg = t('universal.localQueuedMany', { count })
+      emitActionFeedback({ action: opts.playNow ? 'play' : 'queue', count, message: msg })
+      emit('status', msg)
+    },
+    {
+      onError(err: any) {
+        emit('error', err?.message || t('common.error'))
+      },
+    },
+  )
 }
 
 watch(
@@ -334,14 +358,18 @@ onMounted(() => {
         </div>
       </div>
       <div class="flex items-center gap-2">
-        <button
-          @click="enqueueAllYt(false)"
-          :disabled="ytBulkBusy"
+        <QueueActionButton
+          kind="queue-all"
+          unstyled
+          :size="14"
+          :state="actionFeedback.stateOf('yt:bulk:q')"
+          :title="t('universal.ytAddAll', { count: ytItems.length })"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+          @click="enqueueAllYt(false)"
         >
-          <ListPlus :size="14" />
           <span>{{ t('universal.ytAddAll', { count: ytItems.length }) }}</span>
-        </button>
+          <template #done-label><span>{{ bi('已全部加入', 'Queued All') }}</span></template>
+        </QueueActionButton>
       </div>
     </div>
 
@@ -382,26 +410,32 @@ onMounted(() => {
           </div>
         </div>
         <div class="flex items-center gap-1.5 flex-shrink-0">
-          <button
-            @click="enqueueYtItem(item, true)"
-            :disabled="ytBusyId === `${item.track_id}:p`"
-            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+          <QueueActionButton
+            kind="play"
+            unstyled
+            :size="13"
+            :state="actionFeedback.stateOf(`yt:${item.track_id}:p`)"
             :title="t('universal.ytPlayNow')"
+            :done-title="bi('已开始播放', 'Playing now')"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+            @click="enqueueYtItem(item, true)"
           >
-            <Loader2 v-if="ytBusyId === `${item.track_id}:p`" :size="13" class="animate-spin" />
-            <Play v-else :size="13" />
             <span class="hidden sm:inline">{{ t('universal.ytPlayNow') }}</span>
-          </button>
-          <button
-            @click="enqueueYtItem(item, false)"
-            :disabled="ytBusyId === `${item.track_id}:q`"
-            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium disabled:opacity-50"
+            <template #done-label><span class="hidden sm:inline">{{ bi('已播放', 'Playing') }}</span></template>
+          </QueueActionButton>
+          <QueueActionButton
+            kind="queue"
+            unstyled
+            :size="13"
+            :state="actionFeedback.stateOf(`yt:${item.track_id}:q`)"
             :title="t('universal.ytAddQueue')"
+            :done-title="bi('已加入队列', 'Added to queue')"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium disabled:opacity-50"
+            @click="enqueueYtItem(item, false)"
           >
-            <Loader2 v-if="ytBusyId === `${item.track_id}:q`" :size="13" class="animate-spin" />
-            <Plus v-else :size="13" />
             <span class="hidden sm:inline">{{ t('universal.ytAddQueue') }}</span>
-          </button>
+            <template #done-label><span class="hidden sm:inline">{{ bi('已加入', 'Added') }}</span></template>
+          </QueueActionButton>
         </div>
       </div>
     </div>
@@ -464,23 +498,30 @@ onMounted(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 pt-2">
-          <button
-            @click="submitDirectUrl(true)"
-            :disabled="directBusy || !directUrl.trim()"
+          <QueueActionButton
+            kind="play"
+            unstyled
+            :size="15"
+            :state="actionFeedback.stateOf('url:p')"
+            :disabled="!directUrl.trim() && actionFeedback.stateOf('url:p') === 'idle'"
             class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50 shadow-sm"
+            @click="submitDirectUrl(true)"
           >
-            <Loader2 v-if="directBusy" :size="15" class="animate-spin" />
-            <Play v-else :size="15" />
             <span>{{ t('universal.ytPlayNow') }}</span>
-          </button>
-          <button
-            @click="submitDirectUrl(false)"
-            :disabled="directBusy || !directUrl.trim()"
+            <template #done-label><span>{{ bi('已开始播放', 'Playing') }}</span></template>
+          </QueueActionButton>
+          <QueueActionButton
+            kind="queue"
+            unstyled
+            :size="15"
+            :state="actionFeedback.stateOf('url:q')"
+            :disabled="!directUrl.trim() && actionFeedback.stateOf('url:q') === 'idle'"
             class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-medium disabled:opacity-50"
+            @click="submitDirectUrl(false)"
           >
-            <Plus :size="15" />
             <span>{{ t('universal.ytAddQueue') }}</span>
-          </button>
+            <template #done-label><span>{{ bi('已加入队列', 'Added') }}</span></template>
+          </QueueActionButton>
         </div>
       </div>
     </div>
@@ -510,20 +551,26 @@ onMounted(() => {
         <button
           v-if="localExists && localItems.length"
           @click="enqueueLocal(localSubdir, { recursive: false })"
-          :disabled="!!localBusyKey"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+          :disabled="actionFeedback.isPending(`local:${localSubdir}:q:`)"
+          class="ts-action-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+          :class="actionFeedback.isDone(`local:${localSubdir}:q:`) ? 'ts-action-btn--done' : ''"
         >
-          <FolderPlus :size="14" />
-          <span>{{ t('universal.localQueueFolder') }}</span>
+          <Loader2 v-if="actionFeedback.isPending(`local:${localSubdir}:q:`)" :size="14" class="animate-spin" />
+          <Check v-else-if="actionFeedback.isDone(`local:${localSubdir}:q:`)" :size="14" :stroke-width="2.5" />
+          <FolderPlus v-else :size="14" />
+          <span>{{ actionFeedback.isDone(`local:${localSubdir}:q:`) ? bi('已加入', 'Added') : t('universal.localQueueFolder') }}</span>
         </button>
         <button
           v-if="localExists && localDirs.length"
           @click="enqueueLocal(localSubdir, { recursive: true })"
-          :disabled="!!localBusyKey"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium disabled:opacity-50"
+          :disabled="actionFeedback.isPending(`local:${localSubdir}:q:r`)"
+          class="ts-action-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium disabled:opacity-50"
+          :class="actionFeedback.isDone(`local:${localSubdir}:q:r`) ? 'ts-action-btn--done' : ''"
         >
-          <ListPlus :size="14" />
-          <span>{{ t('universal.localQueueFolderRec') }}</span>
+          <Loader2 v-if="actionFeedback.isPending(`local:${localSubdir}:q:r`)" :size="14" class="animate-spin" />
+          <Check v-else-if="actionFeedback.isDone(`local:${localSubdir}:q:r`)" :size="14" :stroke-width="2.5" />
+          <ListPlus v-else :size="14" />
+          <span>{{ actionFeedback.isDone(`local:${localSubdir}:q:r`) ? bi('已加入', 'Added') : t('universal.localQueueFolderRec') }}</span>
         </button>
       </div>
     </div>
@@ -567,10 +614,14 @@ onMounted(() => {
         </div>
         <button
           @click.stop="enqueueLocal(dir.path, { recursive: true })"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-medium"
+          :disabled="actionFeedback.isPending(`local:${dir.path}:q:r`)"
+          class="ts-action-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-medium disabled:opacity-50"
+          :class="actionFeedback.isDone(`local:${dir.path}:q:r`) ? 'ts-action-btn--done' : ''"
         >
-          <FolderPlus :size="13" />
-          <span>{{ t('universal.ytAddQueue') }}</span>
+          <Loader2 v-if="actionFeedback.isPending(`local:${dir.path}:q:r`)" :size="13" class="animate-spin" />
+          <Check v-else-if="actionFeedback.isDone(`local:${dir.path}:q:r`)" :size="13" :stroke-width="2.5" />
+          <FolderPlus v-else :size="13" />
+          <span>{{ actionFeedback.isDone(`local:${dir.path}:q:r`) ? bi('已加入', 'Added') : t('universal.ytAddQueue') }}</span>
         </button>
       </div>
 
@@ -596,22 +647,32 @@ onMounted(() => {
           </div>
         </div>
         <div class="flex items-center gap-1.5 flex-shrink-0">
-          <button
-            @click="enqueueLocal(item.path, { playNow: true })"
-            :disabled="localBusyKey === `${item.path}:p:`"
+          <QueueActionButton
+            kind="play"
+            unstyled
+            :size="13"
+            :state="actionFeedback.stateOf(`local:${item.path}:p:`)"
+            :title="t('universal.ytPlayNow')"
+            :done-title="bi('已开始播放', 'Playing now')"
             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
+            @click="enqueueLocal(item.path, { playNow: true })"
           >
-            <Play :size="13" />
             <span class="hidden sm:inline">{{ t('universal.ytPlayNow') }}</span>
-          </button>
-          <button
-            @click="enqueueLocal(item.path, { playNow: false })"
-            :disabled="localBusyKey === `${item.path}:q:`"
+            <template #done-label><span class="hidden sm:inline">{{ bi('已播放', 'Playing') }}</span></template>
+          </QueueActionButton>
+          <QueueActionButton
+            kind="queue"
+            unstyled
+            :size="13"
+            :state="actionFeedback.stateOf(`local:${item.path}:q:`)"
+            :title="t('universal.ytAddQueue')"
+            :done-title="bi('已加入队列', 'Added to queue')"
             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium disabled:opacity-50"
+            @click="enqueueLocal(item.path, { playNow: false })"
           >
-            <Plus :size="13" />
             <span class="hidden sm:inline">{{ t('universal.ytAddQueue') }}</span>
-          </button>
+            <template #done-label><span class="hidden sm:inline">{{ bi('已加入', 'Added') }}</span></template>
+          </QueueActionButton>
         </div>
       </div>
     </div>

@@ -8,8 +8,6 @@ import { artworkUrl, playlistCoverUrl } from '../utils/artwork'
 import {
   ArrowLeft,
   Play,
-  Plus,
-  ListPlus,
   Music,
   Heart,
   Search,
@@ -17,6 +15,8 @@ import {
 } from 'lucide-vue-next'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
+import QueueActionButton from '../components/QueueActionButton.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import {
   buildTrackFavoritePayload,
   getFavoriteSongKey,
@@ -58,6 +58,12 @@ const playlist = ref<any>(null)
 const tracks = ref<any[]>([])
 const searchQuery = ref('')
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
+const actionFeedback = useActionFeedback()
+
+function trackActionKey(track: any, playNow: boolean): string {
+  const id = String(track?.id || track?.song_mid || track?.songmid || track?.track_id || track?.name || '').trim()
+  return `${id}:${playNow ? 'play' : 'queue'}`
+}
 
 const isFavPlaylist = ref(false)
 const favSongKeys = ref<Set<string>>(new Set())
@@ -153,8 +159,17 @@ function isFavSong(track: any): boolean {
 }
 
 function toggleSong(track: any) {
-  toggleFavoriteSong(buildTrackFavInput(track))
+  const liked = toggleFavoriteSong(buildTrackFavInput(track))
   refreshFavSongs()
+  const title = String(track?.name || track?.title || '').trim()
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title,
+    message: liked
+      ? bi(`已收藏「${title}」`, `Bookmarked "${title}"`)
+      : bi(`已取消收藏「${title}」`, `Removed "${title}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 function buildPlaylistBookmarkPayload() {
@@ -189,8 +204,17 @@ function refreshFavPlaylist() {
 function togglePlaylist() {
   const payload = buildPlaylistBookmarkPayload()
   if (!payload) return
-  toggleFavoritePlaylist(payload)
+  const liked = toggleFavoritePlaylist(payload)
   refreshFavPlaylist()
+  const name = String(payload.name || '').trim()
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title: name,
+    message: liked
+      ? bi(`已本地收藏「${name}」`, `Bookmarked "${name}"`)
+      : bi(`已取消收藏「${name}」`, `Removed "${name}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 async function loadPlaylistDetail() {
@@ -296,94 +320,115 @@ async function enqueueAll(playFirst: boolean) {
 
   if (!confirmed) return
 
+  const actionKey = playFirst ? 'bulk:play' : 'bulk:queue'
   bulkBusy.value = true
   try {
-    if (playlistSource.value === 'qqmusic') {
-      const res = await apiPost<any>(
-        '/queue/qqmusic/playlist',
-        {
-          playlist_id: String(playlist.value?.id || playlistId.value),
-          play_first: playFirst,
-        },
-        qqUserHeaders(),
-      )
-      const failPart = res?.failed
-        ? bi(`，${res.failed} 首跳过`, `, ${res.failed} skipped`)
-        : ''
-      const errPart = res?.playback_error ? `（${res.playback_error}）` : ''
-      status.value = bi(
-        `已加入 ${res?.added ?? tracks.value.length} 首 QQ 音乐曲目${failPart}${errPart}`,
-        `Added ${res?.added ?? tracks.value.length} QQ Music track(s)${failPart}${errPart}`,
-      )
-      setTimeout(() => { status.value = '' }, 5000)
-      return
-    }
-
-    if (playlistSource.value === 'bilibili') {
-      if (playlist.value?.kind === 'pages') {
-        const videoId = String(tracks.value[0]?.video_id || playlist.value?.id || '').trim()
-        const res = await apiPost<any>('/queue/bilibili', {
-          video_id: videoId,
-          include_all_pages: true,
-          title: playlist.value?.name || videoId,
-          artist: playlist.value?.creator?.nickname || '',
-          album: '',
-          play_now: playFirst,
-          cover_url: playlist.value?.coverImgUrl || '',
+    await actionFeedback.run(actionKey, async () => {
+      if (playlistSource.value === 'qqmusic') {
+        const res = await apiPost<any>(
+          '/queue/qqmusic/playlist',
+          {
+            playlist_id: String(playlist.value?.id || playlistId.value),
+            play_first: playFirst,
+          },
+          qqUserHeaders(),
+        )
+        const added = Number(res?.added ?? tracks.value.length)
+        const failPart = res?.failed
+          ? bi(`，${res.failed} 首跳过`, `, ${res.failed} skipped`)
+          : ''
+        const errPart = res?.playback_error ? `（${res.playback_error}）` : ''
+        emitActionFeedback({
+          action: playFirst ? 'play' : 'queue',
+          count: added,
+          message: bi(
+            `已加入 ${added} 首 QQ 音乐曲目${failPart}${errPart}`,
+            `Added ${added} QQ Music track(s)${failPart}${errPart}`,
+          ),
         })
-        status.value = bi(`已加入 ${res?.count ?? tracks.value.length} 个分P`, `Queued ${res?.count ?? tracks.value.length} parts`)
-      } else {
-        const body: Record<string, any> = {
-          limit: 200,
-          play_now: playFirst,
-        }
-        if (playlist.value?.url) {
-          body.url = playlist.value.url
+        return
+      }
+
+      if (playlistSource.value === 'bilibili') {
+        if (playlist.value?.kind === 'pages') {
+          const videoId = String(tracks.value[0]?.video_id || playlist.value?.id || '').trim()
+          const res = await apiPost<any>('/queue/bilibili', {
+            video_id: videoId,
+            include_all_pages: true,
+            title: playlist.value?.name || videoId,
+            artist: playlist.value?.creator?.nickname || '',
+            album: '',
+            play_now: playFirst,
+            cover_url: playlist.value?.coverImgUrl || '',
+          })
+          const count = Number(res?.count ?? tracks.value.length)
+          emitActionFeedback({
+            action: playFirst ? 'play' : 'queue',
+            count,
+            message: bi(`已加入 ${count} 个分P`, `Queued ${count} parts`),
+          })
         } else {
-          body.kind = playlist.value?.kind || playlistKind.value
-          if (/^\d+$/.test(String(playlist.value?.id || ''))) {
-            body.collection_id = Number(playlist.value.id)
+          const body: Record<string, any> = {
+            limit: 200,
+            play_now: playFirst,
           }
-          if (playlist.value?.mid && /^\d+$/.test(String(playlist.value.mid))) {
-            body.mid = Number(playlist.value.mid)
+          if (playlist.value?.url) {
+            body.url = playlist.value.url
+          } else {
+            body.kind = playlist.value?.kind || playlistKind.value
+            if (/^\d+$/.test(String(playlist.value?.id || ''))) {
+              body.collection_id = Number(playlist.value.id)
+            }
+            if (playlist.value?.mid && /^\d+$/.test(String(playlist.value.mid))) {
+              body.mid = Number(playlist.value.mid)
+            }
           }
+          const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
+          const count = Number(res?.count ?? tracks.value.length)
+          const skipPart = res?.skipped ? bi(`，${res.skipped} 条超时长跳过`, `, ${res.skipped} skipped over duration limit`) : ''
+          emitActionFeedback({
+            action: playFirst ? 'play' : 'queue',
+            count,
+            message: bi(
+              `已加入 ${count} 个 B 站视频${skipPart}`,
+              `Queued ${count} Bilibili video(s)${skipPart}`,
+            ),
+          })
         }
-        const res = await apiPost<any>('/queue/bilibili/collection', body, bilibiliUserHeaders())
-        const skipPart = res?.skipped ? bi(`，${res.skipped} 条超时长跳过`, `, ${res.skipped} skipped over duration limit`) : ''
-        status.value = bi(
-          `已加入 ${res?.count ?? tracks.value.length} 个 B 站视频${skipPart}`,
-          `Queued ${res?.count ?? tracks.value.length} Bilibili video(s)${skipPart}`,
+        return
+      }
+
+      const result = await enqueueNeteaseTracks(tracks.value, {
+        playFirst,
+        onProgress(current, total, title) {
+          status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
+        },
+      })
+
+      status.value = ''
+      if (result.failed.length > 0) {
+        error.value = bi(
+          `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
+          `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
         )
       }
-      setTimeout(() => { status.value = '' }, 5000)
-      return
-    }
 
-    const result = await enqueueNeteaseTracks(tracks.value, {
-      playFirst,
-      onProgress(current, total, title) {
-        status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
-      },
+      emitActionFeedback({
+        action: playFirst ? 'play' : 'queue',
+        count: result.addedCount,
+        message: result.failed.length > 0
+          ? bi(
+              `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
+              `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
+            )
+          : bi(
+              `已添加 ${result.addedCount} 首歌曲到播放队列`,
+              `Added ${result.addedCount} track(s) to queue`,
+            ),
+      })
     })
-
-    if (result.failed.length > 0) {
-      error.value = bi(
-        `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
-        `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
-      )
-    }
-
-    status.value = result.failed.length > 0
-      ? bi(
-          `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
-          `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
-        )
-      : bi(
-          `已添加 ${result.addedCount} 首歌曲到播放队列`,
-          `Added ${result.addedCount} track(s) to queue`,
-        )
-    setTimeout(() => { status.value = '' }, 5000)
   } catch (e: any) {
+    status.value = ''
     const msg = String(e?.message ?? e)
     showActionError(bi(`批量入队失败: ${msg}`, `Bulk enqueue failed: ${msg}`))
   } finally {
@@ -392,51 +437,60 @@ async function enqueueAll(playFirst: boolean) {
 }
 
 async function enqueue(track: any, playNow: boolean = false) {
-  try {
-    if (playlistSource.value === 'qqmusic') {
-      const songMid = String(track?.song_mid || track?.songmid || track?.mid || '').trim()
-      if (!songMid) throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
-      await apiPost('/queue/qqmusic', {
-        song_mid: songMid,
-        title: String(track?.name || track?.title || songMid),
-        artist: getTrackArtist(track),
-        album_mid: String(track?.album_mid || track?.albummid || ''),
-        play_now: playNow,
-        ...qqmusicQualityPayload(),
-        duration_ms: getTrackDuration(track) || undefined,
-      })
-    } else if (playlistSource.value === 'bilibili') {
-      const rawTrackId = String(track?.track_id || '').trim()
-      const videoRef = rawTrackId.toLowerCase().startsWith('bilibili:')
-        ? rawTrackId.slice('bilibili:'.length)
-        : String(track?.video_id || '').trim()
-      if (!videoRef) throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
-      await apiPost('/queue/bilibili', {
-        video_id: videoRef,
-        include_all_pages: false,
-        title: String(track?.name || track?.title || videoRef),
-        artist: getTrackArtist(track),
-        album: getTrackAlbum(track),
-        play_now: playNow,
-        cover_url: String(track?.artwork_url || ''),
-        duration_ms: getTrackDuration(track) || undefined,
-      })
-    } else {
-      await apiPost('/queue/netease', buildNeteaseQueuePayload(track, playNow))
-    }
+  const key = trackActionKey(track, playNow)
+  const title = String(track?.name || track?.title || '').trim()
+  await actionFeedback.run(
+    key,
+    async () => {
+      if (playlistSource.value === 'qqmusic') {
+        const songMid = String(track?.song_mid || track?.songmid || track?.mid || '').trim()
+        if (!songMid) throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+        await apiPost('/queue/qqmusic', {
+          song_mid: songMid,
+          title: title || songMid,
+          artist: getTrackArtist(track),
+          album_mid: String(track?.album_mid || track?.albummid || ''),
+          play_now: playNow,
+          ...qqmusicQualityPayload(),
+          duration_ms: getTrackDuration(track) || undefined,
+        })
+      } else if (playlistSource.value === 'bilibili') {
+        const rawTrackId = String(track?.track_id || '').trim()
+        const videoRef = rawTrackId.toLowerCase().startsWith('bilibili:')
+          ? rawTrackId.slice('bilibili:'.length)
+          : String(track?.video_id || '').trim()
+        if (!videoRef) throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
+        await apiPost('/queue/bilibili', {
+          video_id: videoRef,
+          include_all_pages: false,
+          title: title || videoRef,
+          artist: getTrackArtist(track),
+          album: getTrackAlbum(track),
+          play_now: playNow,
+          cover_url: String(track?.artwork_url || ''),
+          duration_ms: getTrackDuration(track) || undefined,
+        })
+      } else {
+        await apiPost('/queue/netease', buildNeteaseQueuePayload(track, playNow))
+      }
 
-    if (!status.value) {
-      status.value = bi(
-        `已添加 "${track.name}" 到队列${playNow ? ' (正在播放)' : ''}`,
-        `Added "${track.name}" to queue${playNow ? ' (now playing)' : ''}`,
-      )
-      setTimeout(() => { status.value = '' }, 3000)
-    }
-  } catch (e: any) {
-    console.error('Failed to enqueue:', e)
-    const msg = String(e?.message ?? e)
-    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  }
+      emitActionFeedback({
+        action: playNow ? 'play' : 'queue',
+        title,
+        count: 1,
+        message: playNow
+          ? bi(`正在播放「${title}」`, `Now playing "${title}"`)
+          : bi(`已加入队列「${title}」`, `Added "${title}" to queue`),
+      })
+    },
+    {
+      onError(e: any) {
+        console.error('Failed to enqueue:', e)
+        const msg = String(e?.message ?? e)
+        showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 function formatDuration(dt: number): string {
@@ -599,22 +653,35 @@ onMounted(() => {
             </p>
 
             <div class="flex flex-wrap items-center justify-center md:justify-start gap-3">
-              <button
-                @click="enqueueAll(true)"
+              <QueueActionButton
+                kind="play"
+                filled
+                unstyled
+                :size="18"
+                :state="actionFeedback.stateOf('bulk:play')"
                 :disabled="bulkBusy || !tracks.length"
+                :title="bi('播放全部', 'Play All')"
+                :done-title="bi('已开始播放', 'Playback started')"
                 class="btn-primary px-6 py-2.5 text-sm shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all"
+                @click="enqueueAll(true)"
               >
-                <Play :size="18" fill="currentColor" />
                 {{ bi('播放全部', 'Play All') }}
-              </button>
-              <button
-                @click="enqueueAll(false)"
+                <template #done-label>{{ bi('已开始播放', 'Started') }}</template>
+              </QueueActionButton>
+              <QueueActionButton
+                kind="queue-all"
+                unstyled
+                :size="18"
+                :state="actionFeedback.stateOf('bulk:queue')"
                 :disabled="bulkBusy || !tracks.length"
+                :title="bi('全部加入队列', 'Queue All')"
+                :done-title="bi('已全部加入队列', 'All added to queue')"
                 class="btn-secondary px-4 py-2.5 text-sm shadow-sm"
+                @click="enqueueAll(false)"
               >
-                <ListPlus :size="18" />
                 {{ bi('全部加入队列', 'Queue All') }}
-              </button>
+                <template #done-label>{{ bi('已全部加入', 'Queued All') }}</template>
+              </QueueActionButton>
               <button
                 @click="togglePlaylist"
                 class="btn-secondary px-4 py-2.5 text-sm shadow-sm"
@@ -710,20 +777,20 @@ onMounted(() => {
                     >
                       <ExternalLink :size="15" />
                     </a>
-                    <button
-                      @click="enqueue(track, true)"
-                      class="music-list-action"
+                    <QueueActionButton
+                      kind="play"
+                      :state="actionFeedback.stateOf(trackActionKey(track, true))"
                       :title="bi('立即播放', 'Play now')"
-                    >
-                      <Play :size="16" />
-                    </button>
-                    <button
-                      @click="enqueue(track, false)"
-                      class="music-list-action"
+                      :done-title="bi('已开始播放', 'Playing now')"
+                      @click="enqueue(track, true)"
+                    />
+                    <QueueActionButton
+                      kind="queue"
+                      :state="actionFeedback.stateOf(trackActionKey(track, false))"
                       :title="bi('添加到队列', 'Add to queue')"
-                    >
-                      <Plus :size="16" />
-                    </button>
+                      :done-title="bi('已加入队列', 'Added to queue')"
+                      @click="enqueue(track, false)"
+                    />
                     <button
                       @click="toggleSong(track)"
                       class="music-list-action"

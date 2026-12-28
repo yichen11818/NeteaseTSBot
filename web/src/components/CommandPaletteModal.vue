@@ -31,6 +31,7 @@ import { applyTheme, getCurrentTheme, THEMES, type ThemeId, type ThemeOption } f
 import { artworkUrl } from '../utils/artwork'
 import { buildNeteaseQueuePayload } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 
 const props = defineProps<{
   open: boolean
@@ -96,6 +97,7 @@ const currentThemeId = ref<ThemeId>(getCurrentTheme())
 const isPlaying = ref(false)
 const isShuffled = ref(false)
 const busyItemId = ref('')
+const trackFeedback = useActionFeedback()
 const feedbackMsg = ref('')
 const errorMsg = ref('')
 
@@ -298,44 +300,60 @@ async function runInstantTrackSearch(rawKeyword: string) {
 
 async function enqueueTrack(track: PaletteTrack, playNow: boolean) {
   const opKey = `${track.key}:${playNow ? 'play' : 'add'}`
-  if (busyItemId.value) return
-  busyItemId.value = opKey
+  if (trackFeedback.isPending(opKey)) return
   errorMsg.value = ''
-  try {
-    if (track.source === 'netease') {
-      await apiPost('/queue/netease', buildNeteaseQueuePayload(track.raw, playNow))
-    } else if (track.source === 'qqmusic') {
-      await apiPost('/queue/qqmusic', {
-        song_mid: String(track.raw?.mid || track.raw?.songmid || ''),
-        title: track.title,
-        artist: track.artist,
-        play_now: playNow,
-        ...qqmusicQualityPayload(),
-        album_mid: String(track.raw?.album?.mid || track.raw?.albummid || ''),
-        duration_ms: track.durationMs,
-      })
-    } else {
-      await apiPost('/queue/kugou', {
-        song_id: track.raw?.id,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration_ms: track.durationMs,
-        cover_url: track.cover,
-        play_now: playNow,
-      })
-    }
+  await trackFeedback.run(
+    opKey,
+    async () => {
+      if (track.source === 'netease') {
+        await apiPost('/queue/netease', buildNeteaseQueuePayload(track.raw, playNow))
+      } else if (track.source === 'qqmusic') {
+        await apiPost('/queue/qqmusic', {
+          song_mid: String(track.raw?.mid || track.raw?.songmid || ''),
+          title: track.title,
+          artist: track.artist,
+          play_now: playNow,
+          ...qqmusicQualityPayload(),
+          album_mid: String(track.raw?.album?.mid || track.raw?.albummid || ''),
+          duration_ms: track.durationMs,
+        })
+      } else {
+        await apiPost('/queue/kugou', {
+          song_id: track.raw?.id,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration_ms: track.durationMs,
+          cover_url: track.cover,
+          play_now: playNow,
+        })
+      }
 
-    if (playNow) {
-      emit('close')
-    } else {
-      showFeedback(bi(`已加入队列：${track.title}`, `Added to queue: ${track.title}`))
-    }
-  } catch (err: any) {
-    showError(String(err?.message ?? err))
-  } finally {
-    busyItemId.value = ''
-  }
+      if (playNow) {
+        emitActionFeedback({
+          action: 'play',
+          title: track.title,
+          count: 1,
+          message: bi(`正在播放「${track.title}」`, `Now playing "${track.title}"`),
+        })
+        emit('close')
+      } else {
+        const msg = bi(`已加入队列：${track.title}`, `Added to queue: ${track.title}`)
+        showFeedback(msg)
+        emitActionFeedback({
+          action: 'queue',
+          title: track.title,
+          count: 1,
+          message: msg,
+        })
+      }
+    },
+    {
+      onError(err: any) {
+        showError(String(err?.message ?? err))
+      },
+    },
+  )
 }
 
 async function runVoiceAction(id: string, fn: () => Promise<void>, closeAfter = true) {
@@ -883,27 +901,32 @@ onUnmounted(() => {
                       <div class="flex shrink-0 items-center gap-1" @click.stop>
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+                          class="ts-action-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
                           style="background: var(--t-accent, #2563eb); color: var(--t-accent-ink, #ffffff);"
-                          :disabled="Boolean(busyItemId)"
+                          :disabled="trackFeedback.isPending(`${item.track.key}:play`)"
                           :title="bi('立即播放', 'Play Now')"
                           @click="enqueueTrack(item.track, true)"
                         >
-                          <Loader2 v-if="busyItemId === `${item.track.key}:play`" :size="12" class="animate-spin" />
+                          <Loader2 v-if="trackFeedback.stateOf(`${item.track.key}:play`) === 'pending'" :size="12" class="animate-spin" />
+                          <Check v-else-if="trackFeedback.stateOf(`${item.track.key}:play`) === 'done'" :size="12" :stroke-width="2.5" />
                           <Play v-else :size="12" fill="currentColor" />
                           <span class="hidden sm:inline">{{ bi('播放', 'Play') }}</span>
                         </button>
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors hover:opacity-90 disabled:opacity-50"
-                          style="border-color: var(--t-border, #e5e7eb); background: var(--t-panel, #ffffff); color: var(--t-text, #111827);"
-                          :disabled="Boolean(busyItemId)"
-                          :title="bi('加入队列', 'Add to Queue')"
+                          class="ts-action-btn inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors hover:opacity-90 disabled:opacity-50"
+                          :class="trackFeedback.stateOf(`${item.track.key}:add`) === 'done' ? 'ts-action-btn--done' : ''"
+                          :style="trackFeedback.stateOf(`${item.track.key}:add`) === 'done'
+                            ? undefined
+                            : 'border-color: var(--t-border, #e5e7eb); background: var(--t-panel, #ffffff); color: var(--t-text, #111827);'"
+                          :disabled="trackFeedback.isPending(`${item.track.key}:add`)"
+                          :title="trackFeedback.stateOf(`${item.track.key}:add`) === 'done' ? bi('已加入队列', 'Added to queue') : bi('加入队列', 'Add to Queue')"
                           @click="enqueueTrack(item.track, false)"
                         >
-                          <Loader2 v-if="busyItemId === `${item.track.key}:add`" :size="12" class="animate-spin" />
+                          <Loader2 v-if="trackFeedback.stateOf(`${item.track.key}:add`) === 'pending'" :size="12" class="animate-spin" />
+                          <Check v-else-if="trackFeedback.stateOf(`${item.track.key}:add`) === 'done'" :size="13" :stroke-width="2.5" />
                           <ListPlus v-else :size="13" />
-                          <span class="hidden sm:inline">{{ bi('队列', 'Queue') }}</span>
+                          <span class="hidden sm:inline">{{ trackFeedback.stateOf(`${item.track.key}:add`) === 'done' ? bi('已加入', 'Added') : bi('队列', 'Queue') }}</span>
                         </button>
                       </div>
                     </template>

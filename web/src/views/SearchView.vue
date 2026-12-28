@@ -22,14 +22,17 @@ import {
   Library,
   Layers,
   AlertTriangle,
+  Check,
   X
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
+import QueueActionButton from '../components/QueueActionButton.vue'
 import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
 import ExtendedSourcesPanel from '../components/ExtendedSourcesPanel.vue'
 import NeteaseDiscoveryPanel from '../components/NeteaseDiscoveryPanel.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import { detectSharePlatform, isSharePlatformEnabled, type ShareSourceFlags } from '../utils/shareDetect'
 import {
   canUseAggregatedSearch,
@@ -125,7 +128,7 @@ const hasUniversalSource = computed(() => hasAnyUniversalSource(sourceFeatures.v
 const aggregatedResults = ref<AggregatedTrack[]>([])
 const aggregatedSummaries = ref<AggregatedSourceSummary[]>([])
 const aggregatedFilter = ref<'all' | AggregatedSourceId>('all')
-const aggregatedBusyKey = ref('')
+const actionFeedback = useActionFeedback()
 let searchRequestSeq = 0
 
 const filteredAggregatedResults = computed(() => {
@@ -237,12 +240,8 @@ async function loadFeatureFlags() {
     syncSelectedPlatform()
   }
 }
-function onUniversalStatus(msg: string) {
-  status.value = msg
+function onUniversalStatus(_msg: string) {
   error.value = ''
-  setTimeout(() => {
-    if (status.value === msg) status.value = ''
-  }, 3500)
 }
 function onUniversalError(msg: string) {
   showActionError(msg)
@@ -269,8 +268,17 @@ function isLocalFav(song: any): boolean {
 }
 
 function toggleLocalFav(song: any) {
-  toggleFavoriteSong(song)
+  const liked = toggleFavoriteSong(song)
   refreshFavoriteSongIds()
+  const title = String(song?.title || song?.name || '').trim()
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title,
+    message: liked
+      ? bi(`已收藏「${title}」`, `Bookmarked "${title}"`)
+      : bi(`已取消收藏「${title}」`, `Removed "${title}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 // 搜索历史管理
@@ -349,16 +357,20 @@ async function search(isLoadMore = false) {
           const label = resolved.title ? `「${resolved.title}」` : ''
           const kindZh = resolved.kind === 'album' ? '专辑' : '歌单'
           const kindEn = resolved.kind === 'album' ? 'album' : 'playlist'
-          status.value = bi(
+          const msg = bi(
             `已识别分享${kindZh}${label}并加入 ${added} 首歌曲`,
             `Resolved shared ${kindEn} ${resolved.title || ''} and queued ${added} track(s)`,
           )
+          status.value = msg
+          emitActionFeedback({ action: 'queue', count: added || 1, title: resolved.title || '', message: msg })
         } else {
           const label = resolved.title || resolved.id || ''
-          status.value = bi(
+          const msg = bi(
             `已识别分享链接并开始点播：${label}`,
             `Resolved share link and queued: ${label}`,
           )
+          status.value = msg
+          emitActionFeedback({ action: 'play', count: 1, title: label, message: msg })
         }
         loading.value = false
         return
@@ -546,26 +558,30 @@ async function enqueueAggregated(track: AggregatedTrack, playNow: boolean) {
       return
     }
   }
-  const busyKey = `${track.uid}:${playNow ? 'p' : 'q'}`
-  aggregatedBusyKey.value = busyKey
+  const key = `agg:${track.uid}:${playNow ? 'play' : 'queue'}`
   error.value = ''
-  status.value = ''
-  try {
-    const { endpoint, payload } = buildAggregatedEnqueueRequest(track, playNow)
-    const res = await apiPost<any>(endpoint, payload)
-    const idLabel = res?.id ? ` #${res.id}` : ''
-    status.value = playNow
-      ? bi(`正在播放「${track.title}」${idLabel}`, `Now playing "${track.title}"${idLabel}`)
-      : bi(`已加入队列「${track.title}」${idLabel}`, `Queued "${track.title}"${idLabel}`)
-    setTimeout(() => {
-      status.value = ''
-    }, 3000)
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  } finally {
-    if (aggregatedBusyKey.value === busyKey) aggregatedBusyKey.value = ''
-  }
+  await actionFeedback.run(
+    key,
+    async () => {
+      const { endpoint, payload } = buildAggregatedEnqueueRequest(track, playNow)
+      const res = await apiPost<any>(endpoint, payload)
+      const idLabel = res?.id ? ` #${res.id}` : ''
+      emitActionFeedback({
+        action: playNow ? 'play' : 'queue',
+        title: track.title,
+        count: 1,
+        message: playNow
+          ? bi(`正在播放「${track.title}」${idLabel}`, `Now playing "${track.title}"${idLabel}`)
+          : bi(`已加入队列「${track.title}」${idLabel}`, `Queued "${track.title}"${idLabel}`),
+      })
+    },
+    {
+      onError(e: any) {
+        const msg = String(e?.message ?? e)
+        showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 async function enqueue(song: any, playNow: boolean, allPages = false) {
@@ -586,59 +602,83 @@ async function enqueue(song: any, playNow: boolean, allPages = false) {
 }
 
 async function runEnqueue(song: any, playNow: boolean, allPages = false, forceBilibili = false) {
+  const key = `song:${getSongKey(song)}:${playNow ? 'play' : 'queue'}`
+  const title = getSongTitle(song)
   error.value = ''
-  status.value = ''
-  try {
-    if (forceBilibili || selectedPlatform.value === 'bilibili') {
-      const videoId = getBilibiliVideoId(song)
-      if (!videoId) {
-        throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
-      }
-      // Multi-page search hits report the summed duration; queue page 1 so the
-      // backend resolves the per-page duration instead. "All pages" must use
-      // the bare id, otherwise the batch endpoint rejects the ?p= suffix.
-      const pageCount = Number(song?.page_count || 0)
-      const queueVideoId = pageCount > 1 && !allPages ? `${videoId}?p=1` : videoId
+  await actionFeedback.run(
+    key,
+    async () => {
+      if (forceBilibili || selectedPlatform.value === 'bilibili') {
+        const videoId = getBilibiliVideoId(song)
+        if (!videoId) {
+          throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
+        }
+        // Multi-page search hits report the summed duration; queue page 1 so the
+        // backend resolves the per-page duration instead. "All pages" must use
+        // the bare id, otherwise the batch endpoint rejects the ?p= suffix.
+        const pageCount = Number(song?.page_count || 0)
+        const queueVideoId = pageCount > 1 && !allPages ? `${videoId}?p=1` : videoId
 
-      const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
-        video_id: queueVideoId,
-        include_all_pages: allPages,
-        title: getSongTitle(song) || videoId,
-        artist: getSongArtist(song),
-        album: getSongAlbum(song),
-        play_now: playNow,
-        cover_url: getSongArtwork(song),
-        duration_ms: getSongDurationMs(song),
-      })
-      status.value = allPages
-        ? bi(`已加入 ${res.count} 个分集`, `Queued ${res.count} parts`)
-        : bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
-    } else if (selectedPlatform.value === 'qqmusic') {
-      const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/qqmusic', {
-        song_mid: String(song.mid || song.songmid),
-        title: getSongTitle(song),
-        artist: getSongArtist(song),
-        play_now: playNow,
-        ...qqmusicQualityPayload(),
-        album_mid: String(song.album?.mid || song.albummid || ""),
-        duration_ms: getSongDurationMs(song),
-      })
-      status.value = bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
-    } else {
-      const res = await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/netease', {
-        ...buildNeteaseQueuePayload(song, playNow),
-      })
-      status.value = bi(`已添加到播放队列 #${res.id}${playNow ? ' (正在播放)' : ''}`, `Added to queue #${res.id}${playNow ? ' (now playing)' : ''}`)
-    }
-    
-    // Clear status after 3 seconds
-    setTimeout(() => {
-      status.value = ''
-    }, 3000)
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
-  }
+        const res = await apiPost<{ ok: boolean; id: number; count?: number }>('/queue/bilibili', {
+          video_id: queueVideoId,
+          include_all_pages: allPages,
+          title: title || videoId,
+          artist: getSongArtist(song),
+          album: getSongAlbum(song),
+          play_now: playNow,
+          cover_url: getSongArtwork(song),
+          duration_ms: getSongDurationMs(song),
+        })
+        const count = allPages ? Number(res.count ?? 1) : 1
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title: title || videoId,
+          count,
+          message: allPages
+            ? bi(`已加入 ${count} 个分集`, `Queued ${count} parts`)
+            : playNow
+              ? bi(`正在播放「${title || videoId}」`, `Now playing "${title || videoId}"`)
+              : bi(`已加入队列「${title || videoId}」`, `Added "${title || videoId}" to queue`),
+        })
+      } else if (selectedPlatform.value === 'qqmusic') {
+        await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/qqmusic', {
+          song_mid: String(song.mid || song.songmid),
+          title,
+          artist: getSongArtist(song),
+          play_now: playNow,
+          ...qqmusicQualityPayload(),
+          album_mid: String(song.album?.mid || song.albummid || ""),
+          duration_ms: getSongDurationMs(song),
+        })
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title,
+          count: 1,
+          message: playNow
+            ? bi(`正在播放「${title}」`, `Now playing "${title}"`)
+            : bi(`已加入队列「${title}」`, `Added "${title}" to queue`),
+        })
+      } else {
+        await apiPost<{ ok: boolean; id: number; source_url: string }>('/queue/netease', {
+          ...buildNeteaseQueuePayload(song, playNow),
+        })
+        emitActionFeedback({
+          action: playNow ? 'play' : 'queue',
+          title,
+          count: 1,
+          message: playNow
+            ? bi(`正在播放「${title}」`, `Now playing "${title}"`)
+            : bi(`已加入队列「${title}」`, `Added "${title}" to queue`),
+        })
+      }
+    },
+    {
+      onError(e: any) {
+        const msg = String(e?.message ?? e)
+        showActionError(playNow ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`) : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+      },
+    },
+  )
 }
 
 const showImportPanel = ref(false)
@@ -697,9 +737,16 @@ function toggleBookmarkResolvedCollection() {
   if (!payload) return
   const added = toggleFavoritePlaylist(payload)
   collectionBookmarkState.value = added
-  collectionStatus.value = added
+  const msg = added
     ? bi(`已将「${payload.name}」加入本地收藏`, `Bookmarked "${payload.name}" locally`)
     : bi(`已从本地收藏移除「${payload.name}」`, `Removed "${payload.name}" from bookmarks`)
+  collectionStatus.value = msg
+  emitActionFeedback({
+    action: added ? 'bookmark' : 'unbookmark',
+    title: payload.name,
+    message: msg,
+    toastType: added ? 'success' : 'info',
+  })
 }
 
 async function resolveBilibiliCollection() {
@@ -744,20 +791,18 @@ async function enqueueBilibiliCollection() {
         play_now: false,
         cover_url: '',
       })
-      status.value = bi(`已加入 ${res.count} 个分P`, `Queued ${res.count} parts`)
-      collectionStatus.value = bi(`已入队 #${res.id} 起共 ${res.count} 条`, `Queued ${res.count} items starting at #${res.id}`)
-      setTimeout(() => {
-        status.value = ''
-      }, 4000)
+      const count = Number(res.count ?? 1)
+      const msg = bi(`已加入 ${count} 个分P`, `Queued ${count} parts`)
+      collectionStatus.value = bi(`已入队 #${res.id} 起共 ${count} 条`, `Queued ${count} items starting at #${res.id}`)
+      emitActionFeedback({ action: 'queue', count, title: preview.title || videoId, message: msg })
       return
     }
     const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 }, bilibiliUserHeaders())
     const suffix = res.truncated ? bi('，已按上限截断', ', truncated to limit') : ''
-    status.value = bi(`已加入 ${res.count} 个视频（${res.title}${suffix}）`, `Queued ${res.count} videos (${res.title}${suffix})`)
-    collectionStatus.value = bi(`已入队 #${res.id} 起共 ${res.count} 条`, `Queued ${res.count} items starting at #${res.id}`)
-    setTimeout(() => {
-      status.value = ''
-    }, 4000)
+    const count = Number(res.count ?? 1)
+    const msg = bi(`已加入 ${count} 个视频（${res.title}${suffix}）`, `Queued ${count} videos (${res.title}${suffix})`)
+    collectionStatus.value = bi(`已入队 #${res.id} 起共 ${count} 条`, `Queued ${count} items starting at #${res.id}`)
+    emitActionFeedback({ action: 'queue', count, title: res.title || '', message: msg })
   } catch (e: any) {
     collectionStatus.value = String(e?.message ?? e)
   } finally {
@@ -819,47 +864,69 @@ async function openPagePicker(song: any, playNow = false) {
 async function queuePickedPage(page: any) {
   if (!pagePicker.value) return
   const picker = pagePicker.value
-  try {
-    await apiPost<any>('/queue/bilibili', {
-      video_id: `${picker.videoId}?p=${page.page}`,
-      include_all_pages: false,
-      title: page.part_name || page.title || picker.title,
-      artist: picker.artist,
-      album: picker.album,
-      play_now: !!picker.playNow,
-      cover_url: picker.cover,
-      duration_ms: page.duration_ms,
-    })
-    status.value = picker.playNow ? bi(`正在播放 P${page.page}`, `Now playing P${page.page}`) : bi(`已加入 P${page.page}`, `Queued P${page.page}`)
-    setTimeout(() => {
-      status.value = ''
-    }, 3000)
-  } catch (e: any) {
-    showActionError(bi(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`, `Failed to queue P${page.page}: ${String(e?.message ?? e)}`))
-  }
+  const key = `page:${picker.videoId}:${page.page}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const title = page.part_name || page.title || picker.title
+      await apiPost<any>('/queue/bilibili', {
+        video_id: `${picker.videoId}?p=${page.page}`,
+        include_all_pages: false,
+        title,
+        artist: picker.artist,
+        album: picker.album,
+        play_now: !!picker.playNow,
+        cover_url: picker.cover,
+        duration_ms: page.duration_ms,
+      })
+      emitActionFeedback({
+        action: picker.playNow ? 'play' : 'queue',
+        title,
+        count: 1,
+        message: picker.playNow
+          ? bi(`正在播放 P${page.page}：${title}`, `Now playing P${page.page}: ${title}`)
+          : bi(`已加入队列 P${page.page}：${title}`, `Queued P${page.page}: ${title}`),
+      })
+    },
+    {
+      onError(e: any) {
+        showActionError(bi(`加入 P${page.page} 失败: ${String(e?.message ?? e)}`, `Failed to queue P${page.page}: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 async function queueAllPickedPages() {
   if (!pagePicker.value) return
   const picker = pagePicker.value
-  try {
-    const res = await apiPost<any>('/queue/bilibili', {
-      video_id: picker.videoId,
-      include_all_pages: true,
-      title: picker.title,
-      artist: picker.artist,
-      album: picker.album,
-      play_now: false,
-      cover_url: picker.cover,
-    })
-    status.value = bi(`已加入 ${res.count} 个分P`, `Queued ${res.count} parts`)
-    pagePicker.value = null
-    setTimeout(() => {
-      status.value = ''
-    }, 3000)
-  } catch (e: any) {
-    showActionError(bi(`批量加入失败: ${String(e?.message ?? e)}`, `Failed to queue all parts: ${String(e?.message ?? e)}`))
-  }
+  const key = `page:${picker.videoId}:all`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const res = await apiPost<any>('/queue/bilibili', {
+        video_id: picker.videoId,
+        include_all_pages: true,
+        title: picker.title,
+        artist: picker.artist,
+        album: picker.album,
+        play_now: false,
+        cover_url: picker.cover,
+      })
+      const count = Number(res.count ?? picker.pages.length)
+      emitActionFeedback({
+        action: 'queue',
+        count,
+        title: picker.title,
+        message: bi(`已加入 ${count} 个分P`, `Queued ${count} parts`),
+      })
+      pagePicker.value = null
+    },
+    {
+      onError(e: any) {
+        showActionError(bi(`批量加入失败: ${String(e?.message ?? e)}`, `Failed to queue all parts: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 async function enqueueWholeBilibiliVideo(song: any) {
@@ -870,18 +937,27 @@ async function enqueueWholeBilibiliVideo(song: any) {
     await openPagePicker(song)
     return
   }
-  try {
-    const res = await apiPost<any>('/queue/bilibili/collection', {
-      url: `https://www.bilibili.com/video/${videoId}`,
-      limit: 100,
-    })
-    status.value = bi(`已加入合集「${res.title}」共 ${res.count} 个视频`, `Queued collection "${res.title}" (${res.count} videos)`)
-    setTimeout(() => {
-      status.value = ''
-    }, 4000)
-  } catch (e: any) {
-    showActionError(bi(`加入整部失败: ${String(e?.message ?? e)}`, `Failed to queue collection: ${String(e?.message ?? e)}`))
-  }
+  await actionFeedback.run(
+    `bili-col:${videoId}`,
+    async () => {
+      const res = await apiPost<any>('/queue/bilibili/collection', {
+        url: `https://www.bilibili.com/video/${videoId}`,
+        limit: 100,
+      })
+      const count = Number(res.count ?? 1)
+      emitActionFeedback({
+        action: 'queue',
+        count,
+        title: res.title || '',
+        message: bi(`已加入合集「${res.title}」共 ${count} 个视频`, `Queued collection "${res.title}" (${count} videos)`),
+      })
+    },
+    {
+      onError(e: any) {
+        showActionError(bi(`加入整部失败: ${String(e?.message ?? e)}`, `Failed to queue collection: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
 }
 
 function formatDuration(duration: number): string {
@@ -1388,9 +1464,6 @@ onMounted(async () => {
 
     <!-- Universal Source Content (yt-dlp / Direct URL / Local Library) -->
     <div v-else-if="hasUniversalSource && (selectedPlatform === 'ytdlp' || selectedPlatform === 'url' || selectedPlatform === 'local')" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
-      <div v-if="status" class="mx-6 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
-        {{ status }}
-      </div>
       <UniversalSourcePanel
         :mode="selectedPlatform"
         :ytdlp-enabled="ytdlpEnabled"
@@ -1404,9 +1477,6 @@ onMounted(async () => {
 
     <!-- Extended Source Content (Kugou / Jellyfin / Drag-and-Drop Upload) -->
     <div v-else-if="selectedPlatform === 'kugou' || selectedPlatform === 'jellyfin' || selectedPlatform === 'upload'" class="flex-1 overflow-y-auto pb-24 scrollbar-thin">
-      <div v-if="status" class="mx-6 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
-        {{ status }}
-      </div>
       <ExtendedSourcesPanel
         :mode="selectedPlatform"
         :upload-max-mb="uploadMediaMaxMb"
@@ -1739,7 +1809,8 @@ onMounted(async () => {
                     :title="bi('立即播放', 'Play Now')"
                     @click="enqueueAggregated(track, true)"
                   >
-                    <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="16" class="text-white animate-spin" />
+                    <Loader2 v-if="actionFeedback.isPending(`agg:${track.uid}:play`)" :size="16" class="text-white animate-spin" />
+                    <Check v-else-if="actionFeedback.isDone(`agg:${track.uid}:play`)" :size="16" class="text-emerald-300" :stroke-width="2.5" />
                     <Play v-else :size="16" class="text-white drop-shadow-md" fill="currentColor" />
                   </button>
                 </div>
@@ -1787,27 +1858,24 @@ onMounted(async () => {
               </div>
 
               <div class="w-auto sm:w-[6.75rem] shrink-0 flex items-center justify-end gap-0.5">
-                <button
-                  type="button"
-                  :disabled="Boolean(aggregatedBusyKey)"
-                  @click="enqueueAggregated(track, true)"
-                  class="p-1.5 text-blue-600/80 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
+                <QueueActionButton
+                  kind="play"
+                  filled
+                  :size="15"
+                  :state="actionFeedback.stateOf(`agg:${track.uid}:play`)"
                   :title="bi('立即播放', 'Play Now')"
-                >
-                  <Loader2 v-if="aggregatedBusyKey === `${track.uid}:p`" :size="15" class="animate-spin" />
-                  <Play v-else :size="15" fill="currentColor" />
-                </button>
+                  :done-title="bi('已开始播放', 'Playing now')"
+                  @click="enqueueAggregated(track, true)"
+                />
 
-                <button
-                  type="button"
-                  :disabled="Boolean(aggregatedBusyKey)"
-                  @click="enqueueAggregated(track, false)"
-                  class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-40"
+                <QueueActionButton
+                  kind="queue"
+                  :size="16"
+                  :state="actionFeedback.stateOf(`agg:${track.uid}:queue`)"
                   :title="bi('添加到队列', 'Add to queue')"
-                >
-                  <Loader2 v-if="aggregatedBusyKey === `${track.uid}:q`" :size="15" class="animate-spin" />
-                  <Plus v-else :size="16" />
-                </button>
+                  :done-title="bi('已加入队列', 'Added to queue')"
+                  @click="enqueueAggregated(track, false)"
+                />
 
                 <a
                   v-if="track.webpageUrl"
@@ -1943,22 +2011,32 @@ onMounted(async () => {
 
               <!-- Actions -->
               <div class="mt-auto flex items-center gap-2">
-                <button
-                  @click="enqueue(song, true)"
+                <QueueActionButton
+                  kind="play"
+                  filled
+                  unstyled
+                  :size="14"
+                  :state="actionFeedback.stateOf(`song:${getSongKey(song)}:play`)"
+                  :title="bi('立即播放', 'Play Now')"
+                  :done-title="bi('已开始播放', 'Playing now')"
                   class="flex-1 bg-gray-900 hover:bg-[#fb7299] text-white py-2.5 rounded-xl text-xs font-bold transition-all duration-300 flex items-center justify-center gap-2 shadow-sm active:scale-95"
+                  @click="enqueue(song, true)"
                 >
-                  <Play :size="14" fill="currentColor" />
                   {{ bi('立即播放', 'Play Now') }}
-                </button>
+                  <template #done-label>{{ bi('正在播放', 'Playing') }}</template>
+                </QueueActionButton>
                 
                 <div class="flex gap-2">
-                  <button
-                    @click="enqueue(song, false)"
-                    class="p-2.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90"
+                  <QueueActionButton
+                    kind="queue"
+                    unstyled
+                    :size="18"
+                    :state="actionFeedback.stateOf(`song:${getSongKey(song)}:queue`)"
                     :title="bi('添加到队列', 'Add to queue')"
-                  >
-                    <Plus :size="18" />
-                  </button>
+                    :done-title="bi('已加入队列', 'Added to queue')"
+                    class="p-2.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-gray-100 transition-all duration-200 active:scale-90 inline-flex items-center justify-center"
+                    @click="enqueue(song, false)"
+                  />
                   
                   <a
                     v-if="getSongWebpageUrl(song)"
@@ -2064,23 +2142,24 @@ onMounted(async () => {
               </div>
 
               <div class="w-auto sm:w-[6.75rem] shrink-0 flex items-center justify-end gap-0.5">
-                <button
-                  type="button"
-                  @click="enqueue(song, true)"
-                  class="p-1.5 text-blue-600/80 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                <QueueActionButton
+                  kind="play"
+                  filled
+                  :size="15"
+                  :state="actionFeedback.stateOf(`song:${getSongKey(song)}:play`)"
                   :title="bi('立即播放', 'Play Now')"
-                >
-                  <Play :size="15" fill="currentColor" />
-                </button>
+                  :done-title="bi('已开始播放', 'Playing now')"
+                  @click="enqueue(song, true)"
+                />
 
-                <button
-                  type="button"
-                  @click="enqueue(song, false)"
-                  class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                <QueueActionButton
+                  kind="queue"
+                  :size="16"
+                  :state="actionFeedback.stateOf(`song:${getSongKey(song)}:queue`)"
                   :title="bi('添加到队列', 'Add to queue')"
-                >
-                  <Plus :size="16" />
-                </button>
+                  :done-title="bi('已加入队列', 'Added to queue')"
+                  @click="enqueue(song, false)"
+                />
 
                 <a
                   v-if="getSongWebpageUrl(song)"
@@ -2197,12 +2276,17 @@ onMounted(async () => {
           <p class="text-sm font-bold text-gray-900 truncate">{{ pagePicker.title }}</p>
           <p class="text-xs text-gray-500">{{ bi(`${pagePicker.pages.length} 个分P`, `${pagePicker.pages.length} parts`) }}</p>
         </div>
-        <button
+        <QueueActionButton
+          kind="queue-all"
+          unstyled
+          :size="13"
+          :state="actionFeedback.stateOf(`page:${pagePicker.videoId}:all`)"
+          :title="bi('全部加入', 'Queue All')"
+          class="ml-auto inline-flex items-center gap-1 px-3 py-1.5 bg-[#fb7299] text-white text-xs font-bold rounded-lg hover:bg-[#e45f87] transition-colors"
           @click="queueAllPickedPages"
-          class="ml-auto px-3 py-1.5 bg-[#fb7299] text-white text-xs font-bold rounded-lg hover:bg-[#e45f87] transition-colors"
         >
           {{ bi('全部加入', 'Queue All') }}
-        </button>
+        </QueueActionButton>
         <button
           @click="pagePicker = null"
           class="p-1.5 text-gray-400 hover:text-gray-600 transition-colors"
@@ -2218,8 +2302,9 @@ onMounted(async () => {
         <button
           v-for="page in pagePicker.pages"
           :key="page.track_id"
+          :disabled="actionFeedback.isPending(`page:${pagePicker.videoId}:${page.page}`)"
           @click="queuePickedPage(page)"
-          class="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-pink-50/60 transition-colors"
+          class="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-pink-50/60 transition-colors disabled:opacity-60"
         >
           <span class="w-8 shrink-0 text-[11px] font-mono text-gray-400">P{{ page.page }}</span>
           <span class="flex-1 text-xs text-gray-700 truncate">
@@ -2228,7 +2313,18 @@ onMounted(async () => {
           <span class="text-[11px] text-gray-400 tabular-nums">
             {{ formatDuration(page.duration_ms || 0) }}
           </span>
-          <Plus :size="14" class="text-gray-300" />
+          <Loader2
+            v-if="actionFeedback.stateOf(`page:${pagePicker.videoId}:${page.page}`) === 'pending'"
+            :size="14"
+            class="animate-spin text-[#fb7299]"
+          />
+          <Check
+            v-else-if="actionFeedback.stateOf(`page:${pagePicker.videoId}:${page.page}`) === 'done'"
+            :size="14"
+            class="text-emerald-600"
+            :stroke-width="2.5"
+          />
+          <Plus v-else :size="14" class="text-gray-300" />
         </button>
       </div>
     </div>

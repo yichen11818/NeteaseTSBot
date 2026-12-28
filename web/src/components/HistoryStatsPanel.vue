@@ -7,7 +7,6 @@ import {
   Disc3,
   Music,
   Play,
-  Plus,
   Sparkles,
   Trophy,
   Users,
@@ -15,6 +14,8 @@ import {
 import { apiGet } from '../api'
 import { artworkUrl } from '../utils/artwork'
 import { useI18n } from '../i18n'
+import QueueActionButton from './QueueActionButton.vue'
+import type { ActionFeedbackState } from '../composables/useActionFeedback'
 
 export interface HistoryStatsTopTrack {
   track_id: string
@@ -59,7 +60,13 @@ export interface HistoryStatsPayload {
 
 const props = defineProps<{
   replayingTrackId?: string
+  getActionState?: (trackId: string, playNow: boolean) => ActionFeedbackState
 }>()
+
+function trackBtnState(trackId: string, playNow: boolean): ActionFeedbackState {
+  if (props.getActionState) return props.getActionState(trackId, playNow)
+  return props.replayingTrackId === trackId ? 'pending' : 'idle'
+}
 
 const emit = defineEmits<{
   replay: [track: HistoryStatsTopTrack, playNow: boolean]
@@ -458,32 +465,30 @@ defineExpose({ reload: load })
 
             <!-- Replay Actions -->
             <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                class="music-list-action disabled:opacity-35 disabled:cursor-not-allowed"
-                :disabled="!isReplayable(track) || props.replayingTrackId === track.track_id"
+              <QueueActionButton
+                kind="queue"
+                :state="trackBtnState(track.track_id, false)"
+                :disabled="!isReplayable(track)"
                 :title="
                   isReplayable(track)
                     ? bi('添加到队列', 'Add to queue')
                     : bi('临时上传文件不支持重播', 'Uploaded temp files cannot be replayed')
                 "
+                :done-title="bi('已加入队列', 'Added to queue')"
                 @click="emit('replay', track, false)"
-              >
-                <Plus :size="16" />
-              </button>
-              <button
-                type="button"
-                class="music-list-action disabled:opacity-35 disabled:cursor-not-allowed"
-                :disabled="!isReplayable(track) || props.replayingTrackId === track.track_id"
+              />
+              <QueueActionButton
+                kind="play"
+                :state="trackBtnState(track.track_id, true)"
+                :disabled="!isReplayable(track)"
                 :title="
                   isReplayable(track)
                     ? bi('一键重播', 'Replay now')
                     : bi('临时上传文件不支持重播', 'Uploaded temp files cannot be replayed')
                 "
+                :done-title="bi('已开始播放', 'Playing')"
                 @click="emit('replay', track, true)"
-              >
-                <Play :size="16" />
-              </button>
+              />
             </div>
           </div>
         </div>

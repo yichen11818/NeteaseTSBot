@@ -9,17 +9,17 @@ import {
   ListMusic, 
   RefreshCw, 
   AlertCircle,
-  Music,
   User,
-  Calendar,
   Play,
-  Plus,
   Heart,
   TrendingUp,
-  Star
+  Star,
+  Check,
+  Loader2,
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
+import { emitActionFeedback, useActionFeedback } from '../composables/useActionFeedback'
 import { useI18n } from '../i18n'
 import { hostStorageKey } from '../hostRuntime'
 
@@ -38,6 +38,14 @@ const scrollEl = ref<HTMLElement | null>(null)
 const STATE_KEY = hostStorageKey('tsbot:state:/playlists')
 
 const favoritePlaylistIds = ref<Set<number>>(new Set())
+const actionFeedback = useActionFeedback()
+const fetchingPlaylistId = ref<string>('')
+
+function playlistActionState(id: number | string) {
+  const key = `pl:${id}`
+  if (fetchingPlaylistId.value === key) return 'pending'
+  return actionFeedback.stateOf(key)
+}
 
 function refreshFavoritePlaylistIds() {
   favoritePlaylistIds.value = new Set(
@@ -55,8 +63,17 @@ function isLocalFavPlaylist(id: number | string): boolean {
 }
 
 function toggleLocalFavPlaylist(pl: any) {
-  toggleFavoritePlaylist(pl)
+  const liked = toggleFavoritePlaylist(pl)
   refreshFavoritePlaylistIds()
+  const name = String(pl?.name || '').trim()
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title: name,
+    message: liked
+      ? bi(`已本地收藏歌单「${name}」`, `Bookmarked playlist "${name}"`)
+      : bi(`已取消收藏歌单「${name}」`, `Removed playlist "${name}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 async function loadCategories() {
@@ -136,57 +153,80 @@ onBeforeRouteLeave(() => {
 })
 
 async function addPlaylistToQueue(playlist: any) {
+  const key = `pl:${playlist.id}`
+  if (fetchingPlaylistId.value === key || actionFeedback.isPending(key)) return
   error.value = ''
   status.value = ''
-  
+
+  let tracks: any[] = []
+  fetchingPlaylistId.value = key
   try {
     const detailRes = await apiGet<any>(`/netease/playlist/${playlist.id}/detail`)
-    const tracks = detailRes?.playlist?.tracks || []
-    
-    if (tracks.length === 0) {
-      error.value = bi('歌单为空或无法获取歌曲', 'Playlist is empty or tracks could not be loaded')
-      return
-    }
-
-    const confirmed = confirm(
-      bi(
-        `确定要将歌单《${playlist.name}》的全部 ${tracks.length} 首歌曲添加到播放队列吗？\n\n歌单较大时可能需要一点时间，请耐心等待。`,
-        `Add all ${tracks.length} tracks from "${playlist.name}" to the play queue?\n\nLarger playlists may take a moment to load.`,
-      ),
-    )
-    
-    if (!confirmed) {
-      return
-    }
-
-    const result = await enqueueNeteaseTracks(tracks, {
-      onProgress(current, total, title) {
-        status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
-      },
-    })
-
-    if (result.failed.length > 0) {
-      error.value = bi(
-        `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
-        `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
-      )
-    }
-
-    status.value = result.failed.length > 0
-      ? bi(
-          `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
-          `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
-        )
-      : bi(
-          `已添加 ${result.addedCount} 首歌曲到播放队列`,
-          `Added ${result.addedCount} track(s) to queue`,
-        )
-    setTimeout(() => {
-      status.value = ''
-    }, 5000)
+    tracks = detailRes?.playlist?.tracks || []
   } catch (e: any) {
     error.value = String(e?.message ?? e)
+    actionFeedback.markError(key)
+    return
+  } finally {
+    if (fetchingPlaylistId.value === key) fetchingPlaylistId.value = ''
   }
+
+  if (tracks.length === 0) {
+    error.value = bi('歌单为空或无法获取歌曲', 'Playlist is empty or tracks could not be loaded')
+    actionFeedback.markError(key)
+    return
+  }
+
+  const confirmed = confirm(
+    bi(
+      `确定要将歌单《${playlist.name}》的全部 ${tracks.length} 首歌曲添加到播放队列吗？\n\n歌单较大时可能需要一点时间，请耐心等待。`,
+      `Add all ${tracks.length} tracks from "${playlist.name}" to the play queue?\n\nLarger playlists may take a moment to load.`,
+    ),
+  )
+
+  if (!confirmed) {
+    return
+  }
+
+  await actionFeedback.run(
+    key,
+    async () => {
+      const result = await enqueueNeteaseTracks(tracks, {
+        onProgress(current, total, title) {
+          status.value = bi(`正在添加 ${current}/${total}：${title}`, `Adding ${current}/${total}: ${title}`)
+        },
+      })
+
+      status.value = ''
+      if (result.failed.length > 0) {
+        error.value = bi(
+          `有 ${result.failed.length} 首歌曲添加失败：${summarizeBulkEnqueueFailures(result.failed)}`,
+          `Failed to add ${result.failed.length} track(s): ${summarizeBulkEnqueueFailures(result.failed)}`,
+        )
+      }
+
+      emitActionFeedback({
+        action: 'queue',
+        count: result.addedCount,
+        title: String(playlist.name || ''),
+        message: result.failed.length > 0
+          ? bi(
+              `已添加 ${result.addedCount} 首歌曲到播放队列，${result.failed.length} 首失败`,
+              `Added ${result.addedCount} track(s) to queue, ${result.failed.length} failed`,
+            )
+          : bi(
+              `已将《${playlist.name}》的 ${result.addedCount} 首歌曲加入队列`,
+              `Added ${result.addedCount} track(s) from "${playlist.name}" to queue`,
+            ),
+      })
+    },
+    {
+      onError(e: any) {
+        status.value = ''
+        error.value = String(e?.message ?? e)
+      },
+    },
+  )
 }
 
 function formatPlayCount(count: number): string {
@@ -316,14 +356,25 @@ onMounted(() => {
                   class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                 />
                 <!-- Hover Overlay -->
-                <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]">
-                   <div 
-                    class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-blue-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
+                <!-- Hover Overlay -->
+                <div
+                  class="absolute inset-0 bg-black/20 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]"
+                  :class="playlistActionState(playlist.id) !== 'idle' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                >
+                  <button
+                    type="button"
+                    class="w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-all duration-300"
+                    :class="playlistActionState(playlist.id) === 'done'
+                      ? 'bg-emerald-500 text-white scale-100'
+                      : 'bg-white/90 text-blue-600 transform scale-50 group-hover:scale-100 hover:bg-white hover:scale-110'"
+                    :disabled="playlistActionState(playlist.id) === 'pending'"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    :title="bi('添加到播放队列', 'Add to play queue')"
+                    :title="playlistActionState(playlist.id) === 'done' ? bi('已加入队列', 'Added to queue') : bi('添加到播放队列', 'Add to play queue')"
                   >
-                    <Play :size="24" fill="currentColor" class="ml-1" />
-                  </div>
+                    <Loader2 v-if="playlistActionState(playlist.id) === 'pending'" :size="22" class="animate-spin" />
+                    <Check v-else-if="playlistActionState(playlist.id) === 'done'" :size="24" :stroke-width="2.5" />
+                    <Play v-else :size="24" fill="currentColor" class="ml-1" />
+                  </button>
                 </div>
                 <!-- Play Count Badge -->
                 <div class="absolute top-2 right-2 bg-black/60 backdrop-blur-md text-white text-[10px] px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -373,14 +424,24 @@ onMounted(() => {
                   class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                 />
                  <!-- Hover Overlay -->
-                <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]">
-                   <div 
-                    class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-green-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
+                <div
+                  class="absolute inset-0 bg-black/20 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]"
+                  :class="playlistActionState(playlist.id) !== 'idle' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                >
+                  <button
+                    type="button"
+                    class="w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-all duration-300"
+                    :class="playlistActionState(playlist.id) === 'done'
+                      ? 'bg-emerald-500 text-white scale-100'
+                      : 'bg-white/90 text-green-600 transform scale-50 group-hover:scale-100 hover:bg-white hover:scale-110'"
+                    :disabled="playlistActionState(playlist.id) === 'pending'"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    :title="bi('添加到播放队列', 'Add to play queue')"
+                    :title="playlistActionState(playlist.id) === 'done' ? bi('已加入队列', 'Added to queue') : bi('添加到播放队列', 'Add to play queue')"
                   >
-                    <Play :size="24" fill="currentColor" class="ml-1" />
-                  </div>
+                    <Loader2 v-if="playlistActionState(playlist.id) === 'pending'" :size="22" class="animate-spin" />
+                    <Check v-else-if="playlistActionState(playlist.id) === 'done'" :size="24" :stroke-width="2.5" />
+                    <Play v-else :size="24" fill="currentColor" class="ml-1" />
+                  </button>
                 </div>
                 <div class="absolute top-2 right-2 bg-black/60 backdrop-blur-md text-white text-[10px] px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Play :size="10" fill="currentColor" />
@@ -424,14 +485,25 @@ onMounted(() => {
                   class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                 />
                  <!-- Hover Overlay -->
-                <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]">
-                   <div 
-                    class="w-12 h-12 bg-white/90 rounded-full flex items-center justify-center text-blue-600 shadow-lg transform scale-50 group-hover:scale-100 transition-transform duration-300 hover:bg-white hover:scale-110"
+                <!-- Hover Overlay -->
+                <div
+                  class="absolute inset-0 bg-black/20 transition-opacity duration-300 flex items-center justify-center backdrop-blur-[2px]"
+                  :class="playlistActionState(playlist.id) !== 'idle' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                >
+                  <button
+                    type="button"
+                    class="w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-all duration-300"
+                    :class="playlistActionState(playlist.id) === 'done'
+                      ? 'bg-emerald-500 text-white scale-100'
+                      : 'bg-white/90 text-blue-600 transform scale-50 group-hover:scale-100 hover:bg-white hover:scale-110'"
+                    :disabled="playlistActionState(playlist.id) === 'pending'"
                     @click.stop="addPlaylistToQueue(playlist)"
-                    :title="bi('添加到播放队列', 'Add to play queue')"
+                    :title="playlistActionState(playlist.id) === 'done' ? bi('已加入队列', 'Added to queue') : bi('添加到播放队列', 'Add to play queue')"
                   >
-                    <Play :size="24" fill="currentColor" class="ml-1" />
-                  </div>
+                    <Loader2 v-if="playlistActionState(playlist.id) === 'pending'" :size="22" class="animate-spin" />
+                    <Check v-else-if="playlistActionState(playlist.id) === 'done'" :size="24" :stroke-width="2.5" />
+                    <Play v-else :size="24" fill="currentColor" class="ml-1" />
+                  </button>
                 </div>
                 <div class="absolute top-2 right-2 bg-black/60 backdrop-blur-md text-white text-[10px] px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Play :size="10" fill="currentColor" />

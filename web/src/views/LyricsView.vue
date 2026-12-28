@@ -12,6 +12,7 @@ import VinylTurntable from '../components/VinylTurntable.vue'
 import CassetteDeck from '../components/CassetteDeck.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
+import { emitActionFeedback } from '../composables/useActionFeedback'
 import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
 import { useI18n } from '../i18n'
 import { hostStorageKey } from '../hostRuntime'
@@ -490,8 +491,18 @@ async function toggleLike() {
     showActionError(bi('曲目信息尚未同步完成，暂时无法收藏', 'Track metadata is not ready yet; cannot bookmark'))
     return
   }
-  const liked = toggleFavoriteSong(currentBookmarkPayload())
+  const payload = currentBookmarkPayload()
+  const liked = toggleFavoriteSong(payload)
   isLiked.value = liked
+  const trackTitle = String((payload as any)?.title || (payload as any)?.name || '').trim()
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title: trackTitle,
+    message: liked
+      ? bi(`已收藏「${trackTitle}」`, `Bookmarked "${trackTitle}"`)
+      : bi(`已取消收藏「${trackTitle}」`, `Removed "${trackTitle}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 type PlaybackMode = 'list' | 'shuffle' | 'repeat_all' | 'repeat_one'

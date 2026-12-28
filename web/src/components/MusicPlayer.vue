@@ -179,14 +179,26 @@
 
           <button
             type="button"
-            class="p-2 text-gray-500 hover:text-gray-900 transition-colors rounded-lg shrink-0"
-            :class="props.queueDrawerOpen ? 'text-blue-600 bg-blue-50/70' : ''"
+            class="relative p-2 text-gray-500 hover:text-gray-900 transition-all rounded-lg shrink-0"
+            :class="[
+              props.queueDrawerOpen ? 'text-blue-600 bg-blue-50/70' : '',
+              queuePulseActive ? 'ts-queue-btn-pulse' : '',
+            ]"
             :title="t('nav.queueDrawer')"
             :aria-label="t('nav.queueDrawer')"
             :aria-expanded="props.queueDrawerOpen ? 'true' : 'false'"
             @click="emit('open-queue-drawer')"
           >
             <ListMusic :size="19" />
+            <Transition name="queue-badge-float">
+              <span
+                v-if="queueBumpLabel"
+                class="pointer-events-none absolute -top-2 -right-1.5 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-md tabular-nums"
+                :class="queueBadgePopping ? 'ts-queue-badge-pop' : ''"
+              >
+                {{ queueBumpLabel }}
+              </span>
+            </Transition>
           </button>
 
           <button
@@ -254,6 +266,7 @@ import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import AudioEffectsCard from './AudioEffectsCard.vue'
 import SleepTimerPopover from './SleepTimerPopover.vue'
 import { onRealtimeEvent, useRealtimeEvents } from '../composables/useRealtimeEvents'
+import { emitActionFeedback, onActionFeedback } from '../composables/useActionFeedback'
 import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
 import { useI18n } from '../i18n'
 
@@ -789,6 +802,14 @@ async function toggleLike() {
     }),
   )
   isLiked.value = liked
+  emitActionFeedback({
+    action: liked ? 'bookmark' : 'unbookmark',
+    title: track.title,
+    message: liked
+      ? bi(`已收藏「${track.title}」`, `Bookmarked "${track.title}"`)
+      : bi(`已取消收藏「${track.title}」`, `Removed "${track.title}" from bookmarks`),
+    toastType: liked ? 'success' : 'info',
+  })
 }
 
 // Load current player state with adaptive polling
@@ -949,6 +970,41 @@ function handleGlobalPlayerCmd(e: Event) {
   else if (cmd === 'vol-down') setVolume(Math.max(0, volumePercent.value - 5))
 }
 
+const queuePulseActive = ref(false)
+const queueBumpCount = ref(0)
+const queueBadgePopping = ref(false)
+const queueBumpLabel = computed(() => (queueBumpCount.value > 0 ? `+${queueBumpCount.value}` : ''))
+let queuePulseTimer: number | null = null
+let queueBumpTimer: number | null = null
+let queueBadgePopTimer: number | null = null
+let unsubscribeQueueFeedback: (() => void) | null = null
+
+function triggerQueueButtonFeedback(count = 1) {
+  const n = Math.max(1, Math.round(Number(count) || 1))
+  queueBumpCount.value += n
+  queuePulseActive.value = false
+  queueBadgePopping.value = false
+  requestAnimationFrame(() => {
+    queuePulseActive.value = true
+    queueBadgePopping.value = true
+  })
+  if (queuePulseTimer !== null) window.clearTimeout(queuePulseTimer)
+  queuePulseTimer = window.setTimeout(() => {
+    queuePulseActive.value = false
+    queuePulseTimer = null
+  }, 520)
+  if (queueBadgePopTimer !== null) window.clearTimeout(queueBadgePopTimer)
+  queueBadgePopTimer = window.setTimeout(() => {
+    queueBadgePopping.value = false
+    queueBadgePopTimer = null
+  }, 260)
+  if (queueBumpTimer !== null) window.clearTimeout(queueBumpTimer)
+  queueBumpTimer = window.setTimeout(() => {
+    queueBumpCount.value = 0
+    queueBumpTimer = null
+  }, 1150)
+}
+
 onRealtimeEvent(['status', 'queue', 'fx'], () => {
   void loadPlayerState()
 })
@@ -957,6 +1013,11 @@ onMounted(() => {
   void loadPlayerState()
   void loadEffectsAccess()
   window.addEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
+  unsubscribeQueueFeedback = onActionFeedback((detail) => {
+    if (detail.action === 'queue') {
+      triggerQueueButtonFeedback(detail.count ?? 1)
+    }
+  })
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
@@ -964,6 +1025,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
+  unsubscribeQueueFeedback?.()
+  if (queuePulseTimer !== null) window.clearTimeout(queuePulseTimer)
+  if (queueBumpTimer !== null) window.clearTimeout(queueBumpTimer)
+  if (queueBadgePopTimer !== null) window.clearTimeout(queueBadgePopTimer)
   if (timer) {
     clearInterval(timer)
     timer = null
@@ -987,5 +1052,53 @@ onUnmounted(() => {
 }
 .animate-fade-in-up {
   animation: fade-in-up 0.3s ease-out forwards;
+}
+
+@keyframes queue-btn-bounce {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.22); }
+  65% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
+.ts-queue-btn-pulse {
+  color: #059669 !important;
+  background-color: rgb(16 185 129 / 0.14) !important;
+  animation: queue-btn-bounce 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes queue-badge-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.24); }
+  100% { transform: scale(1); }
+}
+
+.ts-queue-badge-pop {
+  animation: queue-badge-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.queue-badge-float-enter-active {
+  transition: opacity 180ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.queue-badge-float-leave-active {
+  transition: opacity 280ms ease, transform 320ms ease-out;
+}
+
+.queue-badge-float-enter-from {
+  opacity: 0;
+  transform: translateY(6px) scale(0.65);
+}
+
+.queue-badge-float-leave-to {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-queue-btn-pulse,
+  .ts-queue-badge-pop {
+    animation: none !important;
+  }
 }
 </style>
