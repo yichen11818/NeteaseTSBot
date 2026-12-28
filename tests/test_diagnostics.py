@@ -78,6 +78,47 @@ class DeploymentDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("封禁列表", ts_check["action"])
         self.assertTrue(any("封禁列表" in step for step in ts_check.get("suggestions", [])))
 
+    async def test_teamspeak_ban_and_kick_attribution_is_preserved_and_sanitized(self):
+        ban_voice = SimpleNamespace(
+            get_status=AsyncMock(
+                return_value=SimpleNamespace(
+                    config_revision="rev1",
+                    teamspeak_connected=False,
+                    connection_error=(
+                        "ts3 event error: Server refused connection: ConnectFailedBanned "
+                        "(by=AdminAlice uid=abcDEF123= bantime=permanent reason=挂机清理 password=secret123 47.113.188.213)"
+                    ),
+                )
+            )
+        )
+        ban_checks = await diagnostics._voice_checks(ban_voice, "rev1", driver="teamspeak")
+        ban_check = next(item for item in ban_checks if item["id"] == "teamspeak")
+        self.assertEqual("error", ban_check["status"])
+        self.assertIn("封禁", ban_check["detail"])
+        self.assertIn("by=AdminAlice", ban_check["detail"])
+        self.assertIn("uid=abcDEF123=", ban_check["detail"])
+        self.assertIn("bantime=permanent", ban_check["detail"])
+        self.assertIn("reason=挂机清理", ban_check["detail"])
+        self.assertNotIn("secret123", ban_check["detail"])
+        self.assertNotIn("47.113.188.213", ban_check["detail"])
+
+        kick_voice = SimpleNamespace(
+            get_status=AsyncMock(
+                return_value=SimpleNamespace(
+                    config_revision="rev1",
+                    teamspeak_connected=False,
+                    connection_error="ts3 kicked from server (KickServer): by=ModBob uid=xyz987= reason=临时维护",
+                )
+            )
+        )
+        kick_checks = await diagnostics._voice_checks(kick_voice, "rev1", driver="teamspeak")
+        kick_check = next(item for item in kick_checks if item["id"] == "teamspeak")
+        self.assertEqual("error", kick_check["status"])
+        self.assertIn("踢出", kick_check["detail"])
+        self.assertIn("by=ModBob", kick_check["detail"])
+        self.assertIn("uid=xyz987=", kick_check["detail"])
+        self.assertIn("reason=临时维护", kick_check["detail"])
+
     async def test_teamspeak_common_refusal_codes_map_to_specific_guidance(self):
         cases = [
             ("ServerInvalidPassword", "服务器加入密码不正确"),

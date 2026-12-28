@@ -194,6 +194,21 @@ pub enum AudioEvent {
 	CanReceiveAudio(bool),
 }
 
+/// Detailed metadata from `notifyclientleftview` / `notifyclientmoved` affecting our own client
+/// (such as server ban, server kick, channel kick, or admin-initiated move).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnClientNotice {
+	pub reason: Option<Reason>,
+	pub invoker_id: Option<ClientId>,
+	pub invoker_name: Option<String>,
+	pub invoker_uid: Option<UidBuf>,
+	pub reason_message: Option<String>,
+	pub ban_time_secs: Option<i64>,
+	pub source_channel_id: Option<ChannelId>,
+	pub target_channel_id: ChannelId,
+	pub left_server: bool,
+}
+
 /// An event that gets returned by the connection.
 ///
 /// A stream of these events is returned by [`Connection::events`].
@@ -203,6 +218,8 @@ pub enum StreamItem {
 	///
 	/// If a connection to the server was established this will contain an added event of a server.
 	BookEvents(Vec<events::Event>),
+	/// Detailed notice when our own client is kicked, banned, moved by someone else, or leaves view.
+	OwnClientNotice(OwnClientNotice),
 	/// All incoming messages that are not related to the book.
 	///
 	/// This contains messages like `ChannelListFinished` or `ClientChatComposing`.
@@ -1582,21 +1599,54 @@ impl ConnectedConnection {
 				}
 			}
 		} else if let InMessage::ClientLeftView(msg) = &msg {
-			// Handle server restarts
+			// Emit detailed leave/kick/ban metadata for our own client and handle server restarts.
+			let mut server_stop = false;
 			for msg in msg.iter() {
-				if msg.client_id == book.own_client
-					&& matches!(
+				if msg.client_id == book.own_client {
+					stream_items.push_back(Ok(StreamItem::OwnClientNotice(OwnClientNotice {
+						reason: msg.reason,
+						invoker_id: msg.invoker_id,
+						invoker_name: msg.invoker_name.clone(),
+						invoker_uid: msg.invoker_uid.clone(),
+						reason_message: msg.reason_message.clone(),
+						ban_time_secs: msg.ban_time.map(|d| d.whole_seconds()),
+						source_channel_id: Some(msg.source_channel_id),
+						target_channel_id: msg.target_channel_id,
+						left_server: true,
+					})));
+					if matches!(
 						msg.reason,
 						Some(Reason::Serverstop) | Some(Reason::ClientdisconnectServerShutdown)
 					) {
-					return Some(TemporaryDisconnectReason::Serverstop);
+						server_stop = true;
+					}
 				}
 			}
+			if server_stop {
+				return Some(TemporaryDisconnectReason::Serverstop);
+			}
 		} else if let InMessage::ClientMoved(msg) = &msg {
-			// Save channel switches in options
+			// Save channel switches in options and report channel kicks / admin moves for our own client.
 			for msg in msg.iter() {
-				if msg.client_id == book.own_client && msg.target_channel_id.0 != 0 {
-					options.channel = Some(format!("/{}", msg.target_channel_id.0).into());
+				if msg.client_id == book.own_client {
+					if msg.target_channel_id.0 != 0 {
+						options.channel = Some(format!("/{}", msg.target_channel_id.0).into());
+					}
+					if msg.reason == Reason::KickChannel
+						|| msg.invoker_id.is_some_and(|id| id != book.own_client)
+					{
+						stream_items.push_back(Ok(StreamItem::OwnClientNotice(OwnClientNotice {
+							reason: Some(msg.reason),
+							invoker_id: msg.invoker_id,
+							invoker_name: msg.invoker_name.clone(),
+							invoker_uid: msg.invoker_uid.clone(),
+							reason_message: msg.reason_message.clone(),
+							ban_time_secs: None,
+							source_channel_id: msg.source_channel_id,
+							target_channel_id: msg.target_channel_id,
+							left_server: false,
+						})));
+					}
 					break;
 				}
 			}

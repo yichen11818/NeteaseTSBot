@@ -35,7 +35,7 @@ use voice_service::playback_status::SharedStatus;
 
 use voice_service::pcm_buffer::{max_frames_from_config, PcmBuffer, PcmFrame};
 
-use tsclientlib::{Connection, DisconnectOptions, Identity, StreamItem, Version};
+use tsclientlib::{Connection, DisconnectOptions, Identity, OwnClientNotice, Reason, StreamItem, Version};
 use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutAudio, OutCommand, OutPacket, PacketType};
 use tsclientlib::{events, ClientId, Invoker, MessageTarget};
 use tsclientlib::ChannelId;
@@ -56,18 +56,63 @@ static CONFIG_RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TEAMSPEAK_CONNECTED: AtomicBool = AtomicBool::new(false);
 static LAST_CONNECTION_ERROR: std::sync::OnceLock<std::sync::Mutex<String>> =
     std::sync::OnceLock::new();
+static LAST_BAN_DETAIL: std::sync::OnceLock<std::sync::Mutex<String>> =
+    std::sync::OnceLock::new();
 
 fn last_connection_error_lock() -> &'static std::sync::Mutex<String> {
     LAST_CONNECTION_ERROR.get_or_init(|| std::sync::Mutex::new(String::new()))
 }
 
+fn last_ban_detail_lock() -> &'static std::sync::Mutex<String> {
+    LAST_BAN_DETAIL.get_or_init(|| std::sync::Mutex::new(String::new()))
+}
+
+fn collapse_ws(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn format_connection_error(msg: &str) -> String {
-    let cleaned: String = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = collapse_ws(msg);
     truncate_utf8_with_ellipsis(&cleaned, 300)
 }
 
+fn enrich_connection_error(msg: &str, ban_detail: &str) -> String {
+    let cleaned = collapse_ws(msg);
+    let ban_cleaned = collapse_ws(ban_detail);
+    if !ban_cleaned.is_empty()
+        && cleaned.to_ascii_lowercase().contains("connectfailedbanned")
+        && !cleaned.contains("by=")
+        && !cleaned.contains(&ban_cleaned)
+    {
+        return format_connection_error(&format!("{cleaned} ({ban_cleaned})"));
+    }
+    format_connection_error(&cleaned)
+}
+
+fn set_last_ban_detail(detail: impl AsRef<str>) {
+    let cleaned = collapse_ws(detail.as_ref());
+    let formatted = truncate_utf8_with_ellipsis(&cleaned, 200);
+    if let Ok(mut guard) = last_ban_detail_lock().lock() {
+        *guard = formatted;
+    }
+}
+
+fn clear_last_ban_detail() {
+    if let Ok(mut guard) = last_ban_detail_lock().lock() {
+        guard.clear();
+    }
+}
+
+fn get_last_ban_detail() -> String {
+    last_ban_detail_lock()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
 fn set_last_connection_error(msg: impl AsRef<str>) {
-    let formatted = format_connection_error(msg.as_ref());
+    let ban_detail = get_last_ban_detail();
+    let formatted = enrich_connection_error(msg.as_ref(), &ban_detail);
     if let Ok(mut guard) = last_connection_error_lock().lock() {
         *guard = formatted;
     }
@@ -77,6 +122,7 @@ fn clear_last_connection_error() {
     if let Ok(mut guard) = last_connection_error_lock().lock() {
         guard.clear();
     }
+    clear_last_ban_detail();
 }
 
 fn get_last_connection_error() -> String {
@@ -84,6 +130,124 @@ fn get_last_connection_error() -> String {
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default()
+}
+
+fn format_ban_duration(secs: i64) -> String {
+    if secs <= 0 {
+        return "permanent".to_string();
+    }
+    let days = secs / 86_400;
+    let rem_days = secs % 86_400;
+    let hours = rem_days / 3_600;
+    let rem_hours = rem_days % 3_600;
+    let mins = rem_hours / 60;
+    let rem_secs = rem_hours % 60;
+    if days > 0 {
+        if hours > 0 {
+            format!("{days}d{hours}h")
+        } else {
+            format!("{days}d")
+        }
+    } else if hours > 0 {
+        if mins > 0 {
+            format!("{hours}h{mins}m")
+        } else {
+            format!("{hours}h")
+        }
+    } else if mins > 0 {
+        if rem_secs > 0 {
+            format!("{mins}m{rem_secs}s")
+        } else {
+            format!("{mins}m")
+        }
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn format_own_client_notice_detail(notice: &OwnClientNotice) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let invoker_name = notice
+        .invoker_name
+        .as_deref()
+        .map(collapse_ws)
+        .filter(|s| !s.is_empty());
+    let invoker_uid = notice
+        .invoker_uid
+        .as_ref()
+        .map(|uid| collapse_ws(&uid.as_ref().to_string()))
+        .filter(|s| !s.is_empty());
+
+    if let Some(name) = invoker_name {
+        parts.push(format!("by={}", truncate_utf8_with_ellipsis(&name, 48)));
+        if invoker_uid.is_none() {
+            if let Some(id) = notice.invoker_id {
+                parts.push(format!("invoker_id={}", id.0));
+            }
+        }
+    } else if let Some(id) = notice.invoker_id {
+        parts.push(format!("by=client#{}", id.0));
+    }
+
+    if let Some(uid) = invoker_uid {
+        parts.push(format!("uid={}", truncate_utf8_with_ellipsis(&uid, 48)));
+    }
+
+    if let Some(secs) = notice.ban_time_secs {
+        parts.push(format!("bantime={}", format_ban_duration(secs)));
+    } else if notice.reason == Some(Reason::KickServerBan) {
+        parts.push("bantime=permanent".to_string());
+    }
+
+    if !notice.left_server {
+        match (notice.source_channel_id, notice.target_channel_id) {
+            (Some(src), dst) if src.0 != dst.0 => {
+                parts.push(format!("channel={}->{}", src.0, dst.0));
+            }
+            (_, dst) => {
+                parts.push(format!("channel={}", dst.0));
+            }
+        }
+    }
+
+    if let Some(reason_msg) = notice
+        .reason_message
+        .as_deref()
+        .map(collapse_ws)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!(
+            "reason={}",
+            truncate_utf8_with_ellipsis(&reason_msg, 120)
+        ));
+    }
+
+    parts.join(" ")
+}
+
+fn format_own_client_notice_summary(notice: &OwnClientNotice) -> (String, bool) {
+    let detail = format_own_client_notice_detail(notice);
+    let (prefix, is_ban) = match notice.reason {
+        Some(Reason::KickServerBan) => ("ts3 banned from server (KickServerBan)".to_string(), true),
+        Some(Reason::KickServer) => ("ts3 kicked from server (KickServer)".to_string(), false),
+        Some(Reason::KickChannel) => ("ts3 kicked from channel (KickChannel)".to_string(), false),
+        Some(Reason::Moved) => ("ts3 moved by client (Moved)".to_string(), false),
+        Some(Reason::Serverstop) => ("ts3 server shutdown (Serverstop)".to_string(), false),
+        Some(Reason::ClientdisconnectServerShutdown) => (
+            "ts3 server shutdown (ClientdisconnectServerShutdown)".to_string(),
+            false,
+        ),
+        Some(other) if notice.left_server => (format!("ts3 left server ({other:?})"), false),
+        Some(other) => (format!("ts3 client event ({other:?})"), false),
+        None if notice.left_server => ("ts3 left server".to_string(), false),
+        None => ("ts3 client event".to_string(), false),
+    };
+    let summary = if detail.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}: {detail}")
+    };
+    (summary, is_ban)
 }
 
 const AVATAR_UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1337,6 +1501,7 @@ struct Ts3EventLoopContext<'a> {
     ducking: &'a Arc<std::sync::Mutex<VoiceDuckingState>>,
     auto_pause_enabled: bool,
     events_tx: &'a broadcast::Sender<voicev1::Event>,
+    last_own_leave_reason: &'a mut Option<String>,
 }
 
 fn maybe_start_avatar_upload(
@@ -1567,6 +1732,29 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                 }
             }
 
+            Some(Some(Ok(StreamItem::OwnClientNotice(notice)))) => {
+                let detail = format_own_client_notice_detail(&notice);
+                let (summary, is_ban) = format_own_client_notice_summary(&notice);
+                if notice.left_server || matches!(notice.reason, Some(Reason::KickChannel)) {
+                    warn!("{summary}");
+                    emit_log(ctx.events_tx, 4, summary.clone());
+                } else {
+                    info!("{summary}");
+                    emit_log(ctx.events_tx, 2, summary.clone());
+                }
+                if is_ban {
+                    set_last_ban_detail(if detail.is_empty() {
+                        "KickServerBan".to_string()
+                    } else {
+                        detail
+                    });
+                }
+                if notice.left_server {
+                    *ctx.last_own_leave_reason = Some(summary.clone());
+                    set_last_connection_error(&summary);
+                }
+            }
+
             Some(Some(Ok(StreamItem::Audio(audio)))) => match audio.data().data() {
                 AudioData::S2C { from, data, .. } => {
                     if !data.is_empty() {
@@ -1676,9 +1864,15 @@ async fn drain_ts3_events(con: &mut Connection, ctx: &mut Ts3EventLoopContext<'_
                 break;
             }
             Some(None) => {
-                warn!("ts3 disconnected");
-                emit_log(ctx.events_tx, 4, "ts3 disconnected");
-                conn_err = Some("ts3 disconnected".to_string());
+                if let Some(reason) = ctx.last_own_leave_reason.take() {
+                    warn!("ts3 disconnected: {reason}");
+                    emit_log(ctx.events_tx, 4, format!("ts3 disconnected: {reason}"));
+                    conn_err = Some(reason);
+                } else {
+                    warn!("ts3 disconnected");
+                    emit_log(ctx.events_tx, 4, "ts3 disconnected");
+                    conn_err = Some("ts3 disconnected".to_string());
+                }
                 break;
             }
             None => break,
@@ -1843,7 +2037,9 @@ async fn ts3_actor(
                 let msg = format!("{e}");
                 set_last_connection_error(format!("ts3 connect failed: {msg}"));
                 emit_log(&events_tx, 3, format!("ts3 connect failed: {msg}"));
-                let wait = if msg.contains("ClientTooManyClonesConnected") {
+                let wait = if msg.contains("ClientTooManyClonesConnected")
+                    || msg.contains("ConnectFailedBanned")
+                {
                     std::cmp::max(backoff, Duration::from_secs(30))
                 } else {
                     backoff
@@ -1858,6 +2054,7 @@ async fn ts3_actor(
         };
 
         let mut logged_connected = false;
+        let mut last_own_leave_reason: Option<String> = None;
         let mut last_muted_warn = Instant::now() - Duration::from_secs(60);
         avatar_state.cancel_in_flight();
         if avatar_rx.has_changed().unwrap_or(false) {
@@ -1917,6 +2114,7 @@ async fn ts3_actor(
                         ducking: &ducking,
                         auto_pause_enabled,
                         events_tx: &events_tx,
+                        last_own_leave_reason: &mut last_own_leave_reason,
                     };
                     if let Some(err) = drain_ts3_events(&mut con, &mut ctx).await {
                         break 'inner Some(err);
@@ -2040,6 +2238,7 @@ async fn ts3_actor(
                                 ducking: &ducking,
                                 auto_pause_enabled,
                                 events_tx: &events_tx,
+                                last_own_leave_reason: &mut last_own_leave_reason,
                             };
                             if let Some(err) = drain_ts3_events(&mut con, &mut ctx).await {
                                 break 'inner Some(err);
@@ -2140,7 +2339,11 @@ async fn ts3_actor(
         let mut wait = backoff;
         if let Some(msg) = conn_err {
             set_last_connection_error(&msg);
-            if msg.contains("ClientTooManyClonesConnected") || msg.contains("ConnectFailedBanned") {
+            if msg.contains("ClientTooManyClonesConnected")
+                || msg.contains("ConnectFailedBanned")
+                || msg.contains("KickServerBan")
+                || msg.contains("banned from server")
+            {
                 wait = std::cmp::max(wait, Duration::from_secs(30));
             }
             warn!("ts3 connection lost: {msg}; retry in {:?}", wait);
@@ -3575,17 +3778,108 @@ mod main_tests {
     }
 
     #[test]
-    fn connection_error_helpers_normalize_and_clear() {
+    fn format_ban_duration_handles_permanent_and_units() {
+        assert_eq!(format_ban_duration(0), "permanent");
+        assert_eq!(format_ban_duration(-10), "permanent");
+        assert_eq!(format_ban_duration(45), "45s");
+        assert_eq!(format_ban_duration(600), "10m");
+        assert_eq!(format_ban_duration(615), "10m15s");
+        assert_eq!(format_ban_duration(3600), "1h");
+        assert_eq!(format_ban_duration(3660), "1h1m");
+        assert_eq!(format_ban_duration(86400), "1d");
+        assert_eq!(format_ban_duration(90000), "1d1h");
+    }
+
+    #[test]
+    fn own_client_notice_formats_server_ban_with_invoker_uid_duration_and_reason() {
+        let notice = OwnClientNotice {
+            reason: Some(Reason::KickServerBan),
+            invoker_id: Some(ClientId(9)),
+            invoker_name: Some("Admin Alice".to_string()),
+            invoker_uid: Some(tsclientlib::UidBuf(b"alice-uid".to_vec())),
+            reason_message: Some("AFK cleanup\nauto".to_string()),
+            ban_time_secs: Some(0),
+            source_channel_id: Some(ChannelId(5)),
+            target_channel_id: ChannelId(0),
+            left_server: true,
+        };
+        let (summary, is_ban) = format_own_client_notice_summary(&notice);
+        assert!(is_ban);
+        assert!(summary.starts_with("ts3 banned from server (KickServerBan): "));
+        assert!(summary.contains("by=Admin Alice"));
+        assert!(summary.contains("uid="));
+        assert!(summary.contains("bantime=permanent"));
+        assert!(summary.contains("reason=AFK cleanup auto"));
+    }
+
+    #[test]
+    fn own_client_notice_formats_server_kick_channel_kick_and_truncates_long_reason() {
+        let server_kick = OwnClientNotice {
+            reason: Some(Reason::KickServer),
+            invoker_id: Some(ClientId(12)),
+            invoker_name: Some("ModBob".to_string()),
+            invoker_uid: None,
+            reason_message: Some("x".repeat(200)),
+            ban_time_secs: None,
+            source_channel_id: Some(ChannelId(2)),
+            target_channel_id: ChannelId(0),
+            left_server: true,
+        };
+        let (kick_summary, is_ban) = format_own_client_notice_summary(&server_kick);
+        assert!(!is_ban);
+        assert!(kick_summary.starts_with("ts3 kicked from server (KickServer): "));
+        assert!(kick_summary.contains("by=ModBob"));
+        assert!(kick_summary.contains("invoker_id=12"));
+        assert!(kick_summary.contains("reason="));
+        assert!(kick_summary.ends_with("..."));
+
+        let channel_kick = OwnClientNotice {
+            reason: Some(Reason::KickChannel),
+            invoker_id: Some(ClientId(3)),
+            invoker_name: Some("Host".to_string()),
+            invoker_uid: Some(tsclientlib::UidBuf(b"host-uid".to_vec())),
+            reason_message: Some("wrong room".to_string()),
+            ban_time_secs: None,
+            source_channel_id: Some(ChannelId(10)),
+            target_channel_id: ChannelId(1),
+            left_server: false,
+        };
+        let (ch_summary, ch_is_ban) = format_own_client_notice_summary(&channel_kick);
+        assert!(!ch_is_ban);
+        assert!(ch_summary.starts_with("ts3 kicked from channel (KickChannel): "));
+        assert!(ch_summary.contains("channel=10->1"));
+        assert!(ch_summary.contains("reason=wrong room"));
+    }
+
+    #[test]
+    fn connection_error_helpers_normalize_enrich_and_clear() {
+        clear_last_connection_error();
         set_last_connection_error("  Server refused connection:\n\tConnectFailedBanned  ");
         assert_eq!(
             get_last_connection_error(),
             "Server refused connection: ConnectFailedBanned"
         );
+
+        // Remembered ban attribution enriches subsequent bare ConnectFailedBanned retries,
+        // without bleeding into unrelated errors, and resets on clear_last_connection_error.
+        set_last_ban_detail("by=AdminAlice uid=abc= bantime=permanent reason=AFK");
+        set_last_connection_error("ts3 event error: Server refused connection: ConnectFailedBanned");
+        assert_eq!(
+            get_last_connection_error(),
+            "ts3 event error: Server refused connection: ConnectFailedBanned (by=AdminAlice uid=abc= bantime=permanent reason=AFK)"
+        );
+        set_last_connection_error("ts3 event error: Server refused connection: ServerInvalidPassword");
+        assert_eq!(
+            get_last_connection_error(),
+            "ts3 event error: Server refused connection: ServerInvalidPassword"
+        );
+
         let long_msg = "a".repeat(400);
         set_last_connection_error(&long_msg);
         assert!(get_last_connection_error().len() <= 303);
         assert!(get_last_connection_error().ends_with("..."));
         clear_last_connection_error();
         assert!(get_last_connection_error().is_empty());
+        assert!(get_last_ban_detail().is_empty());
     }
 }

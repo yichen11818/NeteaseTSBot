@@ -75,7 +75,7 @@ def sanitize_diagnostic_text(raw: str) -> str:
     return text_out
 
 
-def sanitize_connection_error(raw: str, *, max_len: int = 240) -> str:
+def sanitize_connection_error(raw: str, *, max_len: int = 300) -> str:
     """Normalize and scrub raw voice connection errors so they are safe for API responses and reports."""
     cleaned = sanitize_diagnostic_text(str(raw or ""))
     cleaned = " ".join(cleaned.split())
@@ -100,14 +100,29 @@ def _diagnose_teamspeak_connection_error(
         return None
     low = clean.lower()
 
-    if "connectfailedbanned" in low or "you are banned" in low or "banned from server" in low:
+    if (
+        "connectfailedbanned" in low
+        or "you are banned" in low
+        or "banned from server" in low
+        or "kickserverban" in low
+    ):
         return (
             f"Voice 正在运行，但 TeamSpeak 服务器拒绝连接：机器人已被服务器封禁（{clean}）。",
             "请到 TeamSpeak 服务器封禁列表解除对机器人 IP / UID 的封禁；解除后机器人会自动重连，无需重启服务。",
             [
-                "在 TeamSpeak 客户端打开「工具 → 封禁列表（Ban List）」，查找机器人所在机器的 IP、Unique ID 或昵称并删除封禁记录。",
-                "如果服务器启用了防刷（Anti-Flood）或自动封禁策略，请将机器人所在机器 IP 加入白名单，避免短时重连再次触发封禁。",
+                "在 TeamSpeak 客户端打开「工具 → 封禁列表（Ban List）」，查找机器人所在机器的 IP、Unique ID 或昵称并删除封禁记录（如报错含 by / uid / reason，可直接据此核对封禁操作人与原因）。",
+                "如果服务器启用了防刷（Anti-Flood）、投诉自动封禁或管理员误封，请将机器人 IP 加入白名单，并为机器人身份组提高 i_client_needed_ban_power 与 i_client_needed_complain_power。",
                 "解除封禁后等待约 30~60 秒机器人会自动恢复连接；也可在设置页点击「应用配置」立即发起重连。",
+            ],
+        )
+
+    if "kicked from server" in low or "kickserver" in low:
+        return (
+            f"Voice 正在运行，但机器人刚被踢出 TeamSpeak 服务器（{clean}）。",
+            "请核对踢出操作人与原因；若未被封禁，机器人会自动重连，也可在设置页点击「应用配置」立即重连。",
+            [
+                "根据报错中的操作人（by / uid）与原因（reason）确认是否为管理员手动踢出或服务器规则触发。",
+                "若频繁被误踢，请在 TeamSpeak 服务端为机器人身份组提高 i_client_needed_kick_from_server_power 权限。",
             ],
         )
 

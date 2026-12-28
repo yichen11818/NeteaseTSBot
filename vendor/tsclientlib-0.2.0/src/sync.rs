@@ -17,7 +17,7 @@ use tsproto_packets::packets::InAudioBuf;
 use tsproto_packets::packets::OutCommand;
 
 use crate::{
-	events, AudioEvent, DisconnectOptions, Error, InMessage, Result, StreamItem,
+	events, AudioEvent, DisconnectOptions, Error, InMessage, OwnClientNotice, Result, StreamItem,
 	TemporaryDisconnectReason,
 };
 
@@ -51,6 +51,8 @@ pub enum SyncStreamItem {
 	///
 	/// If a connection to the server was established this will contain an added event of a server.
 	BookEvents(Vec<events::Event>),
+	/// Detailed notice when our own client is kicked, banned, moved by someone else, or leaves view.
+	OwnClientNotice(OwnClientNotice),
 	/// All incoming messages that are not related to the book.
 	///
 	/// This contains messages like `ChannelListFinished` or `ClientChatComposing`.
@@ -232,6 +234,7 @@ impl Stream for SyncConnection {
 							});
 							SyncStreamItem::BookEvents(i)
 						}
+						StreamItem::OwnClientNotice(n) => SyncStreamItem::OwnClientNotice(n),
 						StreamItem::MessageEvent(i) => SyncStreamItem::MessageEvent(i),
 						#[cfg(feature = "audio")]
 						StreamItem::Audio(i) => SyncStreamItem::Audio(i),
