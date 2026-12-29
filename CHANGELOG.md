@@ -2,6 +2,13 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.8](docs/releases/v1.4.8.md) - 2026-12-29
+
+- **Web 端歌单关键词搜索与网易云个人歌单查看（[#51](https://github.com/yichen11818/NeteaseTSBot/issues/51)，感谢 `@KurisuNya`）**：
+  - 新增 `GET /netease/playlist/search` 歌单搜索接口（复用 `/cloudsearch` `type=1000` 自动回退 `/search`，支持分页与去重）；「发现歌单」页顶部新增歌单搜索栏，支持关键词检索、加载更多、查看详情返回保留搜索结果、悬浮一键入队与本地收藏，顺带去重分类栏重复的「全部」标签；
+  - 升级 `GET /netease/playlists`（严格按个人浏览器 `X-Netease-Cookie` 隔离不回退管理员 Cookie，支持多页拉取最多 500 个歌单并归类为「我喜欢 / 自建 / 收藏」及私密标注，附 `Cache-Control: no-store, private`）与 `GET /netease/playlist/{id}/detail`（优先透传个人 `X-Netease-Cookie` 访问自建/私密歌单完整曲目）；
+  - 「我的喜欢 → 网易云音乐」新增 **「红心歌曲 / 我的歌单」** 切换与 **「全部 / 我创建的 / 我收藏的」** 筛选，支持个人账号 IndexedDB 隔离缓存、查看详情、一键播放/入队绿勾反馈与本地收藏；同步修复暗色主题下歌单详情顶栏渐变遮罩发白问题
+
 ## [v1.4.7](docs/releases/v1.4.7.md) - 2026-12-28
 
 - **全站入队、播放与收藏按钮即时反馈升级（[#50](https://github.com/yichen11818/NeteaseTSBot/issues/50)，感谢 `@ZhuMengMeng666`）**：新增 `useActionFeedback` 按行独立状态管理与 `QueueActionButton` 统一交互组件，覆盖「我喜欢的」「本地收藏」「最近播放（时间轴 + 统计 Top 10）」「搜索（聚合 / 单平台 / B 站分 P 弹窗）」「歌单广场 / 歌单详情」「网易云发现」「酷狗 / Jellyfin / yt-dlp / 直链 / 本地库」「命令面板（`Ctrl+K`）」「播放队列」「底栏播放器与全屏歌词页」共 12 处入口；点击 `+`/`▶` 后按行独立呈现旋转加载 → 高对比实心翠绿白勾过渡（同键防连点、异行不互锁），并联动全局底部气泡提示与底栏队列按钮弹跳累计徽章（`+1` → `+2` → `+N`），同步修复暗色模式下列表行悬停发灰问题

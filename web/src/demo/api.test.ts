@@ -509,7 +509,20 @@ describe('offline demo behavior', () => {
     const ver = get('/admin/version')
     expect(ver.current_version).toBeTruthy()
     expect(ver.update_available).toBe(false)
-    expect(ver.release_notes).toContain('v1.4.7')
+    expect(ver.release_notes).toContain('v1.4.8')
+
+    const plSearch = get('/netease/playlist/search?keywords=%E6%97%A5%E8%AF%AD&limit=10&offset=0')
+    expect(Array.isArray(plSearch.playlists)).toBe(true)
+    expect(plSearch.playlists.length).toBeGreaterThan(0)
+    expect(plSearch.total).toBeGreaterThanOrEqual(plSearch.playlists.length)
+
+    const personalPl = get('/netease/playlists')
+    expect(personalPl.uid).toBeTruthy()
+    expect(Array.isArray(personalPl.created)).toBe(true)
+    expect(personalPl.created.length).toBeGreaterThan(0)
+    expect(personalPl.created[0].is_liked).toBe(true)
+    expect(Array.isArray(personalPl.collected)).toBe(true)
+    expect(personalPl.playlist.length).toBe(personalPl.created.length + personalPl.collected.length)
 
     const settingsPayload = get('/admin/settings')
     const radioEnabled = settingsPayload.fields.find((f: any) => f.key === 'backend.radio_enabled')
