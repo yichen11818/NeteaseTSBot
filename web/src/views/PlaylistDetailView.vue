@@ -29,7 +29,7 @@ import {
 } from '../utils/favorites'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { useI18n } from '../i18n'
-import { bilibiliUserHeaders, qqUserHeaders } from '../utils/userAccounts'
+import { bilibiliUserHeaders, neteaseUserHeaders, qqUserHeaders } from '../utils/userAccounts'
 
 const { t, bi, isEn, locale } = useI18n()
 const route = useRoute()
@@ -281,7 +281,7 @@ async function loadPlaylistDetail() {
         dt: item.duration_ms || 0,
       }))
     } else {
-      const res = await apiGet<any>(`/netease/playlist/${encodeURIComponent(playlistId.value)}/detail`)
+      const res = await apiGet<any>(`/netease/playlist/${encodeURIComponent(playlistId.value)}/detail`, neteaseUserHeaders())
       if (res?.playlist) {
         playlist.value = res.playlist
         tracks.value = res.playlist.tracks || []
@@ -541,7 +541,10 @@ onMounted(() => {
         class="absolute inset-0 bg-cover bg-center blur-3xl opacity-30 scale-110"
         :style="{ backgroundImage: `url(${playlistCoverUrl(playlist.coverImgUrl, '400y400')})` }"
       ></div>
-      <div class="absolute inset-0 bg-gradient-to-b from-white/10 via-gray-50/80 to-gray-50"></div>
+      <div
+        class="absolute inset-0"
+        style="background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--t-page, #f6f7fb) 82%, transparent) 58%, var(--t-page, #f6f7fb) 100%);"
+      ></div>
     </div>
 
     <!-- Header / Nav (Transparent) -->

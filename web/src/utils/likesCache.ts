@@ -72,7 +72,7 @@ export function currentLikesCacheKey(): string {
   return serverStorageKey(LEGACY_LIKES_CACHE_KEY)
 }
 
-export function currentPlatformCacheKey(platform: 'qqmusic' | 'bilibili', suffix = ''): string {
+export function currentPlatformCacheKey(platform: 'netease' | 'qqmusic' | 'bilibili', suffix = ''): string {
   const cleanSuffix = suffix ? `:${suffix}` : ''
   return serverStorageKey(`tsbot_likes_cache:${platform}${cleanSuffix}`)
 }

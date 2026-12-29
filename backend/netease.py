@@ -146,10 +146,22 @@ class NeteaseClient:
             cookie=cookie,
         )
 
-    async def user_playlist(self, uid: str, cookie: str) -> dict[str, Any]:
+    async def user_playlist(
+        self,
+        uid: str,
+        cookie: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
         return await self._get(
             "/user/playlist",
-            params={"uid": uid, "timestamp": int(time.time() * 1000)},
+            params={
+                "uid": uid,
+                "limit": max(1, min(int(limit), 100)),
+                "offset": max(0, int(offset)),
+                "timestamp": int(time.time() * 1000),
+            },
             cookie=cookie,
         )
 

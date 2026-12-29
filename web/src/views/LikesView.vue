@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiGet, apiPost } from '../api'
-import { buildNeteaseQueuePayload } from '../utils/queue'
+import { buildNeteaseQueuePayload, enqueueNeteaseTracks, summarizeBulkEnqueueFailures } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import { artworkUrl, playlistCoverUrl } from '../utils/artwork'
 import {
@@ -18,6 +18,7 @@ import {
   Tv,
   Disc3,
   Link2,
+  Lock,
   UserCircle2,
 } from 'lucide-vue-next'
 import {
@@ -43,6 +44,7 @@ import {
   getUserNeteaseCookie,
   getUserQqCookie,
   getUserQqSession,
+  neteaseUserHeaders,
   qqUserHeaders,
   setUserQqCookie,
   setUserQqSession,
@@ -65,6 +67,8 @@ import { useI18n } from '../i18n'
 import { serverStorageKey } from '../servers'
 
 type PlatformTab = 'netease' | 'qqmusic' | 'bilibili'
+type NeteaseSubTab = 'songs' | 'playlists'
+type NeteasePlaylistFilter = 'all' | 'created' | 'collected'
 type QqSubTab = 'songs' | 'playlists'
 type BiliFilter = 'all' | 'created' | 'collected_fav' | 'collected_season'
 type SortMode = LikesSortMode
@@ -101,6 +105,8 @@ watch(searchQuery, (val) => {
 })
 
 // --- NetEase state ---
+const neteaseSubTab = ref<NeteaseSubTab>('songs')
+const neteasePlaylistFilter = ref<NeteasePlaylistFilter>('all')
 const { error: neteaseError, likes: neteaseLikes, loading: neteaseLoading, load: loadNetease } = useNeteaseLikes()
 const neteaseSongList = computed<any[]>(() => Array.isArray(neteaseLikes.value?.songs) ? neteaseLikes.value.songs : [])
 const {
@@ -108,6 +114,54 @@ const {
   hasMore: hasMoreNetease,
   loadMore: loadMoreNetease,
 } = useLikesDisplay(neteaseSongList, debouncedSearchQuery, sortMode)
+
+const neteasePlaylistsLoading = ref(false)
+const neteasePlaylistsLoaded = ref(false)
+const neteasePlaylistsError = ref('')
+const neteasePlaylistsData = ref<any>(null)
+
+const neteaseCreatedPlaylists = computed<any[]>(() => {
+  if (Array.isArray(neteasePlaylistsData.value?.created)) return neteasePlaylistsData.value.created
+  const all = Array.isArray(neteasePlaylistsData.value?.playlist) ? neteasePlaylistsData.value.playlist : []
+  return all.filter((pl: any) => pl?.category !== 'collected' && !pl?.subscribed)
+})
+
+const neteaseCollectedPlaylists = computed<any[]>(() => {
+  if (Array.isArray(neteasePlaylistsData.value?.collected)) return neteasePlaylistsData.value.collected
+  const all = Array.isArray(neteasePlaylistsData.value?.playlist) ? neteasePlaylistsData.value.playlist : []
+  return all.filter((pl: any) => pl?.category === 'collected' || Boolean(pl?.subscribed))
+})
+
+const neteaseAllPlaylists = computed<any[]>(() => [
+  ...neteaseCreatedPlaylists.value,
+  ...neteaseCollectedPlaylists.value,
+])
+
+const filteredNeteasePlaylists = computed<any[]>(() => {
+  let list = neteaseAllPlaylists.value
+  if (neteasePlaylistFilter.value === 'created') {
+    list = neteaseCreatedPlaylists.value
+  } else if (neteasePlaylistFilter.value === 'collected') {
+    list = neteaseCollectedPlaylists.value
+  }
+  const q = debouncedSearchQuery.value.trim().toLowerCase()
+  if (!q) return list
+  return list.filter((pl) => {
+    const name = String(pl?.name || '').toLowerCase()
+    const creator = String(pl?.creator?.nickname || '').toLowerCase()
+    return name.includes(q) || creator.includes(q)
+  })
+})
+
+const showNeteaseSubTabs = computed(() =>
+  activePlatform.value === 'netease'
+  && (
+    personalLoginState.value.netease
+    || DEMO_MODE
+    || Boolean(neteaseLikes.value?.songs)
+    || neteaseAllPlaylists.value.length > 0
+  ),
+)
 
 // --- QQ Music state ---
 const qqSubTab = ref<QqSubTab>('songs')
@@ -229,7 +283,8 @@ function onPersonalAccountUpdated(platform: PersonalAccountPlatform) {
     biliLoaded.value = false
     void loadBiliCollections(true)
   } else {
-    void loadNetease(true)
+    neteasePlaylistsLoaded.value = false
+    void Promise.all([loadNetease(true), loadNeteasePlaylists(true)])
   }
 }
 
@@ -247,7 +302,7 @@ const availablePlatforms = computed(() => {
 const currentLoading = computed(() => {
   if (activePlatform.value === 'qqmusic') return qqLoading.value
   if (activePlatform.value === 'bilibili') return biliLoading.value
-  return neteaseLoading.value
+  return neteaseSubTab.value === 'playlists' ? neteasePlaylistsLoading.value : neteaseLoading.value
 })
 
 const headerSubtitle = computed(() => {
@@ -257,7 +312,7 @@ const headerSubtitle = computed(() => {
   if (activePlatform.value === 'bilibili') {
     return bi('浏览 B 站账号（或任意 UID）的收藏夹与合集，可一键播放或加入本地收藏', 'Browse Bilibili favourite folders and UGC series to play or bookmark locally')
   }
-  return bi('显示您在网易云音乐中收藏的歌曲', 'Songs liked in your NetEase Cloud Music account')
+  return bi('浏览个人网易云账号的红心歌曲与自建 / 收藏歌单', 'Liked songs and personal playlists from your NetEase account')
 })
 
 const searchPlaceholder = computed(() => {
@@ -267,11 +322,15 @@ const searchPlaceholder = computed(() => {
   if (activePlatform.value === 'qqmusic' && qqSubTab.value === 'playlists') {
     return bi('在我的 QQ 音乐歌单中搜索...', 'Search in my QQ Music playlists...')
   }
+  if (activePlatform.value === 'netease' && neteaseSubTab.value === 'playlists') {
+    return bi('在我的网易云歌单中搜索...', 'Search in my NetEase playlists...')
+  }
   return bi('在我喜欢中搜索...', 'Search in liked songs...')
 })
 
 const showSortSelector = computed(() =>
-  activePlatform.value === 'netease' || (activePlatform.value === 'qqmusic' && qqSubTab.value === 'songs'),
+  (activePlatform.value === 'netease' && neteaseSubTab.value === 'songs')
+  || (activePlatform.value === 'qqmusic' && qqSubTab.value === 'songs'),
 )
 
 function loadSortMode(): SortMode {
@@ -351,6 +410,19 @@ function toggleLocalFavoriteSong(song: any, source: 'netease' | 'qqmusic') {
   const added = toggleFavoriteSong(source === 'qqmusic' ? toQqFavoritePayload(song) : song)
   refreshBookmarks()
   showActionNotice(added ? bi('已加入本地收藏', 'Added to local bookmarks') : bi('已取消本地收藏', 'Removed from local bookmarks'))
+}
+
+function toNeteasePlaylistBookmark(pl: any): FavoritePlaylist {
+  return {
+    id: pl.id,
+    source: 'netease',
+    kind: 'playlist',
+    name: String(pl.name || ''),
+    coverImgUrl: pl.coverImgUrl || undefined,
+    playCount: pl.playCount,
+    trackCount: pl.trackCount,
+    creator: pl.creator,
+  }
 }
 
 function toQqPlaylistBookmark(pl: any): FavoritePlaylist {
@@ -629,13 +701,94 @@ async function resolveBiliUrlInput() {
   }
 }
 
+async function loadNeteasePlaylists(force = false) {
+  if (neteasePlaylistsLoading.value) return
+  if (neteasePlaylistsLoaded.value && !force) return
+  neteasePlaylistsLoading.value = true
+  neteasePlaylistsError.value = ''
+  try {
+    const cacheKey = currentPlatformCacheKey('netease', 'playlists')
+    const cookie = getUserNeteaseCookie()
+    if (!cookie && !DEMO_MODE) {
+      await clearPlatformCache(cacheKey)
+      neteasePlaylistsData.value = null
+      neteasePlaylistsError.value = '需要先设置网易云音乐 Cookie'
+      neteasePlaylistsLoaded.value = true
+      return
+    }
+    if (!force) {
+      const cached = await readPlatformCache<any>(cacheKey, cookie || 'demo', 30 * 60 * 1000)
+      if (cached && Array.isArray(cached.playlist)) {
+        neteasePlaylistsData.value = cached
+        neteasePlaylistsLoaded.value = true
+        return
+      }
+    }
+    const res = await apiGet<any>('/netease/playlists', neteaseUserHeaders())
+    neteasePlaylistsData.value = res
+    neteasePlaylistsLoaded.value = true
+    if (res && Array.isArray(res.playlist)) {
+      await writePlatformCache(cacheKey, cookie || 'demo', res, 30 * 60 * 1000)
+    }
+  } catch (e: any) {
+    neteasePlaylistsError.value = String(e?.message ?? e)
+  } finally {
+    neteasePlaylistsLoading.value = false
+  }
+}
+
+async function enqueueNeteasePlaylist(pl: any, playFirst: boolean) {
+  const pid = String(pl?.id || '').trim()
+  if (!pid) return
+  const key = `nepl:${pid}:${playFirst ? 'play' : 'queue'}`
+  await actionFeedback.run(
+    key,
+    async () => {
+      const detailRes = await apiGet<any>(
+        `/netease/playlist/${encodeURIComponent(pid)}/detail`,
+        neteaseUserHeaders(),
+      )
+      const tracks = detailRes?.playlist?.tracks || []
+      if (!tracks.length) {
+        throw new Error(bi('歌单为空或无法获取歌曲', 'Playlist is empty or tracks could not be loaded'))
+      }
+      const summary = await enqueueNeteaseTracks(tracks, { playFirst })
+      if (summary.failed.length > 0) {
+        showActionError(
+          bi(
+            `有 ${summary.failed.length} 首歌曲加入失败：${summarizeBulkEnqueueFailures(summary.failed)}`,
+            `Failed to queue ${summary.failed.length} track(s): ${summarizeBulkEnqueueFailures(summary.failed)}`,
+          ),
+        )
+      }
+      return summary
+    },
+    {
+      onSuccess: (summary) => {
+        const count = Number(summary?.addedCount ?? 0)
+        emitActionFeedback({
+          action: playFirst ? 'play' : 'queue',
+          count: count || 1,
+          title: String(pl?.name || ''),
+          message: playFirst
+            ? bi(`已播放《${pl.name}》并加入 ${count} 首曲目`, `Playing "${pl.name}" (${count} tracks queued)`)
+            : bi(`已加入《${pl.name}》共 ${count} 首曲目`, `Queued ${count} track(s) from "${pl.name}"`),
+        })
+      },
+      onError: (e: any) => {
+        showActionError(bi(`导入歌单失败: ${String(e?.message ?? e)}`, `Failed to queue playlist: ${String(e?.message ?? e)}`))
+      },
+    },
+  )
+}
+
 async function ensurePlatformLoaded(platform: PlatformTab, force: boolean) {
   if (platform === 'qqmusic') {
     await loadQqLikes(force)
   } else if (platform === 'bilibili') {
     await loadBiliCollections(force)
   } else {
-    await loadNetease(force)
+    await Promise.all([loadNetease(force), loadNeteasePlaylists(force)])
   }
 }
 
@@ -797,7 +950,7 @@ async function enqueueBiliCollection(col: any, playNow: boolean) {
 
 function handleScroll(event: Event) {
   const canLoadMore =
-    (activePlatform.value === 'netease' && hasMoreNetease.value)
+    (activePlatform.value === 'netease' && neteaseSubTab.value === 'songs' && hasMoreNetease.value)
     || (activePlatform.value === 'qqmusic' && qqSubTab.value === 'songs' && hasMoreQq.value)
   if (loadingMore.value || !canLoadMore) return
   const target = event.currentTarget as HTMLElement | null
@@ -814,6 +967,13 @@ function handleScroll(event: Event) {
     loadMoreFrame = 0
   })
 }
+
+watch(neteaseSubTab, (nextTab) => {
+  searchQuery.value = ''
+  if (nextTab === 'playlists' && !neteasePlaylistsLoaded.value) {
+    void loadNeteasePlaylists(false)
+  }
+})
 
 watch(qqSubTab, () => {
   searchQuery.value = ''
@@ -918,6 +1078,33 @@ onUnmounted(() => {
             />
           </div>
 
+          <!-- NetEase Sub-tabs -->
+          <div
+            v-if="showNeteaseSubTabs"
+            class="theme-filter-group inline-flex shrink-0 rounded-xl p-1 self-start sm:self-auto"
+          >
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap"
+              :class="neteaseSubTab === 'songs' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="neteaseSubTab = 'songs'"
+            >
+              <Heart :size="13" />
+              <span>{{ bi('红心歌曲', 'Liked') }}</span>
+              <span class="opacity-65">{{ neteaseLikes?.total ?? neteaseSongList.length }}</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap"
+              :class="neteaseSubTab === 'playlists' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+              @click="neteaseSubTab = 'playlists'"
+            >
+              <ListMusic :size="13" />
+              <span>{{ bi('我的歌单', 'Playlists') }}</span>
+              <span class="opacity-65">{{ neteaseAllPlaylists.length }}</span>
+            </button>
+          </div>
+
           <!-- QQ Music Sub-tabs -->
           <div
             v-if="activePlatform === 'qqmusic' && qqData?.logged_in"
@@ -955,6 +1142,195 @@ onUnmounted(() => {
     >
       <!-- ==================== NETEASE TAB ==================== -->
       <template v-if="activePlatform === 'netease'">
+        <!-- NetEase Personal Playlists Sub-tab -->
+        <template v-if="neteaseSubTab === 'playlists'">
+          <div v-if="neteasePlaylistsLoading && !neteasePlaylistsData" class="h-64 flex items-center justify-center">
+            <div class="flex flex-col items-center gap-3">
+              <div class="animate-spin rounded-full h-8 w-8 border-2 border-red-500 border-t-transparent"></div>
+              <div class="text-sm text-gray-500 font-medium">{{ bi('加载个人网易云歌单中...', 'Loading personal NetEase playlists...') }}</div>
+            </div>
+          </div>
+
+          <div v-else-if="neteasePlaylistsError && neteasePlaylistsError.includes('Cookie')" class="empty-state">
+            <div class="w-16 h-16 bg-red-50 rounded-2xl flex items-center justify-center mb-5 text-red-500 border border-red-200">
+              <Disc3 :size="30" />
+            </div>
+            <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('尚未登录你的个人网易云音乐账号', 'Personal NetEase Account Not Connected') }}</div>
+            <div class="text-sm text-gray-500 mb-4 max-w-md">
+              {{ bi('每位用户可在当前浏览器独立扫码或粘贴自己的网易云 Cookie，查看自己的自建歌单与收藏歌单（多人共用实例互不影响）。', 'Sign in with your own NetEase account in this browser to view your created and collected playlists—isolated per user browser.') }}
+            </div>
+            <button
+              type="button"
+              class="btn-primary text-sm"
+              @click="openPersonalLogin('netease')"
+            >
+              {{ bi('登录我的网易云账号', 'Sign In to My NetEase Account') }}
+            </button>
+          </div>
+
+          <div v-else-if="neteasePlaylistsError" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
+            <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
+              <AlertCircle :size="18" />
+              {{ bi('加载个人歌单失败', 'Failed to load personal playlists') }}
+            </div>
+            <div class="text-red-600 text-sm">{{ neteasePlaylistsError }}</div>
+            <div class="mt-3 flex items-center justify-center gap-2">
+              <button type="button" class="btn-secondary text-xs" @click="loadNeteasePlaylists(true)">{{ bi('重试', 'Retry') }}</button>
+              <button type="button" class="btn-primary text-xs" @click="openPersonalLogin('netease')">
+                {{ bi('切换 / 重新登录我的网易云账号', 'Sign In to My NetEase Account') }}
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="max-w-6xl mx-auto space-y-4 fade-in">
+            <!-- Created / Collected filter bar -->
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="theme-filter-group inline-flex rounded-xl p-1">
+                <button
+                  type="button"
+                  class="rounded-lg px-3 py-1 text-xs font-medium transition-all"
+                  :class="neteasePlaylistFilter === 'all' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+                  @click="neteasePlaylistFilter = 'all'"
+                >
+                  {{ bi(`全部 (${neteaseAllPlaylists.length})`, `All (${neteaseAllPlaylists.length})`) }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg px-3 py-1 text-xs font-medium transition-all"
+                  :class="neteasePlaylistFilter === 'created' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+                  @click="neteasePlaylistFilter = 'created'"
+                >
+                  {{ bi(`我创建的 (${neteaseCreatedPlaylists.length})`, `Created (${neteaseCreatedPlaylists.length})`) }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg px-3 py-1 text-xs font-medium transition-all"
+                  :class="neteasePlaylistFilter === 'collected' ? 'theme-filter-tab-active' : 'theme-filter-tab'"
+                  @click="neteasePlaylistFilter = 'collected'"
+                >
+                  {{ bi(`我收藏的 (${neteaseCollectedPlaylists.length})`, `Collected (${neteaseCollectedPlaylists.length})`) }}
+                </button>
+              </div>
+              <span v-if="neteasePlaylistsData?.nickname" class="text-xs text-gray-500">
+                {{ bi(`当前个人账号：${neteasePlaylistsData.nickname}`, `Signed in as: ${neteasePlaylistsData.nickname}`) }}
+              </span>
+            </div>
+
+            <div v-if="filteredNeteasePlaylists.length === 0" class="empty-state">
+              <div class="w-16 h-16 bg-red-50 rounded-2xl flex items-center justify-center mb-5 text-red-500 border border-red-200">
+                <ListMusic :size="30" />
+              </div>
+              <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('暂无匹配的网易云歌单', 'No matching NetEase playlists') }}</div>
+              <div class="text-sm text-gray-500">{{ searchQuery ? bi('换个关键词试试', 'Try another keyword') : bi('你在网易云创建和收藏的歌单会显示在这里', 'Your created and collected NetEase playlists will appear here') }}</div>
+            </div>
+
+            <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
+              <div
+                v-for="pl in filteredNeteasePlaylists"
+                :key="pl.id"
+                class="group flex flex-col gap-2.5 bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-md transition-all"
+              >
+                <div
+                  class="relative aspect-square rounded-xl overflow-hidden bg-gray-100 cursor-pointer"
+                  @click="openCollectionDetail(toNeteasePlaylistBookmark(pl))"
+                >
+                  <img
+                    v-if="playlistCoverUrl(pl.coverImgUrl, '300y300')"
+                    referrerpolicy="no-referrer"
+                    :src="playlistCoverUrl(pl.coverImgUrl, '300y300')"
+                    :alt="pl.name"
+                    class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                  <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+                    <Heart v-if="pl.is_liked" :size="32" class="opacity-85" />
+                    <ListMusic v-else :size="32" class="opacity-85" />
+                  </div>
+                  <span
+                    class="absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-md"
+                    :class="pl.is_liked
+                      ? 'bg-rose-600/90 text-white'
+                      : pl.category === 'collected'
+                        ? 'bg-black/60 text-white'
+                        : 'bg-red-600/85 text-white'"
+                  >
+                    {{ pl.is_liked ? bi('我喜欢', 'Liked') : pl.category === 'collected' ? bi('收藏', 'Saved') : bi('自建', 'Created') }}
+                  </span>
+                  <span
+                    v-if="Number(pl.privacy) === 10"
+                    class="absolute bottom-2 left-2 inline-flex items-center gap-0.5 rounded-md bg-black/65 text-white px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md"
+                    :title="bi('隐私歌单', 'Private playlist')"
+                  >
+                    <Lock :size="10" />
+                    {{ bi('私密', 'Private') }}
+                  </span>
+                  <button
+                    type="button"
+                    class="absolute top-2 right-2 z-10 p-1.5 rounded-full backdrop-blur-md transition-colors"
+                    :class="isBookmarkedCollection(toNeteasePlaylistBookmark(pl))
+                      ? 'bg-pink-50 text-pink-600'
+                      : 'bg-black/45 text-white/90 hover:bg-pink-50 hover:text-pink-600'"
+                    :title="isBookmarkedCollection(toNeteasePlaylistBookmark(pl)) ? bi('取消本地收藏', 'Remove bookmark') : bi('加入本地收藏', 'Bookmark locally')"
+                    @click.stop="toggleBookmarkCollection(toNeteasePlaylistBookmark(pl))"
+                  >
+                    <Heart :size="13" :fill="isBookmarkedCollection(toNeteasePlaylistBookmark(pl)) ? 'currentColor' : 'none'" />
+                  </button>
+                  <span
+                    v-if="pl.trackCount"
+                    class="absolute bottom-2 right-2 rounded-md bg-black/60 text-white px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md tabular-nums"
+                  >
+                    {{ bi(`${pl.trackCount} 首`, `${pl.trackCount}`) }}
+                  </span>
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <h3
+                    class="font-semibold text-gray-900 text-sm line-clamp-2 leading-snug group-hover:text-blue-600 transition-colors cursor-pointer"
+                    :title="pl.name"
+                    @click="openCollectionDetail(toNeteasePlaylistBookmark(pl))"
+                  >
+                    {{ pl.name }}
+                  </h3>
+                  <p v-if="pl.creator?.nickname" class="text-xs text-gray-500 truncate mt-0.5">
+                    {{ pl.creator.nickname }}
+                  </p>
+                </div>
+
+                <div class="flex items-center gap-1.5 pt-0.5 min-w-0">
+                  <button
+                    type="button"
+                    class="btn-secondary text-xs py-1 px-2 flex-1 min-w-0 justify-center whitespace-nowrap"
+                    @click="openCollectionDetail(toNeteasePlaylistBookmark(pl))"
+                  >
+                    {{ bi('查看', 'View') }}
+                  </button>
+                  <QueueActionButton
+                    kind="play"
+                    unstyled
+                    :size="14"
+                    class="btn-secondary text-xs py-1 px-2 shrink-0"
+                    :state="actionFeedback.stateOf(`nepl:${pl.id}:play`)"
+                    :title="bi('播放全部', 'Play all')"
+                    :done-title="bi('已开始播放', 'Playing')"
+                    @click="enqueueNeteasePlaylist(pl, true)"
+                  />
+                  <QueueActionButton
+                    kind="queue-all"
+                    unstyled
+                    :size="14"
+                    class="btn-secondary text-xs py-1 px-2 shrink-0"
+                    :state="actionFeedback.stateOf(`nepl:${pl.id}:queue`)"
+                    :title="bi('全部加入队列', 'Queue all')"
+                    :done-title="bi('已加入队列', 'Queued')"
+                    @click="enqueueNeteasePlaylist(pl, false)"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- NetEase Liked Songs Sub-tab -->
+        <template v-else>
         <div v-if="neteaseLoading && (!neteaseLikes || !neteaseLikes.songs)" class="h-64 flex items-center justify-center">
           <div class="flex flex-col items-center gap-3">
             <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent"></div>
@@ -1119,6 +1495,7 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+        </template>
       </template>
 
       <!-- ==================== QQ MUSIC TAB ==================== -->

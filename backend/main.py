@@ -8442,15 +8442,123 @@ async def netease_likes(request: Request, offset: int = 0, limit: int = 0) -> di
     return await netease_likelist(request, offset=offset, limit=limit)
 
 
+def _normalize_netease_playlist_entry(
+    raw: Any,
+    *,
+    owner_uid: str | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    pid = raw.get("id")
+    if pid is None or str(pid).strip() == "":
+        return None
+    creator_raw = raw.get("creator") if isinstance(raw.get("creator"), dict) else {}
+    creator_uid = creator_raw.get("userId")
+    creator_uid_str = str(creator_uid).strip() if creator_uid is not None else ""
+    creator: dict[str, Any] = {}
+    if creator_uid_str:
+        creator["userId"] = creator_uid
+    nickname = str(creator_raw.get("nickname") or "").strip()
+    if nickname:
+        creator["nickname"] = nickname
+    avatar_url = str(creator_raw.get("avatarUrl") or "").strip()
+    if avatar_url:
+        creator["avatarUrl"] = avatar_url
+
+    try:
+        track_count = max(0, int(raw.get("trackCount") or 0))
+    except (TypeError, ValueError):
+        track_count = 0
+    try:
+        play_count = max(0, int(raw.get("playCount") or 0))
+    except (TypeError, ValueError):
+        play_count = 0
+    try:
+        special_type = int(raw.get("specialType") or 0)
+    except (TypeError, ValueError):
+        special_type = 0
+    try:
+        privacy = int(raw.get("privacy") or 0)
+    except (TypeError, ValueError):
+        privacy = 0
+
+    entry: dict[str, Any] = {
+        "id": pid,
+        "name": str(raw.get("name") or "").strip() or str(pid),
+        "coverImgUrl": str(raw.get("coverImgUrl") or raw.get("picUrl") or "").strip(),
+        "trackCount": track_count,
+        "playCount": play_count,
+        "description": str(raw.get("description") or "").strip(),
+        "tags": [str(tag).strip() for tag in (raw.get("tags") or []) if str(tag).strip()]
+        if isinstance(raw.get("tags"), list)
+        else [],
+        "creator": creator,
+        "subscribed": bool(raw.get("subscribed")),
+        "specialType": special_type,
+        "privacy": privacy,
+    }
+    if owner_uid is not None:
+        is_collected = bool(raw.get("subscribed")) or (bool(creator_uid_str) and creator_uid_str != owner_uid)
+        entry["is_liked"] = special_type == 5 and not is_collected
+        entry["category"] = "collected" if is_collected else "created"
+    return entry
+
+
 @app.get("/netease/playlists")
-async def netease_playlists(request: Request) -> dict:
+async def netease_playlists(request: Request, response: Response) -> dict:
+    """获取当前浏览器个人网易云账号的歌单（自建与收藏，严格按请求头隔离）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    response.headers["Cache-Control"] = "no-store, private"
     cookie = _get_netease_cookie_from_header(request)
     account = await netease.user_account(cookie=cookie)
     profile = (account or {}).get("profile") or {}
     uid = profile.get("userId")
     if not uid:
         raise HTTPException(status_code=400, detail="unable to determine uid from cookie")
-    return await netease.user_playlist(uid=str(uid), cookie=cookie)
+    uid_str = str(uid)
+    nickname = str(profile.get("nickname") or "").strip()
+
+    page_size = 100
+    max_pages = 5
+    offset = 0
+    seen_ids: set[str] = set()
+    all_playlists: list[dict[str, Any]] = []
+    has_more = False
+
+    for _ in range(max_pages):
+        data = await netease.user_playlist(uid=uid_str, cookie=cookie, limit=page_size, offset=offset)
+        batch = data.get("playlist") if isinstance(data, dict) else None
+        if not isinstance(batch, list) or not batch:
+            has_more = False
+            break
+        added_this_page = 0
+        for item in batch:
+            normalized = _normalize_netease_playlist_entry(item, owner_uid=uid_str)
+            if not normalized:
+                continue
+            pid_key = str(normalized["id"])
+            if pid_key in seen_ids:
+                continue
+            seen_ids.add(pid_key)
+            all_playlists.append(normalized)
+            added_this_page += 1
+        has_more = bool(data.get("more")) and added_this_page > 0 and len(batch) >= page_size
+        if not has_more:
+            break
+        offset += len(batch)
+
+    created = [p for p in all_playlists if p.get("category") == "created"]
+    collected = [p for p in all_playlists if p.get("category") == "collected"]
+    return {
+        "code": 200,
+        "uid": uid_str,
+        "nickname": nickname,
+        "playlist": all_playlists,
+        "created": created,
+        "collected": collected,
+        "total": len(all_playlists),
+        "has_more": has_more,
+    }
 
 
 @app.post("/queue/netease")
@@ -10298,13 +10406,73 @@ async def netease_highquality_playlists(cat: str = "全部", limit: int = 20) ->
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/netease/playlist/{playlist_id}/detail")
-async def netease_playlist_detail(playlist_id: str) -> dict:
-    """歌单详情"""
+@app.get("/netease/playlist/search")
+async def netease_search_playlists(
+    keywords: str = "",
+    limit: int = 30,
+    offset: int = 0,
+) -> dict:
+    """按关键词搜索网易云歌单（type=1000，优先 /cloudsearch 自动回退 /search）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    kw = (keywords or "").strip()
+    if not kw:
+        raise HTTPException(status_code=400, detail="keywords is required")
+    safe_limit = max(1, min(int(limit), 50))
+    safe_offset = max(0, int(offset))
     try:
-        cookie = _get_admin_cookie_or_none()
+        raw = await netease.search(keywords=kw, limit=safe_limit, offset=safe_offset, type_=1000)
+        res_block = raw.get("result") if isinstance(raw, dict) and isinstance(raw.get("result"), dict) else {}
+        raw_list = res_block.get("playlists") if isinstance(res_block.get("playlists"), list) else []
+        playlists: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in raw_list:
+            normalized = _normalize_netease_playlist_entry(item)
+            if not normalized:
+                continue
+            pid_key = str(normalized["id"])
+            if pid_key in seen:
+                continue
+            seen.add(pid_key)
+            playlists.append(normalized)
+        try:
+            total = max(len(playlists), int(res_block.get("playlistCount") or 0))
+        except (TypeError, ValueError):
+            total = len(playlists)
+        raw_has_more = res_block.get("hasMore")
+        if isinstance(raw_has_more, bool):
+            has_more = raw_has_more and len(playlists) > 0
+        else:
+            has_more = len(playlists) > 0 and (safe_offset + len(playlists) < total)
+        return {
+            "playlists": playlists,
+            "total": total,
+            "offset": safe_offset,
+            "limit": safe_limit,
+            "has_more": has_more,
+            "result": {
+                "playlists": playlists,
+                "playlistCount": total,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/netease/playlist/{playlist_id}/detail")
+async def netease_playlist_detail(playlist_id: str, request: Request, response: Response) -> dict:
+    """歌单详情（优先使用个人 X-Netease-Cookie 访问自建/私密歌单，无头时回退管理员 Cookie）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    try:
+        has_personal = bool((request.headers.get("x-netease-cookie") or "").strip())
+        cookie = _resolve_netease_discovery_cookie(request)
+        if has_personal:
+            response.headers["Cache-Control"] = "no-store, private"
         result = await netease.playlist_detail(playlist_id, cookie=cookie)
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -114,6 +114,11 @@ export function clearUserBilibiliCookie(): void {
   removeServerStorage(USER_BILIBILI_COOKIE_KEY)
 }
 
+export function neteaseUserHeaders(): Record<string, string> {
+  const cookie = getUserNeteaseCookie()
+  return cookie ? { 'X-Netease-Cookie': cookie } : {}
+}
+
 export function qqUserHeaders(): Record<string, string> {
   const headers: Record<string, string> = {}
   const cookie = getUserQqCookie()
